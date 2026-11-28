@@ -248,6 +248,18 @@ public class DatasetsResource {
   }
 
   /**
+   * Each column's profile over the source's first rows: {@code {"rows", "truncated", "typesFrom", "columns": [{name,
+   * type, values, empty, distinct, typeConfidence, min, max, histogram, problems}]}}. {@code limit} is 1 to
+   * 1,000,000 (100,000 by default); {@code table} picks a table of a TABLES source.
+   */
+  @POST
+  @Path( "{id}/profile" )
+  public Response profile( @PathParam( "id" ) String id, @QueryParam( "limit" ) Integer limit, @QueryParam( "table" ) String table ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().profile( id, limit, table ) ) )
+      .type( MediaType.APPLICATION_JSON ).build() );
+  }
+
+  /**
    * Uploads the dataset's CSV file: the request body is the file itself (any content type), and
    * {@code name} its file name on the uploader's computer. Requires If-Match with the version last
    * read; answers the definition, now naming the stored file, with its new ETag. 413 when the file

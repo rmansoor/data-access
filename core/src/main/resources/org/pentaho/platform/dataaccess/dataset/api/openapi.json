@@ -185,6 +185,26 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/profile": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "profileDataset",
+        "summary": "Profile the source's columns",
+        "description": "Reads the source's first rows (a file's up to limit; a SQL or tables source's first 1,000) and profiles each column: empty and distinct values, smallest and largest, a small histogram, the share of values that read as the column's type, and problems worth a look (as codes, with example values and the lines they are on).",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000000, "default": 100000 } },
+          { "name": "table", "in": "query", "description": "A TABLES source's table to profile; the first by default", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "The profile", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Profile" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/file": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "put": {
@@ -588,6 +608,54 @@
               "at": { "type": "string", "format": "date-time" },
               "trigger": { "type": "string", "enum": ["USER", "SCHEDULE"] },
               "message": { "type": "string" }
+            }
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "required": ["rows", "truncated", "columns"],
+        "properties": {
+          "rows": { "type": "integer", "description": "Rows read" },
+          "truncated": { "type": "boolean", "description": "The source has more rows than were read" },
+          "typesFrom": { "type": "string", "enum": ["FILE", "DATABASE"], "description": "FILE: types detected from the text, with a confidence; DATABASE: the source's own types" },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "table": { "type": "string" },
+                "type": { "type": "string", "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+                "values": { "type": "integer" },
+                "empty": { "type": "integer" },
+                "distinct": { "type": "integer" },
+                "distinctAtLeast": { "type": "boolean", "description": "More distinct values than were counted (10,000): distinct is a lower bound" },
+                "typeConfidence": { "type": "number", "description": "Share (0 to 1) of non-empty values that read as type" },
+                "min": { "type": ["string", "number"] },
+                "max": { "type": ["string", "number"] },
+                "minLength": { "type": "integer" },
+                "maxLength": { "type": "integer" },
+                "histogram": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "enum": ["RANGE", "TOP"] },
+                    "approximate": { "type": "boolean" },
+                    "bins": { "type": "array", "items": { "type": "object", "properties": { "from": { "type": "number" }, "to": { "type": "number" }, "value": { "type": "string" }, "count": { "type": "integer" } } } }
+                  }
+                },
+                "problems": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "enum": ["ALL_EMPTY", "MOSTLY_EMPTY", "TYPE_MISMATCH", "MOSTLY_NUMBERS", "CONSTANT"] },
+                      "share": { "type": "number" },
+                      "examples": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": "string" }, "line": { "type": "integer" } } } }
+                    }
+                  }
+                }
+              }
             }
           }
         }
