@@ -14,7 +14,7 @@
        xmlns:context="http://www.springframework.org/schema/context"
        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xmlns:pen="http://www.pentaho.com/schema/pentaho-system"
-       xmlns:swm="http://www.hitachivantara.com/schema/security/web/model/spring"
+       xmlns:hsw="http://www.pentaho.com/schema/security-web"
        xmlns:util="http://www.springframework.org/schema/util"
        xsi:schemaLocation="
           http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans-4.1.xsd
@@ -22,7 +22,7 @@
           http://www.springframework.org/schema/util http://www.springframework.org/schema/util/spring-util-4.1.xsd
           http://www.springframework.org/schema/util http://www.springframework.org/schema/util/spring-util-4.1.xsd
           http://www.pentaho.com/schema/pentaho-system http://www.pentaho.com/schema/pentaho-system.xsd
-          http://www.hitachivantara.com/schema/security/web/model/spring http://www.hitachivantara.com/schema/security/web/model/spring/hv-swm-spring.xsd"
+          http://www.pentaho.com/schema/security-web http://www.pentaho.com/schema/security-web/hsw-spring.xsd"
        default-lazy-init="true">
 
   <context:annotation-config />
@@ -91,30 +91,30 @@
   <bean id="inlineModeling" class="org.pentaho.agilebi.modeler.models.annotations.ModelingSchemaAnnotator"/>
 
   <!-- CSRF protection. To disable, comment out the bean. -->
-  <bean class="com.hitachivantara.security.web.impl.model.csrf.CsrfRequestSetConfigurationPojo">
+  <bean class="org.pentaho.platform.security.web.model.csrf.CsrfRequestSetConfigurationPojo">
     <pen:publish as-type="INTERFACES" />
 
     <constructor-arg>
-      <swm:or-request-matcher>
+      <hsw:or-request-matcher>
         <!-- REST /plugin/data-access/api/* -->
 
         <!-- POST, PUT, DELETE /plugin/data-access/api/v2/* (datasets, connections) -->
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/v2/.*" methods="POST" />
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/v2/.*" methods="PUT" />
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/v2/.*" methods="DELETE" />
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/v2/.*" methods="POST" />
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/v2/.*" methods="PUT" />
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/v2/.*" methods="DELETE" />
 
         <!-- POST /plugin/data-access/api/datasource/analysis/{id}/remove -->
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/datasource/analysis/[^/]*/remove\b.*" methods="POST" />
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/datasource/analysis/[^/]*/remove\b.*" methods="POST" />
 
         <!-- POST /plugin/data-access/api/connection/add -->
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/connection/add\b.*" methods="POST" />
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/connection/add\b.*" methods="POST" />
 
         <!-- DELETE /plugin/data-access/api/datasource/dsw/logicalModels (the data source selection dialog) -->
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/datasource/dsw/logicalModels\b.*" methods="DELETE" />
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/datasource/dsw/logicalModels\b.*" methods="DELETE" />
 
         <!-- POST /plugin/data-access/api/mondrian/postAnalysis -->
-        <swm:regex-request-matcher pattern="^/plugin/data-access/api/mondrian/postAnalysis\b.*" methods="POST" />
-      </swm:or-request-matcher>
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/mondrian/postAnalysis\b.*" methods="POST" />
+      </hsw:or-request-matcher>
     </constructor-arg>
   </bean>
 </beans>

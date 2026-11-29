@@ -40,13 +40,6 @@
       <artifactId>pentaho-platform-extensions</artifactId>
       <scope>provided</scope>
     </dependency>
-    <!-- region HV Web Security -->
-    <dependency>
-      <groupId>com.hitachivantara.security.web</groupId>
-      <artifactId>security-web-server-model-impl</artifactId>
-      <scope>provided</scope>
-    </dependency>
-    <!-- endregion HV Web Security -->
   </dependencies>
   <build>
     <resources>
