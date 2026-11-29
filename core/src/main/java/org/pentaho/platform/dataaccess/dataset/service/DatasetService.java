@@ -445,6 +445,26 @@ public class DatasetService {
     return sources.forSource( d.getSource() ).sample( d.getSource(), n, table );
   }
 
+  /** Rows profiled when no limit is asked for, and the most that may be. */
+  public static final int DEFAULT_PROFILE_ROWS = 100_000;
+  public static final int MAX_PROFILE_ROWS = 1_000_000;
+
+  /**
+   * Each column's profile over the source's first {@code limit} rows (100,000 by default): empty and distinct
+   * values, range, a small histogram, how well values fit the type, and problems to look at. A TABLES source's
+   * {@code table} (the first by default); SQL and tables sources are profiled over a sample of at most 1,000 rows.
+   */
+  public org.pentaho.platform.dataaccess.dataset.source.DatasetProfile profile( String id, Integer limit, String table ) {
+    requireView();
+    DatasetDefinition d = readable( id ).getDefinition();
+    int n = limit == null ? DEFAULT_PROFILE_ROWS : limit;
+    if ( n < 1 || n > MAX_PROFILE_ROWS ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + MAX_PROFILE_ROWS, null, null );
+    }
+    requireReadableSource( d );
+    return sources.forSource( d.getSource() ).profile( d.getSource(), n, table );
+  }
+
   /**
    * The tables and views on a connection, for choosing a TABLES source. For people who manage
    * datasets, since it shows what a database holds.
