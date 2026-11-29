@@ -64,10 +64,32 @@ jobs:
             <mirrors>
               <mirror>
                 <id>github-packages</id>
-                <mirrorOf>*,!central</mirrorOf>
+                <mirrorOf>*,!central,!github-packages</mirrorOf>
                 <url>https://maven.pkg.github.com/rmansoor/pentaho-platform</url>
               </mirror>
             </mirrors>
+            <profiles>
+              <profile>
+                <id>github-packages</id>
+                <repositories>
+                  <repository>
+                    <id>github-packages</id>
+                    <url>https://maven.pkg.github.com/rmansoor/pentaho-platform</url>
+                    <snapshots><enabled>true</enabled></snapshots>
+                  </repository>
+                </repositories>
+                <pluginRepositories>
+                  <pluginRepository>
+                    <id>github-packages</id>
+                    <url>https://maven.pkg.github.com/rmansoor/pentaho-platform</url>
+                    <snapshots><enabled>true</enabled></snapshots>
+                  </pluginRepository>
+                </pluginRepositories>
+              </profile>
+            </profiles>
+            <activeProfiles>
+              <activeProfile>github-packages</activeProfile>
+            </activeProfiles>
           </settings>
           EOF
 
