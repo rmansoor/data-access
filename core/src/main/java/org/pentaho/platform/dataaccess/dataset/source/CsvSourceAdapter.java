@@ -80,6 +80,58 @@ public class CsvSourceAdapter implements SourceAdapter {
     return read( source, limit );
   }
 
+  /**
+   * Reads up to {@code limit} rows of the file, profiling each column as it goes: every value is checked against the
+   * type detected from the first lines (as the sample and the load use), and the line it was on kept for examples.
+   */
+  @Override
+  public DatasetProfile profile( Source source, int limit, String table ) {
+    CsvFile f = open( source );
+    try {
+      Detected detected = detect( lines( f, Math.max( f.detectLines, f.header + 1 ) ), f );
+      List<ColumnProfiler> profilers = new ArrayList<>();
+      for ( int c = 0; c < detected.columns.size(); c++ ) {
+        SourceColumn col = detected.columns.get( c );
+        ValueMetaInterface meta = detected.metas.get( c );
+        profilers.add( new ColumnProfiler( col.getName(), null, col.getType(), text -> {
+          try {
+            Object v = parse( text, meta, col.getType() );
+            if ( v == null ) {
+              throw new IllegalArgumentException( "empty" );
+            }
+            return v;
+          } catch ( KettleException e ) {
+            throw new IllegalArgumentException( e.getMessage(), e );
+          }
+        } ) );
+      }
+      long[] rows = { 0 };
+      boolean[] more = { false };
+      eachLine( f, ( values, n ) -> {
+        if ( n <= f.header ) {
+          return true;
+        }
+        if ( rows[ 0 ] >= limit ) {
+          more[ 0 ] = true;
+          return false;
+        }
+        rows[ 0 ]++;
+        // Lines are counted as the file has them (header included); a workbook's from the table's first row.
+        long line = f.workbook ? n + f.startRow - 1 : n;
+        for ( int c = 0; c < profilers.size(); c++ ) {
+          profilers.get( c ).add( c < values.size() ? values.get( c ) : null, line );
+        }
+        return true;
+      } );
+      List<ColumnProfiler.ColumnProfile> columns = new ArrayList<>();
+      profilers.forEach( p -> columns.add( p.result() ) );
+      DatasetProfile.TypesFrom from = f.parquetTypes != null ? DatasetProfile.TypesFrom.DATABASE : DatasetProfile.TypesFrom.FILE;
+      return new DatasetProfile( rows[ 0 ], more[ 0 ], from, columns );
+    } catch ( IOException | KettleException e ) {
+      throw JdbcSourceSupport.failed( "The file could not be read: " + e.getMessage(), e );
+    }
+  }
+
   // ------------------------------------------------------------------------------------------------
 
   /** A file with how to read it decided: given in the definition, or detected as the wizard does. */
