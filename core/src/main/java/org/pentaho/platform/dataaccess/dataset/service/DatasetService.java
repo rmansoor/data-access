@@ -23,6 +23,10 @@ import org.apache.commons.logging.LogFactory;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.FileSource;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
+import org.pentaho.metadata.model.Domain;
+import org.pentaho.platform.dataaccess.dataset.migration.RepublishCheck;
+import org.pentaho.platform.dataaccess.dataset.migration.WizardSourceConverter;
+import org.pentaho.platform.dataaccess.dataset.migration.WizardSources;
 import org.pentaho.platform.dataaccess.dataset.model.DatasetModelGenerator;
 import org.pentaho.platform.dataaccess.dataset.model.ModelPublisher;
 import org.pentaho.platform.dataaccess.dataset.model.PhysicalSource;
@@ -1033,6 +1037,248 @@ public class DatasetService {
     FileSource f = s == null || s.getType() != SourceType.FILE ? null : s.getFile();
     String table = f == null ? null : f.getStagingTable();
     return table == null || table.trim().isEmpty() ? null : table;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Upgrading Data Source Wizard sources (CWBA-64)
+
+  private static final Object UPGRADE_LOCK = new Object();
+
+  /** A wizard source on the server: ready to upgrade, upgraded (to {@code datasetId}), or unreadable (with a reason). */
+  public static final class WizardSource {
+    public enum Status { READY, UPGRADED, UNREADABLE }
+
+    private final String domainId;
+    private final String name;
+    private final WizardSourceConverter.Kind kind;
+    private final Status status;
+    private final String reason;
+    private final String datasetId;
+
+    WizardSource( String domainId, String name, WizardSourceConverter.Kind kind, Status status, String reason, String datasetId ) {
+      this.domainId = domainId;
+      this.name = name;
+      this.kind = kind;
+      this.status = status;
+      this.reason = reason;
+      this.datasetId = datasetId;
+    }
+
+    public String getDomainId() {
+      return domainId;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    public WizardSourceConverter.Kind getKind() {
+      return kind;
+    }
+
+    public Status getStatus() {
+      return status;
+    }
+
+    public String getReason() {
+      return reason;
+    }
+
+    public String getDatasetId() {
+      return datasetId;
+    }
+  }
+
+  /** A wizard source as a dataset would hold it, and what publishing that dataset would change; nothing is stored. */
+  public static final class WizardPreview {
+    private final WizardSourceConverter.Conversion conversion;
+    private final RepublishCheck.Result check;
+    private final String datasetId;
+
+    WizardPreview( WizardSourceConverter.Conversion conversion, RepublishCheck.Result check, String datasetId ) {
+      this.conversion = conversion;
+      this.check = check;
+      this.datasetId = datasetId;
+    }
+
+    public WizardSourceConverter.Conversion getConversion() {
+      return conversion;
+    }
+
+    /** Null when the source can't be read. */
+    public RepublishCheck.Result getCheck() {
+      return check;
+    }
+
+    /** The dataset it was upgraded to, or null. */
+    public String getDatasetId() {
+      return datasetId;
+    }
+  }
+
+  /** The server's wizard sources, each with whether it can be upgraded or was. */
+  public List<WizardSource> wizardSources() {
+    requireManage();
+    WizardSources wizard = sources.wizardSources();
+    Map<String, String> upgraded = upgradedDomains();
+    List<WizardSource> out = new ArrayList<>();
+    for ( String domainId : wizard.domainIds() ) {
+      Domain domain;
+      try {
+        domain = wizard.domain( domainId );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Domain " + domainId + " could not be read for the wizard source list", e );
+        continue;
+      }
+      WizardSourceConverter.Kind kind = WizardSourceConverter.kind( domain );
+      if ( kind == null ) {
+        continue;
+      }
+      if ( upgraded.containsKey( domainId ) ) {
+        out.add( new WizardSource( domainId, domainName( domain ), kind, WizardSource.Status.UPGRADED, null, upgraded.get( domainId ) ) );
+        continue;
+      }
+      WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+      out.add( new WizardSource( domainId, c.getName(), kind, c.isReadable() ? WizardSource.Status.READY : WizardSource.Status.UNREADABLE,
+        c.getUnreadable(), null ) );
+    }
+    out.sort( Comparator.comparing( ( WizardSource w ) -> w.getName() == null ? "" : w.getName().toLowerCase( Locale.ROOT ) ) );
+    return out;
+  }
+
+  /** A wizard source opened read-only: the definition it would become, what isn't carried over, what publishing would change. */
+  public WizardPreview wizardSource( String domainId ) {
+    requireManage();
+    Domain domain = wizardDomain( domainId );
+    WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+    RepublishCheck.Result check = null;
+    if ( c.isReadable() ) {
+      check = RepublishCheck.check( domain, sources.wizardSources().mondrianSchema( c.getDefinition().getLegacy().getCatalogName() ),
+        json.read( json.write( c.getDefinition() ) ) );
+    }
+    return new WizardPreview( c, check, upgradedDomains().get( domainId ) );
+  }
+
+  /**
+   * Upgrades a wizard source to a dataset: the definition is stored (owned by the caller, marked as upgraded,
+   * with the source's domain, model and catalog ids) and a copy of the original files is kept with it. The
+   * source itself is left as it is, so reports keep running on it until the dataset is published. Upgrading
+   * an upgraded source returns its dataset, and finishes an upgrade that failed halfway.
+   *
+   * @throws DatasetApiException NOT_FOUND for an unknown domain or one the wizard didn't make; VALIDATION_FAILED
+   *                             when its state can't be read (nothing is stored)
+   */
+  public StoredDataset upgradeWizardSource( String domainId ) {
+    return upgrade( domainId ).getDataset();
+  }
+
+  /** What an upgrade did: the dataset, and whether it was created now (not upgraded earlier). */
+  public static final class Upgrade {
+    private final StoredDataset dataset;
+    private final boolean created;
+
+    Upgrade( StoredDataset dataset, boolean created ) {
+      this.dataset = dataset;
+      this.created = created;
+    }
+
+    public StoredDataset getDataset() {
+      return dataset;
+    }
+
+    public boolean isCreated() {
+      return created;
+    }
+  }
+
+  /** As {@link #upgradeWizardSource}, saying whether the dataset was created now. */
+  public Upgrade upgrade( String domainId ) {
+    requireManage();
+    WizardSources wizard = sources.wizardSources();
+    synchronized ( UPGRADE_LOCK ) {
+      String existing = upgradedDomains().get( domainId );
+      if ( existing != null ) {
+        StoredDataset s = load( existing );
+        if ( wizard.original( existing ).isEmpty() ) {
+          keepOriginal( existing, domainId, wizardDomain( domainId ), s.getDefinition().getLegacy().getCatalogName() );
+        }
+        return new Upgrade( s, false );
+      }
+      Domain domain = wizardDomain( domainId );
+      WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+      if ( !c.isReadable() ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, "", "\"" + c.getName() + "\" can't be upgraded: " + c.getUnreadable()
+          + ". It is left as it is.", List.of( new DatasetProblem( "", c.getUnreadable() ) ), null );
+      }
+      DatasetDefinition d = c.getDefinition();
+      d.setId( uniqueId( d.getName() ) );
+      d.setOwner( currentUser.get() );
+      d.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
+      d.getLegacy().setUpgradedAt( java.time.Instant.now().toString() );
+      StoredDataset created = store.create( d );
+      keepOriginal( d.getId(), domainId, domain, d.getLegacy().getCatalogName() );
+      return new Upgrade( created, true );
+    }
+  }
+
+  /** The original files of the wizard source a dataset was upgraded from (a zip). */
+  public byte[] wizardOriginal( String id ) {
+    requireView();
+    StoredDataset s = readable( id );
+    if ( s.getDefinition().getLegacy() == null || s.getDefinition().getLegacy().getUpgradedFrom() == null ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "Dataset \"" + id + "\" wasn't upgraded from a Data Source Wizard source" );
+    }
+    return sources.wizardSources().original( id ).orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND,
+      "The original files of \"" + id + "\" weren't kept; upgrade the source again to keep them" ) );
+  }
+
+  /** Domain id -> the dataset upgraded from it, for every upgraded dataset (whoever may see it). */
+  private Map<String, String> upgradedDomains() {
+    Map<String, String> out = new java.util.HashMap<>();
+    for ( StoredDataset s : store.list() ) {
+      DatasetDefinition.LegacyIds l = s.getDefinition().getLegacy();
+      if ( l != null && l.getUpgradedFrom() != null && l.getDomainId() != null ) {
+        out.put( l.getDomainId(), s.getDefinition().getId() );
+      }
+    }
+    return out;
+  }
+
+  private Domain wizardDomain( String domainId ) {
+    Domain domain = domainId == null ? null : sources.wizardSources().domain( domainId );
+    if ( domain == null || WizardSourceConverter.kind( domain ) == null ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "No Data Source Wizard source with id \"" + domainId + "\"" );
+    }
+    return domain;
+  }
+
+  private static String domainName( Domain domain ) {
+    org.pentaho.metadata.model.LogicalModel m = domain.getLogicalModels().get( 0 );
+    return m.getName() == null ? domain.getId() : m.getName().getString( "en_US" );
+  }
+
+  /** The source's XMI and Mondrian schema, zipped, kept with the dataset. */
+  private void keepOriginal( String datasetId, String domainId, Domain domain, String catalogName ) {
+    WizardSources wizard = sources.wizardSources();
+    try {
+      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+      try ( java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream( bytes ) ) {
+        String base = domainId.replaceAll( "\\.xmi$", "" ).replaceAll( "[^A-Za-z0-9._ -]", "_" );
+        zip.putNextEntry( new java.util.zip.ZipEntry( base + ".xmi" ) );
+        zip.write( wizard.xmi( domainId, domain ).getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
+        zip.closeEntry();
+        String schema = catalogName == null ? null : wizard.mondrianSchema( catalogName );
+        if ( schema != null ) {
+          zip.putNextEntry( new java.util.zip.ZipEntry( base + ".mondrian.xml" ) );
+          zip.write( schema.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
+          zip.closeEntry();
+        }
+      }
+      wizard.keepOriginal( datasetId, bytes.toByteArray() );
+    } catch ( java.io.IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.INTERNAL, "", "\"" + datasetId + "\" was upgraded, but the source's original files couldn't be "
+        + "kept with it; upgrade the source again to finish", null, e );
+    }
   }
 
   /** The dataset, if the caller may see it; otherwise NOT_FOUND, so its existence isn't revealed. */

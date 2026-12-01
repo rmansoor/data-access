@@ -395,6 +395,62 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/wizard-sources": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listWizardSources",
+        "summary": "List the server's Data Source Wizard sources",
+        "description": "Metadata domains the Data Source Wizard made (CSV uploads, SQL queries, joined tables), each READY to upgrade to a dataset, UPGRADED (with the dataset's id), or UNREADABLE (with the reason; it is left as it is). Needs the permission to manage datasets. Reading changes nothing.",
+        "responses": {
+          "200": { "description": "The sources", "content": { "application/json": { "schema": { "type": "object", "required": ["sources"], "properties": { "sources": { "type": "array", "items": { "$ref": "#/components/schemas/WizardSource" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources/{domainId}": {
+      "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "previewWizardSource",
+        "summary": "Open a Data Source Wizard source read-only",
+        "description": "The definition upgrading would store (`definition`), what it doesn't carry over (`notes`), and what publishing the upgraded dataset would change for saved reports (`publish.differences`: fields, categories, cube, dimensions, levels or measures reports would no longer find; `publish.unpublishable`: why it can't be published until edited). Nothing is stored.",
+        "responses": {
+          "200": { "description": "The source as a dataset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WizardPreview" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources/{domainId}/upgrade": {
+      "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "upgradeWizardSource",
+        "summary": "Upgrade a Data Source Wizard source to a dataset",
+        "description": "Stores the source as a dataset owned by the caller, marked as upgraded (`legacy.upgradedFrom`), keeping its domain id, model id and Mondrian catalog name and the ids saved reports use, and keeps a copy of the source's original files with it. The source itself is left as it is: reports keep running on it until the dataset is published. Upgrading again returns the same dataset (200), and finishes an upgrade that failed halfway.",
+        "responses": {
+          "201": { "description": "Upgraded", "headers": { "ETag": { "$ref": "#/components/headers/ETag" }, "Location": { "schema": { "type": "string" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "200": { "description": "Upgraded earlier: the same dataset", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/wizard-original": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getWizardOriginal",
+        "summary": "Download the original files of an upgraded source",
+        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded.",
+        "responses": {
+          "200": { "description": "The original files", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/certification": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "put": {
@@ -489,6 +545,7 @@
   },
   "components": {
     "parameters": {
+      "DomainId": { "name": "domainId", "in": "path", "required": true, "description": "The metadata domain's id, such as \"Sales.xmi\"", "schema": { "type": "string", "minLength": 1 } },
       "Id": {
         "name": "id", "in": "path", "required": true,
         "description": "The dataset's id: letters, digits, '.', '-' and '_', starting with a letter or digit, at most 100 characters",
@@ -529,6 +586,38 @@
       "Internal": { "description": "`internal`: something else went wrong; the details are in the server log", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
     },
     "schemas": {
+      "WizardSource": {
+        "type": "object",
+        "required": ["domainId", "kind", "status"],
+        "properties": {
+          "domainId": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+          "status": { "type": "string", "enum": ["READY", "UPGRADED", "UNREADABLE"] },
+          "reason": { "type": "string", "description": "Why it can't be upgraded (UNREADABLE)" },
+          "datasetId": { "type": "string", "description": "The dataset it was upgraded to (UPGRADED)" }
+        }
+      },
+      "WizardPreview": {
+        "type": "object",
+        "required": ["domainId", "kind", "notes"],
+        "properties": {
+          "domainId": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+          "datasetId": { "type": "string", "description": "Present once upgraded" },
+          "unreadable": { "type": "string", "description": "Why its saved state can't be read; then there is no definition" },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" },
+          "notes": { "type": "array", "items": { "type": "string" }, "description": "What the definition doesn't carry over" },
+          "publish": {
+            "type": "object",
+            "properties": {
+              "unpublishable": { "type": "string" },
+              "differences": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      },
       "DatasetDefinition": { "$ref": "dataset-definition.schema.json" },
       "Schedule": {
         "type": "object",
@@ -599,6 +688,15 @@
             "type": "object",
             "description": "Present while the dataset is certified",
             "properties": { "by": { "type": "string" }, "at": { "type": "string", "format": "date-time" }, "note": { "type": "string" } }
+          },
+          "upgraded": {
+            "type": "object",
+            "description": "Present when the dataset was upgraded from a Data Source Wizard source",
+            "properties": {
+              "from": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+              "domainId": { "type": "string" },
+              "at": { "type": "string", "format": "date-time" }
+            }
           },
           "warning": {
             "type": "object",

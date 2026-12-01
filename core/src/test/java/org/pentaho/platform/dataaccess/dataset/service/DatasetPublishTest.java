@@ -221,14 +221,19 @@ public class DatasetPublishTest {
   public void anInvalidModelIsntPublished() {
     StoredDataset s = loadedOrders();
     DatasetDefinition d = s.getDefinition();
-    d.getModel().getMeasures().get( 0 ).setName( "Region" ); // the dimension's name too
+    // two measures with one name (a measure may share a dimension's name, as in Mondrian)
+    DatasetDefinition.Measure twin = new DatasetDefinition.Measure();
+    twin.setName( d.getModel().getMeasures().get( 0 ).getName() );
+    twin.setColumn( d.getModel().getMeasures().get( 0 ).getColumn() );
+    twin.setAggregation( DatasetDefinition.Aggregation.MAXIMUM );
+    d.getModel().getMeasures().add( twin );
     s = service.update( "orders", d, s.getVersion() ); // a draft may be invalid
     try {
       service.publish( "orders", s.getVersion() );
       fail( "published" );
     } catch ( DatasetApiException e ) {
       assertEquals( Code.VALIDATION_FAILED, e.getCode() );
-      assertEquals( "model.measures[0].name", e.getPath() );
+      assertEquals( "model.measures[" + ( d.getModel().getMeasures().size() - 1 ) + "].name", e.getPath() );
     }
     assertTrue( published.domains.isEmpty() );
   }

@@ -72,6 +72,7 @@ public final class SourceAdapters {
     adapters.publisher = new org.pentaho.platform.dataaccess.dataset.model.PlatformModelPublisher( connections );
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
+    adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
   }
 
@@ -168,6 +169,22 @@ public final class SourceAdapters {
   public SourceAdapters withHistory( org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history ) {
     this.history = history;
     return this;
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.migration.WizardSources wizard;
+
+  /** Sets where Data Source Wizard sources are read from (CWBA-64); for tests. */
+  public SourceAdapters withWizardSources( org.pentaho.platform.dataaccess.dataset.migration.WizardSources wizard ) {
+    this.wizard = wizard;
+    return this;
+  }
+
+  /** The server's Data Source Wizard sources, for upgrading them to datasets (CWBA-64). */
+  public org.pentaho.platform.dataaccess.dataset.migration.WizardSources wizardSources() {
+    if ( wizard == null ) {
+      throw new DatasetApiException( Code.NOT_IMPLEMENTED, "This server can't read Data Source Wizard sources" );
+    }
+    return wizard;
   }
 
   /** Sets where published datasets go; for tests. */

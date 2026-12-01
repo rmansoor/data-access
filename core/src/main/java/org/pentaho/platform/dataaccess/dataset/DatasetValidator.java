@@ -209,7 +209,10 @@ public final class DatasetValidator {
     if ( m == null ) {
       return;
     }
+    // Dimension names are unique among dimensions and measure names among measures, as in Mondrian ([Measures] is a
+    // dimension of its own): the Data Source Wizard named a column's dimension and measure alike (CWBA-64).
     Set<String> names = new HashSet<>();
+    Set<String> measureNames = new HashSet<>();
     for ( int i = 0; i < m.getDimensions().size(); i++ ) {
       Dimension dim = m.getDimensions().get( i );
       String at = "model.dimensions[" + i + "]";
@@ -217,7 +220,7 @@ public final class DatasetValidator {
         run.add( at, "is empty" );
         continue;
       }
-      uniqueName( dim.getName(), at, names, run );
+      uniqueName( dim.getName(), at, names, "dimension", run );
       if ( dim.getLevels().isEmpty() ) {
         run.add( at + ".levels", "needs at least one level" );
       }
@@ -232,7 +235,7 @@ public final class DatasetValidator {
         run.add( at, "is empty" );
         continue;
       }
-      uniqueName( measure.getName(), at, names, run );
+      uniqueName( measure.getName(), at, measureNames, "measure", run );
       Column column = knownColumn( measure.getColumn(), at + ".column", columns, run );
       if ( measure.getAggregation() == null ) {
         run.add( at + ".aggregation", "is required" );
@@ -244,11 +247,11 @@ public final class DatasetValidator {
     }
   }
 
-  private static void uniqueName( String name, String at, Set<String> names, Run run ) {
+  private static void uniqueName( String name, String at, Set<String> names, String what, Run run ) {
     if ( blank( name ) ) {
       run.add( at + ".name", "is required" );
     } else if ( !names.add( name.toLowerCase( Locale.ROOT ) ) ) {
-      run.add( at + ".name", "\"" + name + "\" is used by another dimension or measure" );
+      run.add( at + ".name", "\"" + name + "\" is used by another " + what );
     }
   }
 

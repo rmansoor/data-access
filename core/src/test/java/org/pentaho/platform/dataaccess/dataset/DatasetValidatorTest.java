@@ -97,12 +97,23 @@ public class DatasetValidatorTest {
         + "\"columns\":[{\"name\":\"x\",\"type\":\"STRING\"},{\"name\":\"y\",\"table\":\"Z\",\"type\":\"STRING\"}]}" ) );
   }
 
+  /** As in Mondrian: a dimension and a measure may share a name (the wizard named them alike); two measures may not. */
+  @Test
+  public void namesAreUniqueAmongDimensionsAndAmongMeasures() {
+    assertEquals( List.of( "model.dimensions[1].name: \"amount\" is used by another dimension",
+        "model.measures[1].name: \"Amount\" is used by another measure" ),
+      problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"SQL\",\"connection\":\"c\",\"sql\":\"q\"},"
+        + "\"columns\":[{\"name\":\"amount\",\"type\":\"DECIMAL\"}],"
+        + "\"model\":{\"dimensions\":[{\"name\":\"Amount\",\"levels\":[\"amount\"]},{\"name\":\"amount\",\"levels\":[\"amount\"]}],"
+        + "\"measures\":[{\"name\":\"amount\",\"column\":\"amount\",\"aggregation\":\"SUM\"},"
+        + "{\"name\":\"Amount\",\"column\":\"amount\",\"aggregation\":\"MAXIMUM\"}]}}" ) );
+  }
+
   @Test
   public void checksTheModelAgainstTheColumns() {
     assertEquals( List.of(
         "model.dimensions[0].levels[1]: \"city\" is not a column of this dataset",
         "model.dimensions[1].levels: needs at least one level",
-        "model.measures[0].name: \"region\" is used by another dimension or measure",
         "model.measures[0].aggregation: SUM needs a number column; \"region\" is STRING (use COUNT or COUNT_DISTINCT)",
         "model.measures[1].column: is required",
         "model.measures[1].aggregation: is required" ),

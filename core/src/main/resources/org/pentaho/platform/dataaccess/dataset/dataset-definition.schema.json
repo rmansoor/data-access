@@ -190,12 +190,36 @@
       "then": { "required": ["cron"] }
     },
     "legacy": {
+      "description": "Server-managed. Ids reports use to find the published dataset, kept across republishing; for a dataset upgraded from a Data Source Wizard source also what it was, when, and the wizard's category and field ids, which publishing keeps.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "domainId": { "type": "string" },
         "modelId": { "type": "string" },
-        "catalogName": { "type": "string" }
+        "catalogName": { "type": "string" },
+        "upgradedFrom": { "enum": [ "CSV", "SQL", "MULTI_TABLE" ] },
+        "upgradedAt": { "type": "string", "format": "date-time" },
+        "categoryIds": { "type": "array", "items": { "$ref": "#/$defs/legacyCategoryId" } },
+        "columnIds": { "type": "array", "items": { "$ref": "#/$defs/legacyColumnId" } }
+      }
+    },
+    "legacyCategoryId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "id" ],
+      "properties": {
+        "table": { "type": "string" },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "legacyColumnId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "sourceName", "id" ],
+      "properties": {
+        "table": { "type": "string" },
+        "sourceName": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
       }
     }
   }

@@ -105,6 +105,11 @@ public class DatasetsResource {
           item.putObject( "published" ).put( "domainId", d.getLegacy().getDomainId() )
             .put( "catalogName", d.getLegacy().getCatalogName() );
         }
+        if ( d.getLegacy() != null && d.getLegacy().getUpgradedFrom() != null ) {
+          // CWBA-64: upgraded from a Data Source Wizard source
+          item.putObject( "upgraded" ).put( "from", d.getLegacy().getUpgradedFrom() ).put( "domainId", d.getLegacy().getDomainId() );
+          putIfPresent( (ObjectNode) item.get( "upgraded" ), "at", d.getLegacy().getUpgradedAt() );
+        }
         if ( d.getCertification() != null ) {
           item.set( "certification", mapper.valueToTree( d.getCertification() ) );
         }
@@ -130,6 +135,88 @@ public class DatasetsResource {
       URI location = URI.create( BASE + URLEncoder.encode( created.getDefinition().getId(), StandardCharsets.UTF_8 ) );
       return definition( Response.created( location ), created );
     } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Data Source Wizard sources (CWBA-64)
+
+  /**
+   * {@code {"sources": [{domainId, name, kind: CSV|SQL|MULTI_TABLE, status: READY|UPGRADED|UNREADABLE, reason?,
+   * datasetId?}]}}: the server's Data Source Wizard sources. Needs the permission to manage datasets.
+   */
+  @GET
+  @Path( "wizard-sources" )
+  public Response wizardSources() {
+    return handle( () -> {
+      ObjectNode body = mapper.createObjectNode();
+      ArrayNode items = body.putArray( "sources" );
+      for ( DatasetService.WizardSource w : service.get().wizardSources() ) {
+        ObjectNode item = items.addObject();
+        item.put( "domainId", w.getDomainId() );
+        putIfPresent( item, "name", w.getName() );
+        item.put( "kind", w.getKind().name() );
+        item.put( "status", w.getStatus().name() );
+        putIfPresent( item, "reason", w.getReason() );
+        putIfPresent( item, "datasetId", w.getDatasetId() );
+      }
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
+  /**
+   * A wizard source opened read-only: {@code {domainId, name, kind, datasetId?, unreadable?, definition?, notes: [..],
+   * publish?: {unpublishable?, differences: [..]}}}. {@code definition} is what upgrading would store; {@code notes} what
+   * it doesn't carry over; {@code publish} what publishing the upgraded dataset would change for saved reports.
+   */
+  @GET
+  @Path( "wizard-sources/{domainId}" )
+  public Response wizardSource( @PathParam( "domainId" ) String domainId ) {
+    return handle( () -> {
+      DatasetService.WizardPreview p = service.get().wizardSource( domainId );
+      org.pentaho.platform.dataaccess.dataset.migration.WizardSourceConverter.Conversion c = p.getConversion();
+      ObjectNode body = mapper.createObjectNode();
+      body.put( "domainId", c.getDomainId() );
+      putIfPresent( body, "name", c.getName() );
+      body.put( "kind", c.getKind().name() );
+      putIfPresent( body, "datasetId", p.getDatasetId() );
+      putIfPresent( body, "unreadable", c.getUnreadable() );
+      if ( c.getDefinition() != null ) {
+        body.set( "definition", mapper.readTree( json.write( c.getDefinition() ) ) );
+      }
+      ArrayNode notes = body.putArray( "notes" );
+      c.getNotes().forEach( notes::add );
+      if ( p.getCheck() != null ) {
+        ObjectNode publish = body.putObject( "publish" );
+        putIfPresent( publish, "unpublishable", p.getCheck().getUnpublishable() );
+        ArrayNode diffs = publish.putArray( "differences" );
+        p.getCheck().getDifferences().forEach( diffs::add );
+      }
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
+  /**
+   * Upgrades a wizard source to a dataset (201 with its definition and version), or returns the dataset it was
+   * upgraded to (200). The source is left as it is; 422 when its saved state can't be read.
+   */
+  @POST
+  @Path( "wizard-sources/{domainId}/upgrade" )
+  public Response upgradeWizardSource( @PathParam( "domainId" ) String domainId ) {
+    return handle( () -> {
+      DatasetService.Upgrade u = service.get().upgrade( domainId );
+      StoredDataset s = u.getDataset();
+      URI location = URI.create( BASE + URLEncoder.encode( s.getDefinition().getId(), StandardCharsets.UTF_8 ) );
+      return definition( u.isCreated() ? Response.created( location ) : Response.ok().location( location ), s );
+    } );
+  }
+
+  /** The original files (XMI, Mondrian schema) of the wizard source a dataset was upgraded from, as a zip. */
+  @GET
+  @Path( "{id}/wizard-original" )
+  @Produces( "application/zip" )
+  public Response wizardOriginal( @PathParam( "id" ) String id ) {
+    return handle( () -> Response.ok( service.get().wizardOriginal( id ), "application/zip" )
+      .header( "Content-Disposition", "attachment; filename=\"" + id + "-wizard-original.zip\"" ).build() );
   }
 
   @GET
