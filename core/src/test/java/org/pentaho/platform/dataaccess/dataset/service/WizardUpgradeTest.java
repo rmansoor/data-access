@@ -116,7 +116,8 @@ public class WizardUpgradeTest {
     assertNull( p.getCheck().getUnpublishable() );
     assertNull( p.getDatasetId() );
     assertTrue( store.list().isEmpty() );
-    assertTrue( service.wizardSource( "Sample_DB_Table_Joins.xmi" ).getCheck().getUnpublishable().contains( "star" ) );
+    // a chain of joins (a snowflake) publishes since CWBA-73
+    assertNull( service.wizardSource( "Sample_DB_Table_Joins.xmi" ).getCheck().getUnpublishable() );
   }
 
   @Test

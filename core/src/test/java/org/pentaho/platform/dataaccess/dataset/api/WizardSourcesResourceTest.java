@@ -83,7 +83,9 @@ public class WizardSourcesResourceTest {
     assertEquals( "select * from products", preview.at( "/definition/source/sql" ).asText() );
     assertEquals( 0, preview.at( "/publish/differences" ).size() );
     JsonNode chain = body( resource.wizardSource( "Sample_DB_Table_Joins.xmi" ) );
-    assertTrue( chain.at( "/publish/unpublishable" ).asText().contains( "star" ) );
+    // a chain of joins (a snowflake) publishes since CWBA-73
+    assertTrue( chain.at( "/publish/unpublishable" ).isMissingNode() );
+    assertEquals( 0, chain.at( "/publish/differences" ).size() );
     assertEquals( 1, chain.get( "notes" ).size() );
 
     Response created = resource.upgradeWizardSource( "Sample_SQL_Query.xmi" );
