@@ -464,6 +464,12 @@ public class WizardSourceConverter {
       return;
     }
     Model model = new Model();
+    if ( notBlank( cubes.get( 0 ).getName() ) ) {
+      if ( d.getLegacy() == null ) {
+        d.setLegacy( new LegacyIds() );
+      }
+      d.getLegacy().setCubeName( cubes.get( 0 ).getName() );
+    }
     Map<String, String> labels = new HashMap<>();
     d.getColumns().forEach( c -> labels.put( c.getName(), c.getLabel() != null ? c.getLabel() : c.getName() ) );
     Set<String> used = new HashSet<>();
@@ -597,7 +603,7 @@ public class WizardSourceConverter {
 
   private static void legacy( DatasetDefinition d, String domainId, Kind kind, LogicalModel reporting, List<LogicalTable> tables,
                               Map<String, String> tableName, Map<String, String> byPhysical, String catalogName ) {
-    LegacyIds l = new LegacyIds();
+    LegacyIds l = d.getLegacy() == null ? new LegacyIds() : d.getLegacy();
     l.setDomainId( domainId );
     l.setModelId( reporting.getId() );
     l.setCatalogName( catalogName );

@@ -172,6 +172,7 @@ public class DatasetModelGenerator {
     String mondrian = null;
     if ( olap ) {
       analysis.setProperty( "MondrianCatalogRef", ids.getCatalogName() );
+      keepCubeName( analysis, d );
       try {
         mondrian = new MondrianModelExporter( analysis, LOCALE ).createMondrianModelXML();
         if ( !source.getJoins().isEmpty() ) {
@@ -585,6 +586,17 @@ public class DatasetModelGenerator {
       }
     }
     return name;
+  }
+
+  /** An upgraded source's cube keeps its name (Analyzer reports name it); the modeler names it after the catalog. */
+  @SuppressWarnings( "unchecked" )
+  private static void keepCubeName( LogicalModel analysis, DatasetDefinition d ) {
+    String name = d.getLegacy() == null ? null : d.getLegacy().getCubeName();
+    List<org.pentaho.metadata.model.olap.OlapCube> cubes =
+      (List<org.pentaho.metadata.model.olap.OlapCube>) analysis.getProperty( "olap_cubes" );
+    if ( name != null && !name.trim().isEmpty() && cubes != null && !cubes.isEmpty() ) {
+      cubes.get( 0 ).setName( name.trim() );
+    }
   }
 
   private static boolean hasMeasures( ModelerWorkspace ws ) {

@@ -266,6 +266,7 @@ public class WizardSourceConverterTest {
     Domain d = sample( "Sample_Star_Schema" );
     LogicalModel reporting = WizardSourceConverter.wizardModel( d );
     assertEquals( List.of( "star" ), WizardSourceConverter.catalogNames( d, reporting, "star" ) );
+    assertEquals( "star", new WizardSourceConverter().convert( "Sample_Star_Schema.xmi", d ).getDefinition().getLegacy().getCubeName() );
     LogicalModel olap = new LogicalModel();
     olap.setId( reporting.getId() + "_OLAP" );
     olap.setProperty( WizardSourceConverter.PROP_CATALOG, "Sample_Star_Schema" );

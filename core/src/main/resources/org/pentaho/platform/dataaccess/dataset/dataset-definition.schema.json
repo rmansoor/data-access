@@ -197,6 +197,7 @@
         "domainId": { "type": "string" },
         "modelId": { "type": "string" },
         "catalogName": { "type": "string" },
+        "cubeName": { "type": "string" },
         "upgradedFrom": { "enum": [ "CSV", "SQL", "MULTI_TABLE" ] },
         "upgradedAt": { "type": "string", "format": "date-time" },
         "publishedAt": { "type": "string", "format": "date-time" },

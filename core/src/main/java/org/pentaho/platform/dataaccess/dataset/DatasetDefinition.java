@@ -852,17 +852,20 @@ public class DatasetDefinition {
    * <p>
    * A dataset upgraded from a Data Source Wizard source (CWBA-64) also records what it was
    * ({@code upgradedFrom}: CSV, SQL or MULTI_TABLE), when ({@code upgradedAt}), when it was first published
-   * over the source ({@code publishedAt}; until then the ids still belong to the wizard source), and the
+   * over the source ({@code publishedAt}; until then the ids still belong to the wizard source), the name
+   * of its Mondrian cube ({@code cubeName}, which Analyzer reports name; a new dataset's cube is named after
+   * its catalog), and the
    * wizard's ids of the reporting model's fields ({@code columnIds}) and categories ({@code categoryIds}),
    * which saved reports name; publishing keeps them.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "upgradedFrom", "upgradedAt", "publishedAt", "categoryIds", "columnIds" } )
+  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "cubeName", "upgradedFrom", "upgradedAt", "publishedAt", "categoryIds", "columnIds" } )
   public static class LegacyIds {
     private String domainId;
     private String modelId;
     private String catalogName;
     private String upgradedFrom;
+    private String cubeName;
     private String upgradedAt;
     private String publishedAt;
     private List<LegacyCategoryId> categoryIds = new ArrayList<>();
@@ -908,6 +911,14 @@ public class DatasetDefinition {
 
     public void setUpgradedAt( String upgradedAt ) {
       this.upgradedAt = upgradedAt;
+    }
+
+    public String getCubeName() {
+      return cubeName;
+    }
+
+    public void setCubeName( String cubeName ) {
+      this.cubeName = cubeName;
     }
 
     public String getPublishedAt() {

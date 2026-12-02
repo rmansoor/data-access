@@ -248,6 +248,8 @@ public class WizardUpgradeTest {
     LogicalModel olap = new LogicalModel();
     olap.setId( reporting.getId() + "_OLAP" );
     olap.setProperty( "MondrianCatalogRef", "Star Copy" );
+    olap.setProperty( "olap_cubes", reporting.getProperty( "olap_cubes" ) );
+    olap.setProperty( "olap_dimensions", reporting.getProperty( "olap_dimensions" ) );
     d.addLogicalModel( olap );
     wizard.add( "Star_Copy.xmi", d, xmi );
     wizard.addSchema( "star", "<Schema name=\"star\"/>" );
@@ -257,6 +259,12 @@ public class WizardUpgradeTest {
     DatasetDefinition up = service.upgradeWizardSource( "Star_Copy.xmi" ).getDefinition();
     assertEquals( "Star Copy", up.getLegacy().getCatalogName() );
     assertTrue( unzip( service.wizardOriginal( up.getId() ) ).containsKey( "Star_Copy.mondrian.xml" ) );
+    // the catalog is replaced in place, and its cube keeps the name Analyzer reports use
+    assertEquals( "star", up.getLegacy().getCubeName() );
+    service.publish( up.getId(), service.get( up.getId() ).getVersion() );
+    String schema = publisher.catalogs.get( "Star Copy" );
+    assertTrue( schema, schema.contains( "<Cube name=\"star\"" ) );
+    assertFalse( publisher.catalogs.containsKey( "star" ) );
   }
 
   static Map<String, byte[]> unzip( byte[] zip ) throws Exception {
