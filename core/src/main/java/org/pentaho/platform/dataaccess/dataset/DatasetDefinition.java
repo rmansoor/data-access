@@ -851,18 +851,20 @@ public class DatasetDefinition {
    * republishing and across migration from Data Source Wizard sources, so reports keep working.
    * <p>
    * A dataset upgraded from a Data Source Wizard source (CWBA-64) also records what it was
-   * ({@code upgradedFrom}: CSV, SQL or MULTI_TABLE), when ({@code upgradedAt}), and the wizard's ids of
-   * the reporting model's fields ({@code columnIds}) and categories ({@code categoryIds}), which saved
-   * reports name; publishing keeps them.
+   * ({@code upgradedFrom}: CSV, SQL or MULTI_TABLE), when ({@code upgradedAt}), when it was first published
+   * over the source ({@code publishedAt}; until then the ids still belong to the wizard source), and the
+   * wizard's ids of the reporting model's fields ({@code columnIds}) and categories ({@code categoryIds}),
+   * which saved reports name; publishing keeps them.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "upgradedFrom", "upgradedAt", "categoryIds", "columnIds" } )
+  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "upgradedFrom", "upgradedAt", "publishedAt", "categoryIds", "columnIds" } )
   public static class LegacyIds {
     private String domainId;
     private String modelId;
     private String catalogName;
     private String upgradedFrom;
     private String upgradedAt;
+    private String publishedAt;
     private List<LegacyCategoryId> categoryIds = new ArrayList<>();
     private List<LegacyColumnId> columnIds = new ArrayList<>();
 
@@ -906,6 +908,14 @@ public class DatasetDefinition {
 
     public void setUpgradedAt( String upgradedAt ) {
       this.upgradedAt = upgradedAt;
+    }
+
+    public String getPublishedAt() {
+      return publishedAt;
+    }
+
+    public void setPublishedAt( String publishedAt ) {
+      this.publishedAt = publishedAt;
     }
 
     public List<LegacyCategoryId> getCategoryIds() {

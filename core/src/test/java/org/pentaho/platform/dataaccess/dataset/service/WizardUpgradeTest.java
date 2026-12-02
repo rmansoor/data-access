@@ -19,6 +19,8 @@ import org.pentaho.metadata.util.XmiParser;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
 import org.pentaho.platform.dataaccess.dataset.migration.WizardSourceConverter;
 import org.pentaho.platform.dataaccess.dataset.migration.WizardSources;
+import org.pentaho.platform.dataaccess.dataset.model.InMemoryModelPublisher;
+import org.pentaho.metadata.model.LogicalModel;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService.WizardSource;
 import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
 
@@ -49,6 +51,7 @@ public class WizardUpgradeTest {
   private WizardSources.InMemory wizard;
   private boolean manage = true;
   private DatasetService service;
+  private InMemoryModelPublisher publisher;
 
   static Domain parse( String xmi ) throws Exception {
     return new XmiParser().parseXmi( new ByteArrayInputStream( xmi.getBytes( StandardCharsets.UTF_8 ) ) );
@@ -72,6 +75,7 @@ public class WizardUpgradeTest {
     WizardSourceConverter.wizardModel( b ).setProperty( "datasourceModel", "<not-the-wizard/>" );
     wizard.add( "Broken.xmi", b, broken );
     wizard.addSchema( "Sample CSV", "<Schema name=\"Sample CSV\"/>" );
+    publisher = new InMemoryModelPublisher();
     service = new DatasetService( store, new DatasetPermissions() {
       @Override
       public boolean canView() {
@@ -87,7 +91,7 @@ public class WizardUpgradeTest {
       public boolean canAdminister() {
         return false;
       }
-    }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ), SourceAdapters.none().withWizardSources( wizard ) );
+    }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ), SourceAdapters.none().withWizardSources( wizard ).withPublisher( publisher ) );
   }
 
   private Map<String, WizardSource> listed() {
@@ -206,6 +210,53 @@ public class WizardUpgradeTest {
     } catch ( DatasetApiException e ) {
       assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
     }
+  }
+
+  @Test
+  public void deletingAnUpgradeThatWasNeverPublishedLeavesTheSourceAlone() {
+    // stands in for what the wizard published
+    publisher.domains.put( "Sample_Star_Schema.xmi", "<original/>" );
+    publisher.catalogs.put( "star", "<Schema name=\"star\"/>" );
+    StoredDataset s = service.upgradeWizardSource( "Sample_Star_Schema.xmi" );
+    assertNull( s.getDefinition().getLegacy().getPublishedAt() );
+    service.delete( s.getDefinition().getId(), s.getVersion() );
+    assertEquals( "<original/>", publisher.domains.get( "Sample_Star_Schema.xmi" ) );
+    assertEquals( "<Schema name=\"star\"/>", publisher.catalogs.get( "star" ) );
+  }
+
+  @Test
+  public void aPublishedUpgradeOwnsTheSourcesIdsFromThen() {
+    StoredDataset s = service.upgradeWizardSource( "Sample_Star_Schema.xmi" );
+    String id = s.getDefinition().getId();
+    service.publish( id, s.getVersion() );
+    StoredDataset published = service.get( id );
+    assertNotNull( published.getDefinition().getLegacy().getPublishedAt() );
+    assertTrue( publisher.domains.containsKey( "Sample_Star_Schema.xmi" ) );
+    assertTrue( publisher.catalogs.containsKey( "star" ) );
+    service.delete( id, published.getVersion() );
+    assertFalse( publisher.domains.containsKey( "Sample_Star_Schema.xmi" ) );
+    assertFalse( publisher.catalogs.containsKey( "star" ) );
+  }
+
+  @Test
+  public void upgradeKeepsTheCatalogTheServerHas() throws Exception {
+    // as on a server: publishing the XMI wrote the real catalog name on an analysis model, the reporting model keeps a stale one
+    String xmi = file( "Sample_Star_Schema" );
+    Domain d = parse( xmi );
+    LogicalModel reporting = WizardSourceConverter.wizardModel( d );
+    reporting.setProperty( "MondrianCatalogRef", "stale" );
+    LogicalModel olap = new LogicalModel();
+    olap.setId( reporting.getId() + "_OLAP" );
+    olap.setProperty( "MondrianCatalogRef", "Star Copy" );
+    d.addLogicalModel( olap );
+    wizard.add( "Star_Copy.xmi", d, xmi );
+    wizard.addSchema( "star", "<Schema name=\"star\"/>" );
+    // only the name the source goes by has a catalog: it is the one kept
+    assertEquals( "star", service.wizardSource( "Star_Copy.xmi" ).getConversion().getDefinition().getLegacy().getCatalogName() );
+    wizard.addSchema( "Star Copy", "<Schema name=\"Star Copy\"/>" );
+    DatasetDefinition up = service.upgradeWizardSource( "Star_Copy.xmi" ).getDefinition();
+    assertEquals( "Star Copy", up.getLegacy().getCatalogName() );
+    assertTrue( unzip( service.wizardOriginal( up.getId() ) ).containsKey( "Star_Copy.mondrian.xml" ) );
   }
 
   static Map<String, byte[]> unzip( byte[] zip ) throws Exception {

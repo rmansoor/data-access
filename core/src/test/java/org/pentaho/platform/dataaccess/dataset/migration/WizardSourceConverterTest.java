@@ -259,4 +259,19 @@ public class WizardSourceConverterTest {
       // not a wizard source
     }
   }
+
+  /** A source published from its XMI gets an analysis model whose catalog reference wins over a stale one on the reporting model. */
+  @Test
+  public void catalogNamesPutTheAnalysisModelsReferenceFirst() throws Exception {
+    Domain d = sample( "Sample_Star_Schema" );
+    LogicalModel reporting = WizardSourceConverter.wizardModel( d );
+    assertEquals( List.of( "star" ), WizardSourceConverter.catalogNames( d, reporting, "star" ) );
+    LogicalModel olap = new LogicalModel();
+    olap.setId( reporting.getId() + "_OLAP" );
+    olap.setProperty( WizardSourceConverter.PROP_CATALOG, "Sample_Star_Schema" );
+    d.addLogicalModel( olap );
+    assertEquals( List.of( "Sample_Star_Schema", "star", "Star sales" ), WizardSourceConverter.catalogNames( d, reporting, "Star sales" ) );
+    assertEquals( "Sample_Star_Schema", new WizardSourceConverter().convert( "Sample_Star_Schema.xmi", d ).getDefinition().getLegacy()
+      .getCatalogName() );
+  }
 }

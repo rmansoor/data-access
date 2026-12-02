@@ -199,6 +199,7 @@
         "catalogName": { "type": "string" },
         "upgradedFrom": { "enum": [ "CSV", "SQL", "MULTI_TABLE" ] },
         "upgradedAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" },
         "categoryIds": { "type": "array", "items": { "$ref": "#/$defs/legacyCategoryId" } },
         "columnIds": { "type": "array", "items": { "$ref": "#/$defs/legacyColumnId" } }
       }

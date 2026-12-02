@@ -246,7 +246,7 @@ public class DatasetService {
     } catch ( RuntimeException e ) {
       LOG.warn( "Dataset " + id + " was deleted but its refresh history could not be", e );
     }
-    if ( PublishedIds.assigned( d ) && sources.canPublish() ) {
+    if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
         sources.publisher().unpublish( PublishedIds.of( d ) );
       } catch ( RuntimeException e ) {
@@ -323,8 +323,14 @@ public class DatasetService {
     DatasetModelGenerator.Generated g = generator.generate( d, source, ids );
     publisher.publish( connection, g );
     StoredDataset stored = current;
+    boolean firstOverWizardSource = !fixedNow && !PublishedIds.published( d );
     if ( fixedNow ) {
       ids.keepIn( d );
+    }
+    if ( firstOverWizardSource ) {
+      d.getLegacy().setPublishedAt( java.time.Instant.now().toString() );
+    }
+    if ( fixedNow || firstOverWizardSource ) {
       stored = store.update( d, expectedVersion );
     }
     return new Published( stored, ids, g.getMondrianSchema() != null, g.getWarnings() );
@@ -897,7 +903,7 @@ public class DatasetService {
         replaced.stream().filter( DatasetFiles::isStored ).forEach( sources.files()::delete );
       }
       List<String> warnings = new ArrayList<>( table.getWarnings() );
-      if ( PublishedIds.assigned( updated.getDefinition() ) && sources.canPublish() ) {
+      if ( PublishedIds.published( updated.getDefinition() ) && sources.canPublish() ) {
         try {
           republish( updated.getDefinition() );
           record.setRepublished( true );
@@ -1150,7 +1156,7 @@ public class DatasetService {
   public WizardPreview wizardSource( String domainId ) {
     requireManage();
     Domain domain = wizardDomain( domainId );
-    WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+    WizardSourceConverter.Conversion c = convertWizardSource( domainId, domain );
     RepublishCheck.Result check = null;
     if ( c.isReadable() ) {
       check = RepublishCheck.check( domain, sources.wizardSources().mondrianSchema( c.getDefinition().getLegacy().getCatalogName() ),
@@ -1205,7 +1211,7 @@ public class DatasetService {
         return new Upgrade( s, false );
       }
       Domain domain = wizardDomain( domainId );
-      WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+      WizardSourceConverter.Conversion c = convertWizardSource( domainId, domain );
       if ( !c.isReadable() ) {
         throw new DatasetApiException( Code.VALIDATION_FAILED, "", "\"" + c.getName() + "\" can't be upgraded: " + c.getUnreadable()
           + ". It is left as it is.", List.of( new DatasetProblem( "", c.getUnreadable() ) ), null );
@@ -1250,6 +1256,25 @@ public class DatasetService {
       throw new DatasetApiException( Code.NOT_FOUND, "No Data Source Wizard source with id \"" + domainId + "\"" );
     }
     return domain;
+  }
+
+  /**
+   * The source converted, keeping the name of the Mondrian catalog the server really has for it: the
+   * wizard can leave a stale name on the reporting model, and publishing over the wrong one would leave
+   * the source's own catalog (which saved analysis reports open) behind.
+   */
+  private WizardSourceConverter.Conversion convertWizardSource( String domainId, Domain domain ) {
+    WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+    if ( c.isReadable() ) {
+      WizardSources wizard = sources.wizardSources();
+      for ( String name : WizardSourceConverter.catalogNames( domain, WizardSourceConverter.wizardModel( domain ), c.getName() ) ) {
+        if ( wizard.mondrianSchema( name ) != null ) {
+          c.getDefinition().getLegacy().setCatalogName( name );
+          break;
+        }
+      }
+    }
+    return c;
   }
 
   private static String domainName( Domain domain ) {

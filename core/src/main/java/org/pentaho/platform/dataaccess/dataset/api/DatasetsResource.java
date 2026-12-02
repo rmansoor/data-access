@@ -101,7 +101,7 @@ public class DatasetsResource {
         }
         item.put( "version", s.getVersion() );
         item.put( "updated", s.getUpdated().toString() );
-        if ( org.pentaho.platform.dataaccess.dataset.model.PublishedIds.assigned( d ) ) {
+        if ( org.pentaho.platform.dataaccess.dataset.model.PublishedIds.published( d ) ) {
           item.putObject( "published" ).put( "domainId", d.getLegacy().getDomainId() )
             .put( "catalogName", d.getLegacy().getCatalogName() );
         }

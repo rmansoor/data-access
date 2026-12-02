@@ -51,6 +51,16 @@ public final class PublishedIds {
     return l != null && notBlank( l.getDomainId() ) && notBlank( l.getModelId() ) && notBlank( l.getCatalogName() );
   }
 
+  /**
+   * Whether the ids are the dataset's own published objects. A dataset upgraded from a Data Source Wizard
+   * source holds the source's ids from the start, but they stay the source's until the dataset is first
+   * published over it: until then deleting or refreshing the dataset must leave them alone.
+   */
+  public static boolean published( DatasetDefinition d ) {
+    LegacyIds l = d.getLegacy();
+    return assigned( d ) && ( l.getUpgradedFrom() == null || notBlank( l.getPublishedAt() ) );
+  }
+
   /** Keeps these ids in the definition. */
   public void keepIn( DatasetDefinition d ) {
     LegacyIds l = d.getLegacy() == null ? new LegacyIds() : d.getLegacy();

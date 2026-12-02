@@ -259,7 +259,7 @@ public class WizardSourceConverter {
       columns( d, kind, reporting, tables, tableName, byPhysical, precision, locale, notes );
       relationships( d, reporting, tables, tableName, notes );
       model( d, domain, reporting, byPhysical, locale, notes );
-      legacy( d, domainId, kind, reporting, tables, tableName, byPhysical, name );
+      legacy( d, domainId, kind, reporting, tables, tableName, byPhysical, catalogNames( domain, reporting, name ).get( 0 ) );
       return new Conversion( domainId, kind, name, d, notes, null );
     } catch ( RuntimeException e ) {
       return unreadable( domainId, kind, name, "the wizard's saved state can't be read (" + e.getClass().getSimpleName()
@@ -291,6 +291,8 @@ public class WizardSourceConverter {
     XStream xs = SerializationService.createXStreamWithAllowedTypes( null, MultiTableDatasourceDTO.class, SchemaModel.class,
       DatabaseType.class, JoinFieldModel.class, JoinRelationshipModel.class, JoinTableModel.class );
     xs.registerConverter( new LegacyDatasourceConverter() );
+    // in a plugin the default (web app) class loader can't see the wizard's classes
+    xs.setClassLoader( MultiTableDatasourceDTO.class.getClassLoader() );
     return (MultiTableDatasourceDTO) xs.fromXML( xml );
   }
 
@@ -533,6 +535,27 @@ public class WizardSourceConverter {
   }
 
   /** The analysis model: its own ("MODEL_1_OLAP"), or the reporting model itself in older domains. */
+  /**
+   * The names the source's Mondrian catalog may have, most likely first: the analysis model's reference
+   * (what publishing the source wrote), the reporting model's (the wizard can leave a stale one there) and
+   * the source's name. The definition takes the first; a caller that can see the server picks the first
+   * one it has a catalog for.
+   */
+  public static List<String> catalogNames( Domain domain, LogicalModel reporting, String name ) {
+    Set<String> out = new java.util.LinkedHashSet<>();
+    LogicalModel olap = reporting == null ? null : analysisModel( domain, reporting );
+    for ( LogicalModel m : new LogicalModel[] { olap, reporting } ) {
+      Object ref = m == null ? null : m.getProperty( PROP_CATALOG );
+      if ( ref instanceof String && notBlank( (String) ref ) ) {
+        out.add( ( (String) ref ).trim() );
+      }
+    }
+    if ( notBlank( name ) ) {
+      out.add( name.trim() );
+    }
+    return new ArrayList<>( out );
+  }
+
   static LogicalModel analysisModel( Domain domain, LogicalModel reporting ) {
     for ( LogicalModel m : domain.getLogicalModels() ) {
       if ( m != reporting && m.getId() != null && m.getId().equals( reporting.getId() + OLAP_SUFFIX ) ) {
@@ -573,12 +596,11 @@ public class WizardSourceConverter {
   // The ids reports use.
 
   private static void legacy( DatasetDefinition d, String domainId, Kind kind, LogicalModel reporting, List<LogicalTable> tables,
-                              Map<String, String> tableName, Map<String, String> byPhysical, String name ) {
+                              Map<String, String> tableName, Map<String, String> byPhysical, String catalogName ) {
     LegacyIds l = new LegacyIds();
     l.setDomainId( domainId );
     l.setModelId( reporting.getId() );
-    Object catalog = reporting.getProperty( PROP_CATALOG );
-    l.setCatalogName( catalog instanceof String && notBlank( (String) catalog ) ? (String) catalog : name );
+    l.setCatalogName( catalogName );
     l.setUpgradedFrom( kind.name() );
     Map<String, Column> columns = new HashMap<>();
     d.getColumns().forEach( c -> columns.put( c.getName(), c ) );

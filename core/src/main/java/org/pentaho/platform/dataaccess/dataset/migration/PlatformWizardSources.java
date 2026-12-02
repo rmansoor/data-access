@@ -24,12 +24,15 @@ import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
+import org.pentaho.platform.plugin.services.metadata.IPentahoMetadataDomainRepositoryExporter;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Callable;
 
@@ -55,6 +58,25 @@ public class PlatformWizardSources implements WizardSources {
 
   @Override
   public String xmi( String domainId, Domain domain ) {
+    // The stored file as it is: re-generating it from the parsed domain can fail (XmiParser throws on
+    // some wizard-made cubes) and would not be the original anyway.
+    IMetadataDomainRepository metadata = metadata();
+    if ( metadata instanceof IPentahoMetadataDomainRepositoryExporter ) {
+      Map<String, InputStream> files = ( (IPentahoMetadataDomainRepositoryExporter) metadata ).getDomainFilesData( domainId );
+      byte[] xmi = null;
+      for ( Map.Entry<String, InputStream> f : files == null ? Map.<String, InputStream>of().entrySet() : files.entrySet() ) {
+        try ( InputStream in = f.getValue() ) {
+          if ( xmi == null && f.getKey().endsWith( ".xmi" ) && in != null ) {
+            xmi = in.readAllBytes();
+          }
+        } catch ( IOException e ) {
+          throw new DatasetApiException( Code.INTERNAL, "", "The source's metadata file could not be read", null, e );
+        }
+      }
+      if ( xmi != null ) {
+        return new String( xmi, StandardCharsets.UTF_8 );
+      }
+    }
     return new XmiParser().generateXmi( domain );
   }
 
