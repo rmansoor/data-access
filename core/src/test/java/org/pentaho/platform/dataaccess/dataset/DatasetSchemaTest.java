@@ -74,6 +74,8 @@ public class DatasetSchemaTest {
     defs.put( "rowRule", DatasetDefinition.RowRule.class );
     defs.put( "refresh", DatasetDefinition.Refresh.class );
     defs.put( "legacy", DatasetDefinition.LegacyIds.class );
+    defs.put( "legacyCategoryId", DatasetDefinition.LegacyCategoryId.class );
+    defs.put( "legacyColumnId", DatasetDefinition.LegacyColumnId.class );
 
     assertEquals( "root", beanProperties( DatasetDefinition.class ), schemaProperties( schema ) );
     for ( Map.Entry<String, Class<?>> def : defs.entrySet() ) {

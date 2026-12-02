@@ -1,0 +1,220 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+
+package org.pentaho.platform.dataaccess.dataset.service;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.pentaho.metadata.model.Domain;
+import org.pentaho.metadata.util.XmiParser;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
+import org.pentaho.platform.dataaccess.dataset.migration.WizardSourceConverter;
+import org.pentaho.platform.dataaccess.dataset.migration.WizardSources;
+import org.pentaho.platform.dataaccess.dataset.service.DatasetService.WizardSource;
+import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
+
+import java.io.ByteArrayInputStream;
+import java.io.FileInputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/** CWBA-64: upgrading Data Source Wizard sources to datasets. */
+public class WizardUpgradeTest {
+
+  private InMemoryDatasetStore store;
+  private WizardSources.InMemory wizard;
+  private boolean manage = true;
+  private DatasetService service;
+
+  static Domain parse( String xmi ) throws Exception {
+    return new XmiParser().parseXmi( new ByteArrayInputStream( xmi.getBytes( StandardCharsets.UTF_8 ) ) );
+  }
+
+  static String file( String name ) throws Exception {
+    return Files.readString( Path.of( "src/test/resources/" + name + ".xmi" ) );
+  }
+
+  @Before
+  public void setUp() throws Exception {
+    store = new InMemoryDatasetStore();
+    wizard = new WizardSources.InMemory();
+    for ( String name : new String[] { "Sample_CSV", "Sample_SQL_Query", "Sample_DB_Table_Joins", "Sample_Star_Schema", "SampleDataOlap" } ) {
+      String xmi = file( name );
+      wizard.add( name + ".xmi", parse( xmi ), xmi );
+    }
+    // a wizard source whose saved state was damaged
+    String broken = file( "Sample_SQL_Query" );
+    Domain b = parse( broken );
+    WizardSourceConverter.wizardModel( b ).setProperty( "datasourceModel", "<not-the-wizard/>" );
+    wizard.add( "Broken.xmi", b, broken );
+    wizard.addSchema( "Sample CSV", "<Schema name=\"Sample CSV\"/>" );
+    service = new DatasetService( store, new DatasetPermissions() {
+      @Override
+      public boolean canView() {
+        return true;
+      }
+
+      @Override
+      public boolean canManage() {
+        return manage;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return false;
+      }
+    }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ), SourceAdapters.none().withWizardSources( wizard ) );
+  }
+
+  private Map<String, WizardSource> listed() {
+    return service.wizardSources().stream().collect( Collectors.toMap( WizardSource::getDomainId, w -> w ) );
+  }
+
+  @Test
+  public void listsWizardSourcesOnlyWithWhetherTheyCanBeUpgraded() {
+    Map<String, WizardSource> list = listed();
+    assertEquals( List.of( "Broken.xmi", "Sample_CSV.xmi", "Sample_DB_Table_Joins.xmi", "Sample_SQL_Query.xmi", "Sample_Star_Schema.xmi" ),
+      list.keySet().stream().sorted().collect( Collectors.toList() ) );
+    assertEquals( WizardSource.Status.READY, list.get( "Sample_CSV.xmi" ).getStatus() );
+    assertEquals( WizardSourceConverter.Kind.CSV, list.get( "Sample_CSV.xmi" ).getKind() );
+    assertEquals( WizardSource.Status.UNREADABLE, list.get( "Broken.xmi" ).getStatus() );
+    assertNotNull( list.get( "Broken.xmi" ).getReason() );
+  }
+
+  @Test
+  public void previewStoresNothing() {
+    DatasetService.WizardPreview p = service.wizardSource( "Sample_SQL_Query.xmi" );
+    assertTrue( p.getConversion().isReadable() );
+    assertNull( p.getCheck().getUnpublishable() );
+    assertNull( p.getDatasetId() );
+    assertTrue( store.list().isEmpty() );
+    assertTrue( service.wizardSource( "Sample_DB_Table_Joins.xmi" ).getCheck().getUnpublishable().contains( "star" ) );
+  }
+
+  @Test
+  public void upgradeStoresTheDefinitionAndKeepsTheOriginal() throws Exception {
+    DatasetService.Upgrade u = service.upgrade( "Sample_CSV.xmi" );
+    assertTrue( u.isCreated() );
+    DatasetDefinition d = u.getDataset().getDefinition();
+    assertEquals( "sample-csv", d.getId() );
+    assertEquals( "admin", d.getOwner() );
+    // server-managed fields survive (create() clears them for client requests)
+    assertEquals( "Sample_CSV.xmi", d.getLegacy().getDomainId() );
+    assertEquals( "CSV", d.getLegacy().getUpgradedFrom() );
+    assertNotNull( d.getLegacy().getUpgradedAt() );
+    assertEquals( 25, d.getLegacy().getColumnIds().size() );
+    assertEquals( "sample_csv", d.getSource().getFile().getStagingTable() );
+    assertEquals( 25, d.getSource().getFile().getStagedColumns().size() );
+    assertEquals( "Hibernate", d.getSource().getConnection() );
+
+    Map<String, byte[]> zip = unzip( service.wizardOriginal( "sample-csv" ) );
+    assertEquals( List.of( "Sample_CSV.mondrian.xml", "Sample_CSV.xmi" ), zip.keySet().stream().sorted().collect( Collectors.toList() ) );
+    assertArrayEquals( file( "Sample_CSV" ).getBytes( StandardCharsets.UTF_8 ), zip.get( "Sample_CSV.xmi" ) );
+
+    WizardSource listed = listed().get( "Sample_CSV.xmi" );
+    assertEquals( WizardSource.Status.UPGRADED, listed.getStatus() );
+    assertEquals( "sample-csv", listed.getDatasetId() );
+    assertEquals( "sample-csv", service.wizardSource( "Sample_CSV.xmi" ).getDatasetId() );
+  }
+
+  @Test
+  public void upgradingAgainReturnsTheSameDataset() {
+    String id = service.upgradeWizardSource( "Sample_Star_Schema.xmi" ).getDefinition().getId();
+    DatasetService.Upgrade again = service.upgrade( "Sample_Star_Schema.xmi" );
+    assertFalse( again.isCreated() );
+    assertEquals( id, again.getDataset().getDefinition().getId() );
+    assertEquals( 1, store.list().size() );
+  }
+
+  @Test
+  public void anUpgradeThatFailedHalfwayFinishesWhenRetried() {
+    wizard.failNextKeep( new IllegalStateException( "repository unavailable" ) );
+    try {
+      service.upgrade( "Sample_SQL_Query.xmi" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.INTERNAL, e.getCode() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "upgrade the source again" ) );
+    }
+    assertEquals( 1, store.list().size() );
+    assertFalse( wizard.original( "sample-sql-query" ).isPresent() );
+    DatasetService.Upgrade retried = service.upgrade( "Sample_SQL_Query.xmi" );
+    assertFalse( retried.isCreated() );
+    assertTrue( wizard.original( "sample-sql-query" ).isPresent() );
+    assertEquals( 1, store.list().size() );
+  }
+
+  @Test
+  public void aSourceThatCantBeReadIsLeftAsItIs() throws Exception {
+    Domain before = wizard.domain( "Broken.xmi" );
+    String state = (String) WizardSourceConverter.wizardModel( before ).getProperty( "datasourceModel" );
+    try {
+      service.upgrade( "Broken.xmi" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "left as it is" ) );
+    }
+    assertTrue( store.list().isEmpty() );
+    assertEquals( state, WizardSourceConverter.wizardModel( wizard.domain( "Broken.xmi" ) ).getProperty( "datasourceModel" ) );
+  }
+
+  @Test
+  public void unknownSourcesAndPermissions() {
+    for ( String id : new String[] { "Nope.xmi", "SampleDataOlap.xmi" } ) {
+      try {
+        service.upgrade( id );
+        fail( id );
+      } catch ( DatasetApiException e ) {
+        assertEquals( id, DatasetApiException.Code.NOT_FOUND, e.getCode() );
+      }
+    }
+    try {
+      service.wizardOriginal( "sample-csv" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.NOT_FOUND, e.getCode() );
+    }
+    manage = false;
+    try {
+      service.wizardSources();
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  static Map<String, byte[]> unzip( byte[] zip ) throws Exception {
+    Map<String, byte[]> out = new java.util.HashMap<>();
+    try ( ZipInputStream in = new ZipInputStream( new ByteArrayInputStream( zip ) ) ) {
+      for ( ZipEntry e; ( e = in.getNextEntry() ) != null; ) {
+        out.put( e.getName(), in.readAllBytes() );
+      }
+    }
+    return out;
+  }
+}

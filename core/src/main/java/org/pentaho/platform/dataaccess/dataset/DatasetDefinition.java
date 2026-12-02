@@ -849,13 +849,22 @@ public class DatasetDefinition {
   /**
    * Ids of the generated metadata domain, logical model and Mondrian catalog. Kept stable across
    * republishing and across migration from Data Source Wizard sources, so reports keep working.
+   * <p>
+   * A dataset upgraded from a Data Source Wizard source (CWBA-64) also records what it was
+   * ({@code upgradedFrom}: CSV, SQL or MULTI_TABLE), when ({@code upgradedAt}), and the wizard's ids of
+   * the reporting model's fields ({@code columnIds}) and categories ({@code categoryIds}), which saved
+   * reports name; publishing keeps them.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "domainId", "modelId", "catalogName" } )
+  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "upgradedFrom", "upgradedAt", "categoryIds", "columnIds" } )
   public static class LegacyIds {
     private String domainId;
     private String modelId;
     private String catalogName;
+    private String upgradedFrom;
+    private String upgradedAt;
+    private List<LegacyCategoryId> categoryIds = new ArrayList<>();
+    private List<LegacyColumnId> columnIds = new ArrayList<>();
 
     public String getDomainId() {
       return domainId;
@@ -879,6 +888,117 @@ public class DatasetDefinition {
 
     public void setCatalogName( String catalogName ) {
       this.catalogName = catalogName;
+    }
+
+    /** CSV, SQL or MULTI_TABLE: the kind of Data Source Wizard source this dataset was upgraded from. */
+    public String getUpgradedFrom() {
+      return upgradedFrom;
+    }
+
+    public void setUpgradedFrom( String upgradedFrom ) {
+      this.upgradedFrom = upgradedFrom;
+    }
+
+    /** When it was upgraded (ISO-8601 instant). */
+    public String getUpgradedAt() {
+      return upgradedAt;
+    }
+
+    public void setUpgradedAt( String upgradedAt ) {
+      this.upgradedAt = upgradedAt;
+    }
+
+    public List<LegacyCategoryId> getCategoryIds() {
+      return categoryIds;
+    }
+
+    public void setCategoryIds( List<LegacyCategoryId> categoryIds ) {
+      this.categoryIds = categoryIds == null ? new ArrayList<>() : categoryIds;
+    }
+
+    public List<LegacyColumnId> getColumnIds() {
+      return columnIds;
+    }
+
+    public void setColumnIds( List<LegacyColumnId> columnIds ) {
+      this.columnIds = columnIds == null ? new ArrayList<>() : columnIds;
+    }
+  }
+
+  /** The wizard's id of the reporting category of a table ({@code table} null for a single-table source). */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "table", "id" } )
+  public static class LegacyCategoryId {
+    private String table;
+    private String id;
+
+    public LegacyCategoryId() {
+    }
+
+    public LegacyCategoryId( String table, String id ) {
+      this.table = table;
+      this.id = id;
+    }
+
+    public String getTable() {
+      return table;
+    }
+
+    public void setTable( String table ) {
+      this.table = table;
+    }
+
+    public String getId() {
+      return id;
+    }
+
+    public void setId( String id ) {
+      this.id = id;
+    }
+  }
+
+  /**
+   * The wizard's id of the reporting field reading a source column: by the column's table and source
+   * name, which don't change when the dataset's column is renamed.
+   */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "table", "sourceName", "id" } )
+  public static class LegacyColumnId {
+    private String table;
+    private String sourceName;
+    private String id;
+
+    public LegacyColumnId() {
+    }
+
+    public LegacyColumnId( String table, String sourceName, String id ) {
+      this.table = table;
+      this.sourceName = sourceName;
+      this.id = id;
+    }
+
+    public String getTable() {
+      return table;
+    }
+
+    public void setTable( String table ) {
+      this.table = table;
+    }
+
+    public String getSourceName() {
+      return sourceName;
+    }
+
+    public void setSourceName( String sourceName ) {
+      this.sourceName = sourceName;
+    }
+
+    public String getId() {
+      return id;
+    }
+
+    public void setId( String id ) {
+      this.id = id;
     }
   }
 }

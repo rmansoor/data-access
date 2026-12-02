@@ -54,6 +54,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Aggregation;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Column;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.ColumnType;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Dimension;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.LegacyIds;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Measure;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Model;
 import org.pentaho.platform.dataaccess.dataset.DatasetProblem;
@@ -163,6 +164,7 @@ public class DatasetModelGenerator {
     }
     if ( reporting != null ) {
       dropKeys( reporting, source );
+      keepLegacyIds( reporting, d, source );
     }
     if ( reporting != null && d.getDescription() != null && !d.getDescription().trim().isEmpty() ) {
       reporting.setDescription( new LocalizedString( LOCALE, d.getDescription().trim() ) );
@@ -388,6 +390,59 @@ public class DatasetModelGenerator {
     for ( Category c : reporting.getCategories() ) {
       c.getLogicalColumns().removeIf( lc -> isKey( source, ids, lc ) );
     }
+  }
+
+  /**
+   * A dataset upgraded from a Data Source Wizard source (CWBA-64) keeps the wizard's ids of the reporting
+   * categories and fields, which saved reports name: each field by the table and source column it reads.
+   */
+  static void keepLegacyIds( LogicalModel reporting, DatasetDefinition d, PhysicalSource source ) {
+    LegacyIds legacy = d.getLegacy();
+    if ( legacy == null || ( legacy.getColumnIds().isEmpty() && legacy.getCategoryIds().isEmpty() ) ) {
+      return;
+    }
+    Map<String, String> columnIds = new HashMap<>();
+    legacy.getColumnIds().forEach( c -> columnIds.put( legacyKey( c.getTable(), c.getSourceName() ), c.getId() ) );
+    Map<String, String> categoryIds = new HashMap<>();
+    legacy.getCategoryIds().forEach( c -> categoryIds.put( c.getTable() == null ? "" : c.getTable(), c.getId() ) );
+    // A field's physical column -> the definition column, as suggest() maps them; then the definition column's key.
+    Map<String, Column> byName = new HashMap<>();
+    d.getColumns().forEach( c -> byName.put( c.getName(), c ) );
+    List<String> tableIds = tableIds( source );
+    Map<String, String> keyByPhysical = new HashMap<>();
+    Map<String, String> tableByPhysicalTable = new HashMap<>();
+    boolean single = source.getTables().size() == 1;
+    for ( int i = 0; i < source.getTables().size(); i++ ) {
+      String tableId = tableIds.get( i );
+      source.getTables().get( i ).getColumns().forEach( ( name, column ) -> {
+        Column c = byName.get( name );
+        if ( c != null ) {
+          keyByPhysical.put( tableId + "\u0000" + column, legacyKey( single ? null : c.getTable(),
+            c.getSourceName() != null ? c.getSourceName() : c.getName() ) );
+          tableByPhysicalTable.putIfAbsent( tableId, single || c.getTable() == null ? "" : c.getTable() );
+        }
+      } );
+    }
+    java.util.function.Consumer<LogicalColumn> rename = lc -> {
+      String id = columnIds.get( keyByPhysical.get( fieldKey( lc ) ) );
+      if ( id != null ) {
+        lc.setId( id );
+      }
+    };
+    reporting.getLogicalTables().forEach( t -> t.getLogicalColumns().forEach( rename ) );
+    for ( Category c : reporting.getCategories() ) {
+      c.getLogicalColumns().forEach( rename );
+      String table = c.getLogicalColumns().isEmpty() ? null
+        : tableByPhysicalTable.get( c.getLogicalColumns().get( 0 ).getPhysicalColumn().getPhysicalTable().getId() );
+      String id = table == null ? null : categoryIds.get( table );
+      if ( id != null ) {
+        c.setId( id );
+      }
+    }
+  }
+
+  private static String legacyKey( String table, String sourceName ) {
+    return ( table == null ? "" : table ) + "\u0000" + sourceName;
   }
 
   // ------------------------------------------------------------------------------------------------
