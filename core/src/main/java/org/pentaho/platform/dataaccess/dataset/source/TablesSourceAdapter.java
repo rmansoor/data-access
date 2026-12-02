@@ -12,6 +12,7 @@
 
 package org.pentaho.platform.dataaccess.dataset.source;
 
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
 
@@ -123,6 +124,141 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     } );
   }
 
+  /**
+   * Joins the source's tables could use (CWBA-73): the foreign keys the database declares between them, then columns
+   * named like another table's one-column primary key. Each from its many side; composite keys are left out (a
+   * dataset joins on one column each).
+   */
+  public List<JoinSuggestion> suggestJoins( Source source ) {
+    requireTables( source );
+    return withConnection( source.getConnection(), c -> {
+      DatabaseMetaData md = c.getMetaData();
+      List<String> names = source.getTables();
+      List<Table> tables = new ArrayList<>();
+      for ( int i = 0; i < names.size(); i++ ) {
+        tables.add( resolve( md, names.get( i ), TABLES + "[" + i + "]", source.getConnection() ) );
+      }
+      List<JoinSuggestion> out = new ArrayList<>();
+      Set<String> seen = new java.util.HashSet<>();
+      for ( int i = 0; i < tables.size(); i++ ) {
+        Table t = tables.get( i );
+        // Foreign key name -> [pk table, pk column, fk column], dropping composite keys.
+        java.util.Map<String, String[]> keys = new java.util.LinkedHashMap<>();
+        Set<String> composite = new java.util.HashSet<>();
+        try ( ResultSet rs = md.getImportedKeys( t.catalog, t.schema, t.name ) ) {
+          while ( rs.next() ) {
+            String key = rs.getString( "PKTABLE_SCHEM" ) + "." + rs.getString( "PKTABLE_NAME" ) + "/" + rs.getString( "FK_NAME" );
+            if ( keys.containsKey( key ) || rs.getInt( "KEY_SEQ" ) > 1 ) {
+              composite.add( key );
+            }
+            keys.put( key, new String[] { rs.getString( "PKTABLE_SCHEM" ), rs.getString( "PKTABLE_NAME" ), rs.getString( "PKCOLUMN_NAME" ),
+              rs.getString( "FKCOLUMN_NAME" ) } );
+          }
+        }
+        for ( java.util.Map.Entry<String, String[]> k : keys.entrySet() ) {
+          int to = indexOf( tables, k.getValue()[ 0 ], k.getValue()[ 1 ] );
+          if ( !composite.contains( k.getKey() ) && to >= 0 && to != i ) {
+            add( out, seen, new JoinSuggestion( names.get( i ), k.getValue()[ 3 ], names.get( to ), k.getValue()[ 2 ],
+              JoinSuggestion.Reason.FOREIGN_KEY ) );
+          }
+        }
+      }
+      // By name: a column called like another table's one-column primary key.
+      List<String> primaryKeys = new ArrayList<>();
+      List<List<String>> columns = new ArrayList<>();
+      for ( Table t : tables ) {
+        List<String> pk = new ArrayList<>();
+        try ( ResultSet rs = md.getPrimaryKeys( t.catalog, t.schema, t.name ) ) {
+          while ( rs.next() ) {
+            pk.add( rs.getString( "COLUMN_NAME" ) );
+          }
+        }
+        primaryKeys.add( pk.size() == 1 ? pk.get( 0 ) : null );
+        List<String> cols = new ArrayList<>();
+        try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
+          while ( rs.next() ) {
+            cols.add( rs.getString( "COLUMN_NAME" ) );
+          }
+        }
+        columns.add( cols );
+      }
+      for ( int to = 0; to < tables.size(); to++ ) {
+        String pk = primaryKeys.get( to );
+        for ( int from = 0; pk != null && from < tables.size(); from++ ) {
+          if ( from == to || pk.equalsIgnoreCase( primaryKeys.get( from ) ) ) {
+            continue; // the same key on both sides is one-to-one, not a lookup
+          }
+          for ( String col : columns.get( from ) ) {
+            if ( col.equalsIgnoreCase( pk ) ) {
+              add( out, seen, new JoinSuggestion( names.get( from ), col, names.get( to ), pk, JoinSuggestion.Reason.NAME ) );
+            }
+          }
+        }
+      }
+      return out;
+    } );
+  }
+
+  private static void add( List<JoinSuggestion> out, Set<String> seen, JoinSuggestion s ) {
+    String key = ( s.getFromTable() + "." + s.getFromColumn() + ">" + s.getToTable() + "." + s.getToColumn() ).toLowerCase( Locale.ROOT );
+    if ( seen.add( key ) ) {
+      out.add( s );
+    }
+  }
+
+  private static int indexOf( List<Table> tables, String schema, String name ) {
+    for ( int i = 0; i < tables.size(); i++ ) {
+      Table t = tables.get( i );
+      if ( t.name.equalsIgnoreCase( name ) && ( schema == null || t.schema == null || t.schema.equalsIgnoreCase( schema ) ) ) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * Joins whose looked-up side repeats a value (CWBA-73): the one side of a many-to-one join should be unique, or every
+   * row on the many side is counted once per repeat and totals across the join grow. One message per such join, with
+   * an example value; at most one repeated row is read for each.
+   */
+  public List<String> repeatedKeys( Source source, List<DatasetDefinition.Relationship> relationships ) {
+    requireTables( source );
+    return withConnection( source.getConnection(), c -> {
+      DatabaseMetaData md = c.getMetaData();
+      List<String> out = new ArrayList<>();
+      for ( int i = 0; i < relationships.size(); i++ ) {
+        DatasetDefinition.Relationship r = relationships.get( i );
+        boolean reversed = r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_MANY;
+        String tableName = reversed ? r.getFromTable() : r.getToTable();
+        String columnName = reversed ? r.getFromColumn() : r.getToColumn();
+        if ( tableName == null || columnName == null || r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_ONE ) {
+          continue;
+        }
+        Table t = resolve( md, tableName, "relationships[" + i + "]", source.getConnection() );
+        String column = null;
+        try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
+          while ( rs.next() ) {
+            if ( rs.getString( "COLUMN_NAME" ).equalsIgnoreCase( columnName ) ) {
+              column = rs.getString( "COLUMN_NAME" );
+            }
+          }
+        }
+        if ( column == null ) {
+          continue; // publishing says so
+        }
+        String q = Table.quote( column, md.getIdentifierQuoteString() );
+        String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
+        try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
+          if ( rs.next() ) {
+            out.add( "Relationship " + ( i + 1 ) + " looks up \"" + tableName + "\" by " + column + ", which repeats (\"" + rs.getString( 1 )
+              + "\" appears more than once): each row it joins is counted once per repeat, so totals across it come out too large" );
+          }
+        }
+      }
+      return out;
+    } );
+  }
+
   // ------------------------------------------------------------------------------------------------
 
   private static void requireTables( Source source ) {
@@ -148,7 +284,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       return ( schema == null || schema.isEmpty() ? "" : quote( schema, q ) + "." ) + quote( name, q );
     }
 
-    private static String quote( String identifier, String q ) {
+    static String quote( String identifier, String q ) {
       if ( q == null || q.trim().isEmpty() ) {
         // No quoting in this database: only plain names are safe to use.
         if ( !identifier.matches( "[A-Za-z_][A-Za-z0-9_$]*" ) ) {

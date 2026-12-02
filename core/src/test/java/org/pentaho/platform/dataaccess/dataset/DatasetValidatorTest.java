@@ -92,7 +92,8 @@ public class DatasetValidatorTest {
   @Test
   public void requiresATableForEachColumnWhenThereAreSeveralTables() {
     assertEquals( List.of( "columns[0].table: is required when the source has more than one table",
-        "columns[1].table: \"Z\" is not one of the source's tables" ),
+        "columns[1].table: \"Z\" is not one of the source's tables",
+        "relationships: must join the tables: the source has 2 tables and no relationships" ),
       problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\",\"tables\":[\"A\",\"B\"]},"
         + "\"columns\":[{\"name\":\"x\",\"type\":\"STRING\"},{\"name\":\"y\",\"table\":\"Z\",\"type\":\"STRING\"}]}" ) );
   }
@@ -160,5 +161,16 @@ public class DatasetValidatorTest {
         + "\"columns\":[{\"name\":\"region\",\"type\":\"STRING\"}],"
         + "\"security\":{\"rules\":[{\"role\":\"R\",\"user\":\"u\",\"column\":\"region\",\"values\":[\"EU\"]},{\"column\":\"zone\"}]},"
         + "\"refresh\":{\"mode\":\"SCHEDULED\",\"timeZone\":\"Mars/Olympus\"}}" ) );
+  }
+
+  /** CWBA-73: a circular join is reported before publishing, naming the tables. */
+  @Test
+  public void reportsACircularJoinNamingItsTables() {
+    String rel = "{\"fromTable\":\"%s\",\"fromColumn\":\"k\",\"toTable\":\"%s\",\"toColumn\":\"k\",\"joinType\":\"INNER\","
+      + "\"cardinality\":\"MANY_TO_ONE\"}";
+    List<String> found = problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\","
+      + "\"tables\":[\"F\",\"A\",\"B\"]},\"columns\":[{\"name\":\"x\",\"table\":\"F\",\"type\":\"STRING\"}],\"relationships\":["
+      + String.format( rel, "F", "A" ) + "," + String.format( rel, "A", "B" ) + "," + String.format( rel, "B", "A" ) + "]}" );
+    assertEquals( List.of( "relationships[2]: makes a circular join: A \u2192 B \u2192 A" ), found );
   }
 }

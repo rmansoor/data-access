@@ -333,7 +333,55 @@ public class DatasetService {
     if ( fixedNow || firstOverWizardSource ) {
       stored = store.update( d, expectedVersion );
     }
-    return new Published( stored, ids, g.getMondrianSchema() != null, g.getWarnings() );
+    List<String> warnings = new ArrayList<>( g.getWarnings() );
+    warnings.addAll( joinWarnings( d ) );
+    return new Published( stored, ids, g.getMondrianSchema() != null, warnings );
+  }
+
+  /**
+   * What would make totals across the dataset's joins wrong without stopping it from publishing (CWBA-73): a join
+   * whose looked-up column repeats a value. Empty when the dataset has no joins, or they can't be checked now.
+   */
+  public List<String> joinWarnings( String id ) {
+    requireView();
+    return joinWarnings( readable( id ).getDefinition() );
+  }
+
+  private List<String> joinWarnings( DatasetDefinition d ) {
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getRelationships().isEmpty() ) {
+      return List.of();
+    }
+    try {
+      return sources.tables().repeatedKeys( d.getSource(), d.getRelationships() );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The joins of dataset " + d.getId() + " could not be checked for repeated keys", e );
+      return List.of();
+    }
+  }
+
+  /**
+   * Joins the dataset's tables could use (CWBA-73): the database's foreign keys among them, then columns named like
+   * another table's primary key; those the dataset already has are left out.
+   */
+  public List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joinSuggestions( String id ) {
+    requireManage();
+    requireValidId( id, "" );
+    DatasetDefinition d = readable( id ).getDefinition();
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getSource().getTables().size() < 2 ) {
+      return List.of();
+    }
+    Set<String> have = new java.util.HashSet<>();
+    for ( DatasetDefinition.Relationship r : d.getRelationships() ) {
+      have.add( joinKey( r.getFromTable(), r.getFromColumn(), r.getToTable(), r.getToColumn() ) );
+      have.add( joinKey( r.getToTable(), r.getToColumn(), r.getFromTable(), r.getFromColumn() ) );
+    }
+    return sources.tables().suggestJoins( d.getSource() ).stream()
+      .filter( s -> !have.contains( joinKey( s.getFromTable(), s.getFromColumn(), s.getToTable(), s.getToColumn() ) ) )
+      .collect( Collectors.toList() );
+  }
+
+  private static String joinKey( String fromTable, String fromColumn, String toTable, String toColumn ) {
+    return ( fromTable + "." + fromColumn + ">" + toTable + "." + toColumn ).toLowerCase( Locale.ROOT );
   }
 
   /** The Agile BI modeler's suggestion for the dataset's model, from its kept columns; nothing is stored. */

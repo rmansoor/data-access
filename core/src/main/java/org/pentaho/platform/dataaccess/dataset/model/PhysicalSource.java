@@ -244,12 +244,57 @@ public final class PhysicalSource {
    * tables involved.
    */
   private static PhysicalSource joined( DatasetDefinition d, Map<String, Table> byName, String connection, SqlDataSource dataSource ) {
-    List<Relationship> rels = d.getRelationships();
+    List<String[]> edges = new ArrayList<>();
+    String fact = fact( d.getRelationships(), byName.keySet(), edges );
+    byName.get( fact ).fact = true;
+    List<Join> joins = new ArrayList<>();
+    for ( String[] e : edges ) {
+      Table from = byName.get( e[ 0 ] );
+      Table to = byName.get( e[ 2 ] );
+      key( from, e[ 1 ] );
+      key( to, e[ 3 ] );
+      Join j = new Join( from, e[ 1 ], to, e[ 3 ], "outer".equals( e[ 4 ] ) );
+      to.parent = j;
+      joins.add( j );
+    }
+    // The fact table first: the modeler and Mondrian read it as the cube's table.
+    Table factTable = byName.get( fact );
+    List<Table> ordered = new ArrayList<>();
+    ordered.add( factTable );
+    for ( Table t : byName.values() ) {
+      if ( t != factTable ) {
+        ordered.add( t );
+      }
+    }
+    return new PhysicalSource( connection, dataSource, ordered, joins );
+  }
+
+  /**
+   * What stops a TABLES source's relationships from joining its tables (a circular join, a table reached a second
+   * way, a table not reached, two fact tables), naming the tables; none for one table. Needs no connection.
+   */
+  public static List<DatasetProblem> joinProblems( DatasetDefinition d ) {
+    Source s = d.getSource();
+    Set<String> tables = s == null || s.getTables() == null ? Set.of() : new LinkedHashSet<>( s.getTables() );
+    if ( s == null || s.getType() != DatasetDefinition.SourceType.TABLES || tables.size() < 2 ) {
+      return List.of();
+    }
+    try {
+      fact( d.getRelationships(), tables, new ArrayList<>() );
+      return List.of();
+    } catch ( DatasetApiException e ) {
+      return e.getProblems();
+    }
+  }
+
+  /** The fact table of the relationships, which must join the tables as one tree; {@code edges} gets each, from its many side. */
+  private static String fact( List<Relationship> rels, Set<String> tables, List<String[]> edges ) {
+    Map<String, Table> byName = new LinkedHashMap<>();
+    tables.forEach( t -> byName.put( t, null ) );
     if ( rels.isEmpty() ) {
       throw problem( "relationships", "must join the tables: the source has " + byName.size() + " tables and no relationships" );
     }
     // Each relationship from its many side: [from, fromColumn, to, toColumn, outer], with its index.
-    List<String[]> edges = new ArrayList<>();
     for ( int i = 0; i < rels.size(); i++ ) {
       Relationship r = rels.get( i );
       String path = "relationships[" + i + "]";
@@ -332,27 +377,7 @@ public final class PhysicalSource {
         throw problem( "relationships", "must join \"" + t + "\" to the fact table \"" + fact + "\", directly or through another table" );
       }
     }
-    byName.get( fact ).fact = true;
-    List<Join> joins = new ArrayList<>();
-    for ( String[] e : edges ) {
-      Table from = byName.get( e[ 0 ] );
-      Table to = byName.get( e[ 2 ] );
-      key( from, e[ 1 ] );
-      key( to, e[ 3 ] );
-      Join j = new Join( from, e[ 1 ], to, e[ 3 ], "outer".equals( e[ 4 ] ) );
-      to.parent = j;
-      joins.add( j );
-    }
-    // The fact table first: the modeler and Mondrian read it as the cube's table.
-    Table factTable = byName.get( fact );
-    List<Table> ordered = new ArrayList<>();
-    ordered.add( factTable );
-    for ( Table t : byName.values() ) {
-      if ( t != factTable ) {
-        ordered.add( t );
-      }
-    }
-    return new PhysicalSource( connection, dataSource, ordered, joins );
+    return fact;
   }
 
   private static String outer( Relationship r ) {

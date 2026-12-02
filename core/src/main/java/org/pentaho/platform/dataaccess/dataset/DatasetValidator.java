@@ -21,6 +21,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Measure;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Model;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Refresh;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Relationship;
+import org.pentaho.platform.dataaccess.dataset.model.PhysicalSource;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.RowRule;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
@@ -269,14 +270,26 @@ public final class DatasetValidator {
 
   private static void relationships( DatasetDefinition d, Set<String> tables, Run run ) {
     List<Relationship> rels = d.getRelationships();
-    if ( rels.isEmpty() ) {
-      return;
-    }
     Source s = d.getSource();
-    if ( s == null || s.getType() != SourceType.TABLES ) {
-      run.add( "relationships", "are only used by a TABLES source" );
-      return;
+    int before = run.problems.size();
+    try {
+      if ( rels.isEmpty() ) {
+        return;
+      }
+      if ( s == null || s.getType() != SourceType.TABLES ) {
+        run.add( "relationships", "are only used by a TABLES source" );
+        return;
+      }
+      eachRelationship( rels, tables, run );
+    } finally {
+      // As a whole: one tree from the fact table (a star or a snowflake), with no circular join (CWBA-73).
+      if ( run.problems.size() == before ) {
+        PhysicalSource.joinProblems( d ).forEach( p -> run.add( p.getPath(), p.getMessage() ) );
+      }
     }
+  }
+
+  private static void eachRelationship( List<Relationship> rels, Set<String> tables, Run run ) {
     for ( int i = 0; i < rels.size(); i++ ) {
       Relationship r = rels.get( i );
       String at = "relationships[" + i + "]";
