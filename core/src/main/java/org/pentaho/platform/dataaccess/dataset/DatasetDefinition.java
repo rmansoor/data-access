@@ -29,8 +29,8 @@ import java.util.List;
  * without custom code; properties left at their defaults are not written.
  */
 @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-@JsonPropertyOrder( { "schemaVersion", "id", "name", "description", "owner", "source", "columns", "model",
-  "relationships", "security", "refresh", "legacy" } )
+@JsonPropertyOrder( { "schemaVersion", "id", "name", "description", "owner", "source", "columns", "excludedColumns",
+  "model", "relationships", "security", "refresh", "certification", "legacy" } )
 public class DatasetDefinition {
 
   private int schemaVersion = DatasetUpgrades.CURRENT_VERSION;
@@ -40,10 +40,16 @@ public class DatasetDefinition {
   private String owner;
   private Source source;
   private List<Column> columns = new ArrayList<>();
+  /**
+   * The source's columns the author chose to leave out, so that an edit can tell them from columns the source
+   * added since; null when not recorded (definitions saved before it was), where the two can't be told apart.
+   */
+  private List<ColumnRef> excludedColumns;
   private Model model;
   private List<Relationship> relationships = new ArrayList<>();
   private Security security;
   private Refresh refresh;
+  private Certification certification;
   private LegacyIds legacy;
 
   /** Always written: readers use it to upgrade older files (see {@link DatasetUpgrades}). */
@@ -104,6 +110,16 @@ public class DatasetDefinition {
     this.columns = columns == null ? new ArrayList<>() : columns;
   }
 
+  /** Written when recorded, even empty: an empty list means every source column was kept. */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  public List<ColumnRef> getExcludedColumns() {
+    return excludedColumns;
+  }
+
+  public void setExcludedColumns( List<ColumnRef> excludedColumns ) {
+    this.excludedColumns = excludedColumns;
+  }
+
   public Model getModel() {
     return model;
   }
@@ -134,6 +150,15 @@ public class DatasetDefinition {
 
   public void setRefresh( Refresh refresh ) {
     this.refresh = refresh;
+  }
+
+  /** Who certified the dataset as trusted, when, and why; set by the server (certify), cleared when its content changes. */
+  public Certification getCertification() {
+    return certification;
+  }
+
+  public void setCertification( Certification certification ) {
+    this.certification = certification;
   }
 
   public LegacyIds getLegacy() {
@@ -483,6 +508,80 @@ public class DatasetDefinition {
   // Model
 
   public enum Aggregation { SUM, COUNT, COUNT_DISTINCT, AVERAGE, MINIMUM, MAXIMUM }
+
+  /** A certification: who gave it, when (ISO-8601 instant) and their note. */
+  @JsonInclude( JsonInclude.Include.NON_DEFAULT )
+  @JsonPropertyOrder( { "by", "at", "note" } )
+  public static class Certification {
+    private String by;
+    private String at;
+    private String note;
+
+    public Certification() {
+    }
+
+    public Certification( String by, String at, String note ) {
+      this.by = by;
+      this.at = at;
+      this.note = note;
+    }
+
+    public String getBy() {
+      return by;
+    }
+
+    public void setBy( String by ) {
+      this.by = by;
+    }
+
+    public String getAt() {
+      return at;
+    }
+
+    public void setAt( String at ) {
+      this.at = at;
+    }
+
+    public String getNote() {
+      return note;
+    }
+
+    public void setNote( String note ) {
+      this.note = note;
+    }
+  }
+
+  /** A source column by its table (TABLES sources with several tables) and its name in the source. */
+  @JsonInclude( JsonInclude.Include.NON_DEFAULT )
+  @JsonPropertyOrder( { "table", "sourceName" } )
+  public static class ColumnRef {
+    private String table;
+    private String sourceName;
+
+    public ColumnRef() {
+    }
+
+    public ColumnRef( String table, String sourceName ) {
+      this.table = table;
+      this.sourceName = sourceName;
+    }
+
+    public String getTable() {
+      return table;
+    }
+
+    public void setTable( String table ) {
+      this.table = table;
+    }
+
+    public String getSourceName() {
+      return sourceName;
+    }
+
+    public void setSourceName( String sourceName ) {
+      this.sourceName = sourceName;
+    }
+  }
 
   /** Dimensions people slice by and measures they aggregate. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )

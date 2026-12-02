@@ -41,4 +41,25 @@ public interface SourceAdapter {
    * @param table for TABLES, which table to sample; null for the first. Ignored by other kinds.
    */
   Sample sample( Source source, int limit, String table );
+
+  /**
+   * Each column's profile over the source's first {@code limit} rows ({@code table}: a TABLES source's table). By
+   * default, over a sample of at most {@link SourceLimits#MAX_SAMPLE_ROWS} rows, whose values already have their
+   * database types; file sources read every row up to the limit and check each value against its detected type.
+   */
+  default DatasetProfile profile( Source source, int limit, String table ) {
+    Sample sample = sample( source, Math.min( limit, SourceLimits.MAX_SAMPLE_ROWS ), table );
+    java.util.List<ColumnProfiler> profilers = new java.util.ArrayList<>();
+    for ( SourceColumn c : sample.getColumns() ) {
+      profilers.add( new ColumnProfiler( c.getName(), c.getTable(), c.getType(), null ) );
+    }
+    for ( java.util.List<Object> row : sample.getRows() ) {
+      for ( int i = 0; i < profilers.size(); i++ ) {
+        profilers.get( i ).add( i < row.size() ? row.get( i ) : null, 0 );
+      }
+    }
+    java.util.List<ColumnProfiler.ColumnProfile> columns = new java.util.ArrayList<>();
+    profilers.forEach( p -> columns.add( p.result() ) );
+    return new DatasetProfile( sample.getRows().size(), sample.isTruncated(), DatasetProfile.TypesFrom.DATABASE, columns );
+  }
 }
