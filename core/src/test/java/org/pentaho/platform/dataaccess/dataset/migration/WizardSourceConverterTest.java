@@ -275,4 +275,49 @@ public class WizardSourceConverterTest {
     assertEquals( "Sample_Star_Schema", new WizardSourceConverter().convert( "Sample_Star_Schema.xmi", d ).getDefinition().getLegacy()
       .getCatalogName() );
   }
+
+  /**
+   * As a server stores a source after the Data Source Wizard's import: its analysis model copied again, so the cube's
+   * measures and levels point at no column. The published catalog (what Analyzer reports open) still says what they
+   * read, and the upgrade takes it from there.
+   */
+  @Test
+  public void aSourceStoredByTheImportTakesItsCubeFromThePublishedCatalog() throws Exception {
+    Domain d = sample( "Sample_CSV_published" );
+    String catalog = java.nio.file.Files.readString( java.nio.file.Path.of( "src/test/resources/Sample_CSV_published.mondrian.xml" ) );
+
+    Conversion domainOnly = convert( "Sample_CSV", d );
+    assertTrue( domainOnly.getNotes().toString(), domainOnly.getNotes().stream().anyMatch( n -> n.contains( "isn't carried over" ) ) );
+
+    Conversion c = new WizardSourceConverter().convert( "Sample_CSV.xmi", d, catalog );
+    assertTrue( c.isReadable() );
+    assertTrue( c.getNotes().toString(), c.getNotes().stream().noneMatch( n -> n.contains( "isn't carried over" ) ) );
+    DatasetDefinition.Model model = c.getDefinition().getModel();
+    assertEquals( 9, model.getMeasures().size() );
+    DatasetDefinition.Measure sales = model.getMeasures().stream().filter( m -> m.getName().equals( "LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_SALES" ) )
+      .findFirst().orElseThrow();
+    assertEquals( "SALES", sales.getColumn() );
+    assertEquals( DatasetDefinition.Aggregation.SUM, sales.getAggregation() );
+    assertTrue( model.getDimensions().stream().anyMatch( x -> x.getName().equals( "COUNTRY" ) && x.getLevels().equals( List.of( "COUNTRY" ) ) ) );
+    assertEquals( "Sample CSV", c.getDefinition().getLegacy().getCubeName() );
+    // Published again, Analyzer finds the same cube, dimensions, levels and measures.
+    RepublishCheck.Result check = RepublishCheck.check( d, catalog, copy( c.getDefinition() ) );
+    assertNull( check.getUnpublishable() );
+    assertEquals( List.of(), check.getDifferences() );
+  }
+
+  @Test
+  public void aPublishedCubeReadsMeasuresAndLevelsByName() {
+    PublishedCube p = PublishedCube.parse( "<Schema name=\"S\"><Dimension name=\"Shared\"><Hierarchy hasAll=\"true\"><Table name=\"customers\"/>"
+      + "<Level name=\"Country\" column=\"COUNTRY\"/></Hierarchy></Dimension>"
+      + "<Cube name=\"Sales\"><Table name=\"orders\"/><DimensionUsage name=\"Customer\" source=\"Shared\" foreignKey=\"CUSTNO\"/>"
+      + "<Dimension name=\"Status\"><Hierarchy hasAll=\"true\"><Level name=\"Status\" column=\"STATUS\"/></Hierarchy></Dimension>"
+      + "<Measure name=\"Units\" column=\"QTY\" aggregator=\"distinct-count\" formatString=\"#,##0\"/></Cube></Schema>" );
+    assertEquals( "Sales", p.cubeName );
+    assertEquals( "customers", p.levels.get( "Customer" ).get( "Country" ).table );
+    assertEquals( "orders", p.levels.get( "Status" ).get( "Status" ).table );
+    assertEquals( DatasetDefinition.Aggregation.COUNT_DISTINCT, p.measures.get( "Units" ).aggregation );
+    assertEquals( "#,##0", p.measures.get( "Units" ).format );
+    assertNull( PublishedCube.parse( "<!DOCTYPE x [<!ENTITY e \"y\">]><Schema/>" ) );
+  }
 }

@@ -1268,8 +1268,13 @@ public class DatasetService {
     if ( c.isReadable() ) {
       WizardSources wizard = sources.wizardSources();
       for ( String name : WizardSourceConverter.catalogNames( domain, WizardSourceConverter.wizardModel( domain ), c.getName() ) ) {
-        if ( wizard.mondrianSchema( name ) != null ) {
-          c.getDefinition().getLegacy().setCatalogName( name );
+        String schema = wizard.mondrianSchema( name );
+        if ( schema != null ) {
+          // Again with the catalog, which says what the cube reads where the domain no longer does.
+          c = new WizardSourceConverter().convert( domainId, domain, schema );
+          if ( c.isReadable() ) {
+            c.getDefinition().getLegacy().setCatalogName( name );
+          }
           break;
         }
       }

@@ -190,6 +190,14 @@ public class WizardSourceConverter {
    * @throws IllegalArgumentException when the domain isn't a wizard source
    */
   public Conversion convert( String domainId, Domain domain ) {
+    return convert( domainId, domain, null );
+  }
+
+  /**
+   * As {@link #convert(String, Domain)}, also reading the source's published Mondrian schema (null when there is
+   * none): what saved Analyzer reports open, consulted for the cube's measures and levels the domain can't place.
+   */
+  public Conversion convert( String domainId, Domain domain, String mondrianSchema ) {
     Kind kind = kind( domain );
     if ( kind == null ) {
       throw new IllegalArgumentException( domainId + " wasn't made by the Data Source Wizard" );
@@ -258,7 +266,7 @@ public class WizardSourceConverter {
       }
       columns( d, kind, reporting, tables, tableName, byPhysical, precision, locale, notes );
       relationships( d, reporting, tables, tableName, notes );
-      model( d, domain, reporting, byPhysical, locale, notes );
+      model( d, domain, reporting, byPhysical, byTarget( physical, byPhysical ), PublishedCube.parse( mondrianSchema ), locale, notes );
       legacy( d, domainId, kind, reporting, tables, tableName, byPhysical, catalogNames( domain, reporting, name ).get( 0 ) );
       return new Conversion( domainId, kind, name, d, notes, null );
     } catch ( RuntimeException e ) {
@@ -454,7 +462,7 @@ public class WizardSourceConverter {
 
   @SuppressWarnings( "unchecked" )
   private static void model( DatasetDefinition d, Domain domain, LogicalModel reporting, Map<String, String> byPhysical,
-                             String locale, List<String> notes ) {
+                             Map<String, String> byTarget, PublishedCube published, String locale, List<String> notes ) {
     LogicalModel olap = analysisModel( domain, reporting );
     List<OlapCube> cubes = olap == null ? null : (List<OlapCube>) olap.getProperty( "olap_cubes" );
     List<OlapDimension> dims = olap == null ? null : (List<OlapDimension>) olap.getProperty( "olap_dimensions" );
@@ -464,11 +472,12 @@ public class WizardSourceConverter {
       return;
     }
     Model model = new Model();
-    if ( notBlank( cubes.get( 0 ).getName() ) ) {
+    String cubeName = published != null && notBlank( published.cubeName ) ? published.cubeName : cubes.get( 0 ).getName();
+    if ( notBlank( cubeName ) ) {
       if ( d.getLegacy() == null ) {
         d.setLegacy( new LegacyIds() );
       }
-      d.getLegacy().setCubeName( cubes.get( 0 ).getName() );
+      d.getLegacy().setCubeName( cubeName );
     }
     Map<String, String> labels = new HashMap<>();
     d.getColumns().forEach( c -> labels.put( c.getName(), c.getLabel() != null ? c.getLabel() : c.getName() ) );
@@ -491,6 +500,10 @@ public class WizardSourceConverter {
       dim.setTime( od.isTimeDimension() );
       for ( OlapHierarchyLevel l : h.getHierarchyLevels() ) {
         String col = definitionColumn( l.getReferenceColumn(), byPhysical );
+        if ( col == null && published != null ) {
+          PublishedCube.Level pl = published.levels.getOrDefault( od.getName(), Map.of() ).get( l.getName() );
+          col = pl == null ? null : byTarget( byTarget, pl.table, pl.column );
+        }
         if ( col == null ) {
           notes.add( "Level \"" + l.getName() + "\" of \"" + od.getName() + "\" reads a field that isn't carried over; it's left out" );
           continue;
@@ -508,7 +521,12 @@ public class WizardSourceConverter {
     for ( OlapMeasure om : cube.getOlapMeasures() ) {
       LogicalColumn lc = om.getLogicalColumn();
       String col = definitionColumn( lc, byPhysical );
-      String name = notBlank( om.getName() ) ? om.getName() : text( lc, locale );
+      String name = notBlank( om.getName() ) ? om.getName() : lc == null ? null : text( lc, locale );
+      // Where the domain lost track of the column, the published cube still says what the measure totals.
+      PublishedCube.Measure pm = published == null || name == null ? null : published.measures.get( name );
+      if ( col == null && pm != null ) {
+        col = byTarget( byTarget, published.factTable, pm.column );
+      }
       if ( col == null ) {
         notes.add( "Measure \"" + name + "\" reads a field that isn't carried over; it's left out" );
         continue;
@@ -516,8 +534,8 @@ public class WizardSourceConverter {
       Measure m = new Measure();
       m.setName( name );
       m.setColumn( col );
-      m.setAggregation( aggregation( lc.getAggregationType() ) );
-      Object mask = lc.getProperty( "mask" );
+      m.setAggregation( lc != null ? aggregation( lc.getAggregationType() ) : pm.aggregation );
+      Object mask = lc != null ? lc.getProperty( "mask" ) : pm.format;
       if ( mask instanceof String && notBlank( (String) mask ) ) {
         m.setFormat( (String) mask );
       }
@@ -665,6 +683,45 @@ public class WizardSourceConverter {
       return physical.getDatasource().getDatabaseName();
     }
     return physical.getId();
+  }
+
+  /** The definition column read from each physical table's column, by their names in the database ("table.column", lower case). */
+  private static Map<String, String> byTarget( SqlPhysicalModel physical, Map<String, String> byPhysical ) {
+    Map<String, String> out = new HashMap<>();
+    for ( SqlPhysicalTable t : physical.getPhysicalTables() ) {
+      for ( IPhysicalColumn pc : t.getPhysicalColumns() ) {
+        String col = byPhysical.get( t.getId() + "\u0000" + pc.getId() );
+        if ( col != null ) {
+          String table = t.getTargetTableType() == TargetTableType.INLINE_SQL ? "" : String.valueOf( t.getTargetTable() );
+          out.put( table.toLowerCase( Locale.ROOT ) + "." + target( pc ).toLowerCase( Locale.ROOT ), col );
+        }
+      }
+    }
+    return out;
+  }
+
+  /** The definition column a published cube's table and column name, or the column alone when only one table has it. */
+  private static String byTarget( Map<String, String> byTarget, String table, String column ) {
+    if ( !notBlank( column ) ) {
+      return null;
+    }
+    String c = "." + column.toLowerCase( Locale.ROOT );
+    if ( notBlank( table ) ) {
+      String exact = byTarget.get( table.toLowerCase( Locale.ROOT ) + c );
+      if ( exact != null ) {
+        return exact;
+      }
+    }
+    String found = null;
+    for ( Map.Entry<String, String> e : byTarget.entrySet() ) {
+      if ( e.getKey().endsWith( c ) ) {
+        if ( found != null && !found.equals( e.getValue() ) ) {
+          return null;
+        }
+        found = e.getValue();
+      }
+    }
+    return found;
   }
 
   private static String target( IPhysicalColumn pc ) {
