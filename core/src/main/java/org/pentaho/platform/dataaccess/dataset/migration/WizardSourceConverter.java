@@ -114,7 +114,7 @@ public class WizardSourceConverter {
       this.kind = kind;
       this.name = name;
       this.definition = definition;
-      this.notes = List.copyOf( notes );
+      this.notes = new ArrayList<>( notes );
       this.unreadable = unreadable;
     }
 
@@ -136,9 +136,14 @@ public class WizardSourceConverter {
       return definition;
     }
 
-    /** What the definition doesn't carry over, in words for an administrator. */
+    /** What the definition doesn't carry over, or how it was read, in words for an administrator. */
     public List<String> getNotes() {
-      return notes;
+      return java.util.Collections.unmodifiableList( notes );
+    }
+
+    /** Adds what a later step (one that can see the database) found. */
+    public void note( String note ) {
+      notes.add( note );
     }
 
     /** Why the source can't be read, or null. */

@@ -259,6 +259,34 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     } );
   }
 
+  /**
+   * Whether a column of one of the source's tables repeats a value (CWBA-186): true, false, or null when the table or
+   * column isn't there. Reads at most one repeated value.
+   */
+  public Boolean repeats( Source source, String table, String column ) {
+    requireTables( source );
+    return withConnection( source.getConnection(), c -> {
+      DatabaseMetaData md = c.getMetaData();
+      Table t = resolve( md, table, "table", source.getConnection() );
+      String found = null;
+      try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
+        while ( rs.next() ) {
+          if ( rs.getString( "COLUMN_NAME" ).equalsIgnoreCase( column ) ) {
+            found = rs.getString( "COLUMN_NAME" );
+          }
+        }
+      }
+      if ( found == null ) {
+        return null;
+      }
+      String q = Table.quote( found, md.getIdentifierQuoteString() );
+      String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
+      try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
+        return rs.next();
+      }
+    } );
+  }
+
   // ------------------------------------------------------------------------------------------------
 
   private static void requireTables( Source source ) {
