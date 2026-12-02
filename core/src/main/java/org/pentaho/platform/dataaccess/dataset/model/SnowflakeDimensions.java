@@ -119,10 +119,7 @@ final class SnowflakeDimensions {
     if ( plans.isEmpty() ) {
       return schema;
     }
-    DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-    f.setFeature( "http://apache.org/xml/features/disallow-doctype-decl", true );
-    f.setFeature( XMLConstants.FEATURE_SECURE_PROCESSING, true );
-    Document doc = f.newDocumentBuilder().parse( new ByteArrayInputStream( schema.getBytes( StandardCharsets.UTF_8 ) ) );
+    Document doc = parse( schema );
     for ( Plan p : plans ) {
       Element dimension = dimension( doc, p.dimension.getName() );
       Element hierarchy = dimension == null ? null : child( dimension, "Hierarchy" );
@@ -131,7 +128,7 @@ final class SnowflakeDimensions {
       }
       PhysicalSource.Table first = p.path.get( 0 ).getTo();
       hierarchy.setAttribute( "primaryKey", p.path.get( 0 ).getToColumn() );
-      hierarchy.setAttribute( "primaryKeyTable", first.getName() );
+      hierarchy.setAttribute( "primaryKeyTable", alias( first ) );
       Element table = child( hierarchy, "Table" );
       Element join = join( doc, p.path, 0 );
       if ( table != null ) {
@@ -142,18 +139,11 @@ final class SnowflakeDimensions {
       List<Element> levels = children( hierarchy, "Level" );
       for ( int i = 0; i < levels.size() && i < p.levelTables.size(); i++ ) {
         if ( p.levelTables.get( i ) != null ) {
-          levels.get( i ).setAttribute( "table", p.levelTables.get( i ).getName() );
+          levels.get( i ).setAttribute( "table", alias( p.levelTables.get( i ) ) );
         }
       }
     }
-    // The JDK's own serializer: attributes in order, on the element's line (another on the classpath may not).
-    Transformer t = TransformerFactory.newDefaultInstance().newTransformer();
-    t.setOutputProperty( OutputKeys.OMIT_XML_DECLARATION, "yes" );
-    t.setOutputProperty( OutputKeys.INDENT, "yes" );
-    t.setOutputProperty( "{http://xml.apache.org/xslt}indent-amount", "2" );
-    StringWriter out = new StringWriter();
-    t.transform( new DOMSource( doc ), new StreamResult( out ) );
-    return out.toString().replaceAll( "(?m)^[ \\t]*\\r?\\n", "" );
+    return write( doc );
   }
 
   /** The tables from {@code path[k].to} on, joined one after another (the right-hand side nests). */
@@ -165,7 +155,7 @@ final class SnowflakeDimensions {
     PhysicalSource.Join next = path.get( k + 1 );
     Element j = doc.createElement( "Join" );
     j.setAttribute( "leftKey", next.getFromColumn() );
-    j.setAttribute( "rightAlias", next.getTo().getName() );
+    j.setAttribute( "rightAlias", alias( next.getTo() ) );
     j.setAttribute( "rightKey", next.getToColumn() );
     j.appendChild( table( doc, t ) );
     j.appendChild( join( doc, path, k + 1 ) );
@@ -178,7 +168,61 @@ final class SnowflakeDimensions {
     if ( t.getSchema() != null ) {
       e.setAttribute( "schema", t.getSchema() );
     }
+    if ( t.getAlias() != null ) {
+      e.setAttribute( "alias", t.getAlias() );
+    }
     return e;
+  }
+
+  /** The name Mondrian's SQL uses for a table: its alias when it is used under another name. */
+  private static String alias( PhysicalSource.Table t ) {
+    return t.getAlias() != null ? t.getAlias() : t.getName();
+  }
+
+  /**
+   * A table used under several names (CWBA-187, such as ORDER_DATE and SHIP_DATE for one time table): each dimension on
+   * it reads the table under its own alias, so a query using two of them joins the table twice. Unchanged when the
+   * source has no aliases.
+   */
+  static String aliases( String schema, PhysicalSource source, DatasetDefinition.Model model ) throws Exception {
+    if ( schema == null || model == null || source.getTables().stream().noneMatch( t -> t.getAlias() != null ) ) {
+      return schema;
+    }
+    Document doc = parse( schema );
+    for ( DatasetDefinition.Dimension dim : model.getDimensions() ) {
+      Element dimension = dimension( doc, dim.getName() );
+      Element hierarchy = dimension == null ? null : child( dimension, "Hierarchy" );
+      Element table = hierarchy == null ? null : child( hierarchy, "Table" );
+      if ( table == null || table.hasAttribute( "alias" ) ) {
+        continue; // a degenerate dimension, or a snowflake's join (aliased already)
+      }
+      for ( String level : dim.getLevels() ) {
+        PhysicalSource.Table t = source.tableOf( level );
+        if ( t != null && t.getAlias() != null && t.getName().equals( table.getAttribute( "name" ) ) ) {
+          table.setAttribute( "alias", t.getAlias() );
+          break;
+        }
+      }
+    }
+    return write( doc );
+  }
+
+  private static Document parse( String schema ) throws Exception {
+    DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+    f.setFeature( "http://apache.org/xml/features/disallow-doctype-decl", true );
+    f.setFeature( XMLConstants.FEATURE_SECURE_PROCESSING, true );
+    return f.newDocumentBuilder().parse( new ByteArrayInputStream( schema.getBytes( StandardCharsets.UTF_8 ) ) );
+  }
+
+  private static String write( Document doc ) throws Exception {
+    // The JDK's own serializer: attributes in order, on the element's line (another on the classpath may not).
+    Transformer t = TransformerFactory.newDefaultInstance().newTransformer();
+    t.setOutputProperty( OutputKeys.OMIT_XML_DECLARATION, "yes" );
+    t.setOutputProperty( OutputKeys.INDENT, "yes" );
+    t.setOutputProperty( "{http://xml.apache.org/xslt}indent-amount", "2" );
+    StringWriter out = new StringWriter();
+    t.transform( new DOMSource( doc ), new StreamResult( out ) );
+    return out.toString().replaceAll( "(?m)^[ \\t]*\\r?\\n", "" );
   }
 
   private static Element dimension( Document doc, String name ) {

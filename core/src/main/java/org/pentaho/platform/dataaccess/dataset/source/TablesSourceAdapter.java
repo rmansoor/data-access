@@ -56,7 +56,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       List<SourceColumn> columns = new ArrayList<>();
       List<String> names = source.getTables();
       for ( int i = 0; i < names.size(); i++ ) {
-        Table t = resolve( md, names.get( i ), TABLES + "[" + i + "]", source.getConnection() );
+        Table t = resolve( md, source.tableOf( names.get( i ) ), TABLES + "[" + i + "]", source.getConnection() );
         try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
           while ( rs.next() ) {
             int nullable = rs.getInt( "NULLABLE" );
@@ -81,7 +81,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     }
     String name = names.get( index );
     return withConnection( source.getConnection(), c -> {
-      Table t = resolve( c.getMetaData(), name, TABLES + "[" + index + "]", source.getConnection() );
+      Table t = resolve( c.getMetaData(), source.tableOf( name ), TABLES + "[" + index + "]", source.getConnection() );
       String sql = "SELECT * FROM " + t.quoted( c );
       try ( Statement st = capped( c.createStatement(), limit + 1 ); ResultSet rs = st.executeQuery( sql ) ) {
         return JdbcValues.read( rs, JdbcValues.columns( rs.getMetaData(), name ), limit );
@@ -136,7 +136,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       List<String> names = source.getTables();
       List<Table> tables = new ArrayList<>();
       for ( int i = 0; i < names.size(); i++ ) {
-        tables.add( resolve( md, names.get( i ), TABLES + "[" + i + "]", source.getConnection() ) );
+        tables.add( resolve( md, source.tableOf( names.get( i ) ), TABLES + "[" + i + "]", source.getConnection() ) );
       }
       List<JoinSuggestion> out = new ArrayList<>();
       Set<String> seen = new java.util.HashSet<>();
@@ -156,10 +156,15 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
           }
         }
         for ( java.util.Map.Entry<String, String[]> k : keys.entrySet() ) {
-          int to = indexOf( tables, k.getValue()[ 0 ], k.getValue()[ 1 ] );
-          if ( !composite.contains( k.getKey() ) && to >= 0 && to != i ) {
-            add( out, seen, new JoinSuggestion( names.get( i ), k.getValue()[ 3 ], names.get( to ), k.getValue()[ 2 ],
-              JoinSuggestion.Reason.FOREIGN_KEY ) );
+          // A table used under several names (CWBA-187) is suggested under each.
+          for ( int to = 0; to < tables.size(); to++ ) {
+            Table pk = tables.get( to );
+            boolean same = pk.name.equalsIgnoreCase( k.getValue()[ 1 ] )
+              && ( k.getValue()[ 0 ] == null || pk.schema == null || pk.schema.equalsIgnoreCase( k.getValue()[ 0 ] ) );
+            if ( same && !composite.contains( k.getKey() ) && to != i ) {
+              add( out, seen, new JoinSuggestion( names.get( i ), k.getValue()[ 3 ], names.get( to ), k.getValue()[ 2 ],
+                JoinSuggestion.Reason.FOREIGN_KEY ) );
+            }
           }
         }
       }
@@ -206,16 +211,6 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     }
   }
 
-  private static int indexOf( List<Table> tables, String schema, String name ) {
-    for ( int i = 0; i < tables.size(); i++ ) {
-      Table t = tables.get( i );
-      if ( t.name.equalsIgnoreCase( name ) && ( schema == null || t.schema == null || t.schema.equalsIgnoreCase( schema ) ) ) {
-        return i;
-      }
-    }
-    return -1;
-  }
-
   /**
    * Joins whose looked-up side repeats a value (CWBA-73): the one side of a many-to-one join should be unique, or every
    * row on the many side is counted once per repeat and totals across the join grow. One message per such join, with
@@ -234,7 +229,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
         if ( tableName == null || columnName == null || r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_ONE ) {
           continue;
         }
-        Table t = resolve( md, tableName, "relationships[" + i + "]", source.getConnection() );
+        Table t = resolve( md, source.tableOf( tableName ), "relationships[" + i + "]", source.getConnection() );
         String column = null;
         try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
           while ( rs.next() ) {
@@ -267,7 +262,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     requireTables( source );
     return withConnection( source.getConnection(), c -> {
       DatabaseMetaData md = c.getMetaData();
-      Table t = resolve( md, table, "table", source.getConnection() );
+      Table t = resolve( md, source.tableOf( table ), "table", source.getConnection() );
       String found = null;
       try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
         while ( rs.next() ) {

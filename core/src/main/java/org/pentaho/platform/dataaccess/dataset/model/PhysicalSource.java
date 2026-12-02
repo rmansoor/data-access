@@ -48,6 +48,8 @@ public final class PhysicalSource {
     private final String schema;
     private final String name;
     private final String sql;
+    /** The name the definition uses for this table when it is used under another name (CWBA-187), else null. */
+    private String alias;
     private final Map<String, String> columns = new LinkedHashMap<>();
     private final Set<String> keys = new LinkedHashSet<>();
     private boolean fact;
@@ -68,6 +70,11 @@ public final class PhysicalSource {
     /** The table, or null for a query. */
     public String getName() {
       return name;
+    }
+
+    /** The name the definition uses when the table is used under another name (a role, such as SHIP_DATE), else null. */
+    public String getAlias() {
+      return alias;
     }
 
     /** The query, or null for a table. */
@@ -104,9 +111,9 @@ public final class PhysicalSource {
       return path;
     }
 
-    /** The table as the definition names it (schema.table). */
+    /** The table as the definition names it (its alias, or schema.table). */
     String qualified() {
-      return schema == null ? name : schema + "." + name;
+      return alias != null ? alias : schema == null ? name : schema + "." + name;
     }
   }
 
@@ -217,7 +224,11 @@ public final class PhysicalSource {
     }
     Map<String, Table> byName = new LinkedHashMap<>();
     for ( String qualified : s.getTables() ) {
-      byName.put( qualified, table( qualified, null ) );
+      Table t = table( s.tableOf( qualified ), null );
+      if ( s.getAliases().containsKey( qualified ) ) {
+        t.alias = qualified;
+      }
+      byName.put( qualified, t );
     }
     boolean single = byName.size() == 1;
     List<Column> kept = kept( d );

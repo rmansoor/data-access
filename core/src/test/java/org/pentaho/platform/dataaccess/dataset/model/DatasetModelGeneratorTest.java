@@ -315,6 +315,53 @@ public class DatasetModelGeneratorTest {
     assertEquals( g.getXmi(), generator.generate( d, PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ), PublishedIds.of( d ) ).getXmi() );
   }
 
+  /** CWBA-187: one time table as both the order date and the ship date, each a dimension of its own. */
+  @Test
+  public void aTableUsedUnderTwoNamesGivesEachDimensionItsOwnAlias() throws Exception {
+    DatasetDefinition d = roles();
+    DatasetModelGenerator.Generated g = generator.generate( d, PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ),
+      PublishedIds.of( d ) );
+    golden( "roles-orders.mondrian.xml", g.getMondrianSchema() );
+    String schema = g.getMondrianSchema();
+    assertTrue( schema, schema.contains( "<Table alias=\"ORDER_DATE\" name=\"DIM_TIME\" schema=\"PUBLIC\"/>" ) );
+    assertTrue( schema, schema.contains( "<Table alias=\"SHIP_DATE\" name=\"DIM_TIME\" schema=\"PUBLIC\"/>" ) );
+    assertTrue( schema, schema.contains( "foreignKey=\"TIME_ID\" name=\"Order date\"" ) );
+    assertTrue( schema, schema.contains( "foreignKey=\"SHIPPED_TIME_ID\" name=\"Ship date\"" ) );
+    // Reports get two tables over DIM_TIME, joined by their own keys.
+    Domain domain = new XmiParser().parseXmi( stream( g.getXmi() ) );
+    LogicalModel reporting = domain.findLogicalModel( PublishedIds.MODEL_ID );
+    assertEquals( 2, reporting.getLogicalRelationships().size() );
+    List<String> targets = new ArrayList<>();
+    domain.getPhysicalModels().get( 0 ).getPhysicalTables().forEach( t -> targets.add( String.valueOf( t.getProperty( "target_table" ) ) ) );
+    assertEquals( 2, targets.stream().filter( "DIM_TIME"::equals ).count() );
+  }
+
+  @Test
+  public void aTableJoinedToItselfThroughAnAliasIsASnowflake() throws Exception {
+    // Sales reps and their managers: EMPLOYEES twice, the manager looked up from the rep.
+    DatasetDefinition d = snowflake();
+    d.getSource().getTables().set( 2, "REP" );
+    d.getSource().getTables().set( 3, "MANAGER" );
+    d.getSource().getAliases().put( "REP", "PUBLIC.EMPLOYEES" );
+    d.getSource().getAliases().put( "MANAGER", "PUBLIC.EMPLOYEES" );
+    d.getColumns().removeIf( c -> "PUBLIC.OFFICES".equals( c.getTable() ) );
+    d.getColumns().stream().filter( c -> "PUBLIC.EMPLOYEES".equals( c.getTable() ) ).forEach( c -> c.setTable( "REP" ) );
+    d.getColumns().add( tableColumn( "manager", "MANAGER", "LASTNAME", ColumnType.STRING ) );
+    d.getRelationships().get( 1 ).setToTable( "REP" );
+    d.getRelationships().set( 2, relationship( "REP", "REPORTSTO", "MANAGER", "EMPLOYEENUMBER", DatasetDefinition.JoinType.INNER,
+      DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    d.getModel().getDimensions().get( 0 ).getLevels().clear();
+    d.getModel().getDimensions().get( 0 ).getLevels().addAll( List.of( "manager", "rep" ) );
+    DatasetModelGenerator.Generated g = generator.generate( d, PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ),
+      PublishedIds.of( d ) );
+    String schema = g.getMondrianSchema();
+    assertTrue( schema, schema.contains( "<Join leftKey=\"SALESREPEMPLOYEENUMBER\" rightAlias=\"REP\" rightKey=\"EMPLOYEENUMBER\">" ) );
+    assertTrue( schema, schema.contains( "<Join leftKey=\"REPORTSTO\" rightAlias=\"MANAGER\" rightKey=\"EMPLOYEENUMBER\">" ) );
+    assertTrue( schema, schema.contains( "<Table alias=\"REP\" name=\"EMPLOYEES\" schema=\"PUBLIC\"/>" ) );
+    assertTrue( schema, schema.contains( "<Table alias=\"MANAGER\" name=\"EMPLOYEES\" schema=\"PUBLIC\"/>" ) );
+    assertTrue( schema, schema.contains( "table=\"MANAGER\"" ) && schema.contains( "table=\"REP\"" ) );
+  }
+
   @Test
   public void aDimensionOnTwoBranchesIsRefused() {
     DatasetDefinition d = snowflake();
@@ -478,6 +525,39 @@ public class DatasetModelGeneratorTest {
     m.getDimensions().addAll( List.of( office, customer, time ) );
     m.getMeasures().add( measure( "Quantity", "quantity", Aggregation.SUM, null ) );
     m.getMeasures().add( measure( "Sales", "price", Aggregation.SUM, "#,##0.00" ) );
+    d.setModel( m );
+    return d;
+  }
+
+  /** Orders with one time table in two roles: ORDER_DATE by TIME_ID, SHIP_DATE by SHIPPED_TIME_ID. */
+  static DatasetDefinition roles() {
+    DatasetDefinition d = new DatasetDefinition();
+    d.setId( "orders-roles" );
+    d.setName( "Orders roles" );
+    Source s = new Source();
+    s.setType( SourceType.TABLES );
+    s.setConnection( "SampleData" );
+    s.setTables( new ArrayList<>( List.of( "PUBLIC.ORDERFACT", "ORDER_DATE", "SHIP_DATE" ) ) );
+    s.getAliases().put( "ORDER_DATE", "PUBLIC.DIM_TIME" );
+    s.getAliases().put( "SHIP_DATE", "PUBLIC.DIM_TIME" );
+    d.setSource( s );
+    d.setColumns( new ArrayList<>( List.of(
+      tableColumn( "sales", "PUBLIC.ORDERFACT", "TOTALPRICE", ColumnType.DECIMAL ),
+      tableColumn( "orderYear", "ORDER_DATE", "YEAR_ID", ColumnType.INTEGER ),
+      tableColumn( "shipYear", "SHIP_DATE", "YEAR_ID", ColumnType.INTEGER ) ) ) );
+    d.getRelationships().add( relationship( "PUBLIC.ORDERFACT", "TIME_ID", "ORDER_DATE", "TIME_ID",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    d.getRelationships().add( relationship( "PUBLIC.ORDERFACT", "SHIPPED_TIME_ID", "SHIP_DATE", "TIME_ID",
+      DatasetDefinition.JoinType.LEFT_OUTER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    Model m = new Model();
+    Dimension ordered = new Dimension();
+    ordered.setName( "Order date" );
+    ordered.getLevels().add( "orderYear" );
+    Dimension shipped = new Dimension();
+    shipped.setName( "Ship date" );
+    shipped.getLevels().add( "shipYear" );
+    m.getDimensions().addAll( List.of( ordered, shipped ) );
+    m.getMeasures().add( measure( "Sales", "sales", Aggregation.SUM, "#,##0.00" ) );
     d.setModel( m );
     return d;
   }
