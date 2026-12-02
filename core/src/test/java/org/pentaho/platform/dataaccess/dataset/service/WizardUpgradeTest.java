@@ -264,6 +264,8 @@ public class WizardUpgradeTest {
     service.publish( up.getId(), service.get( up.getId() ).getVersion() );
     String schema = publisher.catalogs.get( "Star Copy" );
     assertTrue( schema, schema.contains( "<Cube name=\"star\"" ) );
+    // the source's measures named no format (Mondrian's default); they don't take the fields' report format ("#")
+    assertTrue( schema, schema.contains( "<Measure name=\"TOTALPRICE\" column=\"TOTALPRICE\" aggregator=\"sum\"/>" ) );
     assertFalse( publisher.catalogs.containsKey( "star" ) );
   }
 

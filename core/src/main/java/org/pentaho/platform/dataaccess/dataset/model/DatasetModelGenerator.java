@@ -172,7 +172,9 @@ public class DatasetModelGenerator {
     String mondrian = null;
     if ( olap ) {
       analysis.setProperty( "MondrianCatalogRef", ids.getCatalogName() );
-      keepCubeName( analysis, d );
+      if ( analysis != reporting ) {
+        keepUpgradedCube( analysis, d );
+      }
       try {
         mondrian = new MondrianModelExporter( analysis, LOCALE ).createMondrianModelXML();
         if ( !source.getJoins().isEmpty() ) {
@@ -588,14 +590,35 @@ public class DatasetModelGenerator {
     return name;
   }
 
-  /** An upgraded source's cube keeps its name (Analyzer reports name it); the modeler names it after the catalog. */
+  /**
+   * An upgraded wizard source's cube reads as it did. It keeps its name (Analyzer reports name it; the modeler
+   * names it after the catalog), and a measure that names no format gets none, so Mondrian formats it as it did,
+   * rather than with its field's report format (often "#": no grouping, rounded). Only the analysis model's
+   * copies of the columns change; reports keep the fields' formats.
+   */
   @SuppressWarnings( "unchecked" )
-  private static void keepCubeName( LogicalModel analysis, DatasetDefinition d ) {
-    String name = d.getLegacy() == null ? null : d.getLegacy().getCubeName();
+  private static void keepUpgradedCube( LogicalModel analysis, DatasetDefinition d ) {
+    if ( d.getLegacy() == null || d.getLegacy().getUpgradedFrom() == null ) {
+      return;
+    }
     List<org.pentaho.metadata.model.olap.OlapCube> cubes =
       (List<org.pentaho.metadata.model.olap.OlapCube>) analysis.getProperty( "olap_cubes" );
-    if ( name != null && !name.trim().isEmpty() && cubes != null && !cubes.isEmpty() ) {
+    if ( cubes == null || cubes.isEmpty() ) {
+      return;
+    }
+    String name = d.getLegacy().getCubeName();
+    if ( name != null && !name.trim().isEmpty() ) {
       cubes.get( 0 ).setName( name.trim() );
+    }
+    java.util.Set<String> formatted = new java.util.HashSet<>();
+    if ( d.getModel() != null ) {
+      d.getModel().getMeasures().stream().filter( m -> m.getFormat() != null && !m.getFormat().trim().isEmpty() )
+        .forEach( m -> formatted.add( m.getName() ) );
+    }
+    for ( org.pentaho.metadata.model.olap.OlapMeasure om : cubes.get( 0 ).getOlapMeasures() ) {
+      if ( !formatted.contains( om.getName() ) && om.getLogicalColumn() != null ) {
+        om.getLogicalColumn().setProperty( "mask", "" );
+      }
     }
   }
 
