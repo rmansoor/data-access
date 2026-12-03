@@ -434,6 +434,37 @@ public class DatasetModelGeneratorTest {
   }
 
   /** Every expected name is offered, nothing else (order aside). */
+  /** CWBA-74: Steel Wheels' star with calculated columns and a calculated measure. */
+  public static DatasetDefinition calculations() {
+    DatasetDefinition d = star();
+    Column value = new Column();
+    value.setName( "lineValue" );
+    value.setExpression( "[quantity] * [price]" );
+    value.setType( ColumnType.DECIMAL );
+    value.setLabel( "Line value" );
+    value.setDescription( "Quantity times price" );
+    value.setSynonyms( new ArrayList<>( List.of( "extended price", "line total" ) ) );
+    Column size = new Column();
+    size.setName( "orderSize" );
+    size.setExpression( "IF([quantity] > 40, 'Large', 'Small')" );
+    size.setType( ColumnType.STRING );
+    size.setLabel( "Order size" );
+    d.getColumns().addAll( List.of( value, size ) );
+    Dimension orderSize = new Dimension();
+    orderSize.setName( "Order size" );
+    orderSize.getLevels().add( "orderSize" );
+    d.getModel().getDimensions().add( orderSize );
+    d.getModel().getMeasures().add( measure( "Line value", "lineValue", Aggregation.SUM, "#,##0.00" ) );
+    Measure avg = new Measure();
+    avg.setName( "Average price" );
+    avg.setExpression( "[Sales] / [Quantity]" );
+    avg.setFormat( "#,##0.00" );
+    avg.setDescription( "Sales per unit" );
+    avg.setSynonyms( new ArrayList<>( List.of( "unit price" ) ) );
+    d.getModel().getMeasures().add( avg );
+    return d;
+  }
+
   private static List<String> sorted( List<String> actual, List<String> expected ) {
     List<String> a = new ArrayList<>( actual );
     a.sort( java.util.Comparator.comparingInt( x -> expected.indexOf( x ) < 0 ? Integer.MAX_VALUE : expected.indexOf( x ) ) );
@@ -636,7 +667,7 @@ public class DatasetModelGeneratorTest {
     return m;
   }
 
-  static SqlDataSource dataSource( String jndi ) {
+  public static SqlDataSource dataSource( String jndi ) {
     SqlDataSource ds = new SqlDataSource();
     ds.setType( SqlDataSource.DataSourceType.JNDI );
     ds.setDatabaseName( jndi );

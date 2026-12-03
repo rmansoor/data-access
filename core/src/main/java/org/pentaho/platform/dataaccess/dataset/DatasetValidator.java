@@ -202,11 +202,51 @@ public final class DatasetValidator {
       }
       if ( c.getTable() != null && !tables.contains( c.getTable() ) ) {
         run.add( at + ".table", "\"" + c.getTable() + "\" is not one of the source's tables" );
-      } else if ( several && c.getTable() == null ) {
+      } else if ( several && c.getTable() == null && !c.isCalculated() ) {
         run.add( at + ".table", "is required when the source has more than one table" );
       }
     }
+    for ( int i = 0; i < d.getColumns().size(); i++ ) {
+      Column c = d.getColumns().get( i );
+      if ( c != null && c.isCalculated() ) {
+        calculatedColumn( c, "columns[" + i + "]", byName, several, run );
+      }
+    }
     return byName;
+  }
+
+  /**
+   * A calculated column (CWBA-74) reads columns of the source, all of one table (where it is worked out, row by row);
+   * an expression that can't be read is flagged with where.
+   */
+  private static void calculatedColumn( Column c, String at, Map<String, Column> columns, boolean several, Run run ) {
+    if ( !blank( c.getSourceName() ) ) {
+      run.add( at + ".sourceName", "is not used by a calculated column; remove it" );
+    }
+    org.pentaho.platform.dataaccess.dataset.expression.Expression e;
+    try {
+      e = org.pentaho.platform.dataaccess.dataset.expression.Expression.parse( c.getExpression() );
+      e.checkReferences( n -> columns.containsKey( n ) && !columns.get( n ).isCalculated() && !n.equals( c.getName() ),
+        n -> n.equals( c.getName() ) ? "is this column itself"
+          : columns.containsKey( n ) ? "is a calculated column; a calculation reads the source's columns"
+          : "is not a column of this dataset" );
+    } catch ( org.pentaho.platform.dataaccess.dataset.expression.Expression.Problem p ) {
+      run.add( at + ".expression", p.describe() );
+      return;
+    }
+    Set<String> read = new java.util.LinkedHashSet<>();
+    for ( String n : e.references() ) {
+      String t = columns.get( n ).getTable();
+      read.add( t == null ? "" : t );
+    }
+    if ( read.size() > 1 ) {
+      run.add( at + ".expression", "reads columns of several tables (" + String.join( ", ", read )
+        + "); a calculated column is worked out on each row of one table" );
+    } else if ( read.isEmpty() ) {
+      run.add( at + ".expression", "names no column; a calculated column is worked out from the source's columns" );
+    } else if ( c.getTable() != null && several && !c.getTable().equals( read.iterator().next() ) ) {
+      run.add( at + ".table", "is \"" + c.getTable() + "\" but the expression reads \"" + read.iterator().next() + "\"" );
+    }
   }
 
   private static void model( Model m, Map<String, Column> columns, Run run ) {
@@ -240,6 +280,10 @@ public final class DatasetValidator {
         continue;
       }
       uniqueName( measure.getName(), at, measureNames, "measure", run );
+      if ( measure.isCalculated() ) {
+        calculatedMeasure( measure, at, m, run );
+        continue;
+      }
       Column column = knownColumn( measure.getColumn(), at + ".column", columns, run );
       if ( measure.getAggregation() == null ) {
         run.add( at + ".aggregation", "is required" );
@@ -248,6 +292,34 @@ public final class DatasetValidator {
         run.add( at + ".aggregation", measure.getAggregation() + " needs a number column; \"" + column.getName()
           + "\" is " + column.getType() + " (use COUNT or COUNT_DISTINCT)" );
       }
+    }
+  }
+
+  /**
+   * A calculated measure (CWBA-74) is worked out from the totals of the model's other measures, such as [Profit] /
+   * [Sales]; it has no column or aggregation of its own.
+   */
+  private static void calculatedMeasure( Measure measure, String at, Model m, Run run ) {
+    if ( !blank( measure.getColumn() ) ) {
+      run.add( at + ".column", "is not used by a calculated measure; remove it" );
+    }
+    if ( measure.getAggregation() != null ) {
+      run.add( at + ".aggregation", "is not used by a calculated measure: it is worked out from the other measures' totals" );
+    }
+    Map<String, Measure> byName = new HashMap<>();
+    m.getMeasures().stream().filter( x -> x != null && x.getName() != null ).forEach( x -> byName.putIfAbsent( x.getName(), x ) );
+    try {
+      org.pentaho.platform.dataaccess.dataset.expression.Expression e =
+        org.pentaho.platform.dataaccess.dataset.expression.Expression.parse( measure.getExpression() );
+      e.checkReferences( n -> byName.containsKey( n ) && !byName.get( n ).isCalculated(),
+        n -> n.equals( measure.getName() ) ? "is this measure itself"
+          : byName.containsKey( n ) ? "is a calculated measure; a calculation reads the other measures"
+          : "is not a measure of the model" );
+      if ( e.references().isEmpty() ) {
+        run.add( at + ".expression", "names no measure; a calculated measure is worked out from the other measures" );
+      }
+    } catch ( org.pentaho.platform.dataaccess.dataset.expression.Expression.Problem p ) {
+      run.add( at + ".expression", p.describe() );
     }
   }
 
@@ -432,7 +504,9 @@ public final class DatasetValidator {
     }
     Set<String> kept = new HashSet<>();
     for ( Column c : columns.values() ) {
-      kept.add( ( c.getTable() == null ? "" : c.getTable() ) + '\u0000' + ( blank( c.getSourceName() ) ? c.getName() : c.getSourceName() ) );
+      if ( !c.isCalculated() ) {
+        kept.add( ( c.getTable() == null ? "" : c.getTable() ) + '\u0000' + ( blank( c.getSourceName() ) ? c.getName() : c.getSourceName() ) );
+      }
     }
     for ( int i = 0; i < d.getExcludedColumns().size(); i++ ) {
       DatasetDefinition.ColumnRef ref = d.getExcludedColumns().get( i );

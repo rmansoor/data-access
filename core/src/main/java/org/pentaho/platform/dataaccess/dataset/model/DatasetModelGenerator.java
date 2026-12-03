@@ -42,6 +42,7 @@ import org.pentaho.metadata.model.SqlPhysicalTable;
 import org.pentaho.metadata.model.concept.types.AggregationType;
 import org.pentaho.metadata.model.concept.types.DataType;
 import org.pentaho.metadata.model.concept.types.FieldType;
+import org.pentaho.metadata.model.concept.types.TargetColumnType;
 import org.pentaho.metadata.model.concept.types.LocaleType;
 import org.pentaho.metadata.model.concept.types.LocalizedString;
 import org.pentaho.metadata.model.concept.types.RelationshipType;
@@ -180,6 +181,8 @@ public class DatasetModelGenerator {
     if ( reporting != null ) {
       dropKeys( reporting, source );
       keepLegacyIds( reporting, d, source );
+      // Calculated measures as formula fields, so reports total them as Analyzer does (CWBA-74).
+      Calculations.addToReporting( reporting, d, source, tableIds( source ) );
     }
     if ( reporting != null && d.getDescription() != null && !d.getDescription().trim().isEmpty() ) {
       reporting.setDescription( new LocalizedString( LOCALE, d.getDescription().trim() ) );
@@ -199,6 +202,8 @@ public class DatasetModelGenerator {
         mondrian = SnowflakeDimensions.rewrite( mondrian, snowflake );
         // A table used under several names gives each dimension its own alias (CWBA-187).
         mondrian = SnowflakeDimensions.aliases( mondrian, source, model );
+        // Calculated columns as SQL expressions, calculated measures as calculated members (CWBA-74).
+        mondrian = Calculations.rewrite( mondrian, d, source );
       } catch ( Exception e ) {
         throw new DatasetApiException( Code.INTERNAL, "", "The Mondrian schema could not be generated: " + e.getMessage(), null, e );
       }
@@ -291,10 +296,15 @@ public class DatasetModelGenerator {
       table.setName( new LocalizedString( LOCALE, tableLabel ) );
       for ( Map.Entry<String, String> e : t.getColumns().entrySet() ) {
         Column c = byName.get( e.getKey() );
+        org.pentaho.platform.dataaccess.dataset.expression.Expression formula = t.getFormulas().get( e.getValue() );
         SqlPhysicalColumn pc = column( table, e.getValue(), label( c ), dataType( c.getType() ) );
-        if ( c.getDescription() != null && !c.getDescription().trim().isEmpty() ) {
-          pc.setDescription( new LocalizedString( LOCALE, c.getDescription().trim() ) );
+        if ( formula != null ) {
+          // A calculated column (CWBA-74): a Pentaho Metadata formula over the table's columns, worked out on each row.
+          pc.setTargetColumn( formula.toOpenFormula( n -> "[" + t.formulaInput( n ) + "]" ) );
+          pc.setTargetColumnType( TargetColumnType.OPEN_FORMULA );
+          pc.setFieldType( c.getType() == ColumnType.INTEGER || c.getType() == ColumnType.DECIMAL ? FieldType.FACT : FieldType.DIMENSION );
         }
+        describe( pc, c.getDescription(), c.getSynonyms() );
         if ( c.getFormat() != null && !c.getFormat().trim().isEmpty() ) {
           pc.setProperty( "mask", c.getFormat().trim() );
         }
@@ -315,7 +325,9 @@ public class DatasetModelGenerator {
         LogicalColumn lc = new LogicalColumn();
         lc.setPhysicalColumn( pc );
         lc.setLogicalTable( lt );
-        lc.setId( Util.proposeSqlBasedLogicalColumnId( LOCALE, lt, (SqlPhysicalColumn) pc ) );
+        // A calculated column's target is its formula: its id comes from its own id instead.
+        lc.setId( t.getFormulas().containsKey( pc.getId() ) ? "LC_" + table.getId().replaceFirst( "^PT_", "" ) + "_" + pc.getId()
+          : Util.proposeSqlBasedLogicalColumnId( LOCALE, lt, (SqlPhysicalColumn) pc ) );
         lt.addLogicalColumn( lc );
       }
       logical.addLogicalTable( lt );
@@ -368,6 +380,29 @@ public class DatasetModelGenerator {
     pc.setDataType( type );
     table.getPhysicalColumns().add( pc );
     return pc;
+  }
+
+  /** A column's description and synonyms (CWBA-74), which the metadata layer and the tools reading it show. */
+  static void describe( org.pentaho.metadata.model.concept.IConcept c, String description, List<String> synonyms ) {
+    if ( description != null && !description.trim().isEmpty() ) {
+      c.setDescription( new LocalizedString( LOCALE, description.trim() ) );
+    }
+    String joined = synonymList( synonyms );
+    if ( joined != null ) {
+      c.setProperty( SYNONYMS, joined );
+    }
+  }
+
+  /** The property, and Mondrian annotation, that hold a field's other names (comma separated). */
+  static final String SYNONYMS = "synonyms";
+
+  static String synonymList( List<String> synonyms ) {
+    if ( synonyms == null ) {
+      return null;
+    }
+    List<String> kept = new ArrayList<>();
+    synonyms.stream().filter( x -> x != null && !x.trim().isEmpty() ).forEach( x -> kept.add( x.trim() ) );
+    return kept.isEmpty() ? null : String.join( ", ", kept );
   }
 
   private static LogicalColumn logicalColumn( LogicalTable t, String physical ) {
@@ -524,6 +559,9 @@ public class DatasetModelGenerator {
     }
     for ( int i = 0; i < model.getMeasures().size(); i++ ) {
       Measure m = model.getMeasures().get( i );
+      if ( m.isCalculated() ) {
+        continue; // worked out from the other measures, after the modeler (Calculations)
+      }
       AvailableField f = field( fields, physical, m.getColumn(), "model.measures[" + i + "].column", problems );
       if ( f != null ) {
         MeasureMetaData mm = ws.createMeasureForNode( f );

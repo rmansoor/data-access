@@ -52,6 +52,10 @@ public final class PhysicalSource {
     private String alias;
     private final Map<String, String> columns = new LinkedHashMap<>();
     private final Set<String> keys = new LinkedHashSet<>();
+    /** Calculated columns (CWBA-74) worked out on this table's rows: the expression of each, by its column id. */
+    private final Map<String, org.pentaho.platform.dataaccess.dataset.expression.Expression> formulas = new LinkedHashMap<>();
+    /** The table column each name of a formula reads, by the definition column's name (hidden ones included). */
+    private final Map<String, String> formulaInputs = new LinkedHashMap<>();
     private boolean fact;
     /** The join that reaches this table from the fact table's side; null for the fact table and a single table. */
     private Join parent;
@@ -90,6 +94,16 @@ public final class PhysicalSource {
     /** Columns that only joins use: in the table, but not offered to report users. */
     public Set<String> getKeys() {
       return keys;
+    }
+
+    /** Calculated columns worked out on this table's rows: the expression of each, by the column id in {@link #getColumns()}. */
+    public Map<String, org.pentaho.platform.dataaccess.dataset.expression.Expression> getFormulas() {
+      return formulas;
+    }
+
+    /** The table column a formula's name reads: the definition column's name to the table column. */
+    public String formulaInput( String definitionColumn ) {
+      return formulaInputs.get( definitionColumn );
     }
 
     /** Whether this is the table the measures are on (with several tables). */
@@ -176,6 +190,78 @@ public final class PhysicalSource {
    *                             loaded, joins that aren't one tree from a fact table, or a column the source doesn't have
    */
   public static PhysicalSource of( DatasetDefinition d, String connection, SqlDataSource dataSource ) {
+    PhysicalSource ps = read( d, connection, dataSource );
+    ps.calculated( d );
+    return ps;
+  }
+
+  /** The id of a calculated column in its table: it is worked out, not read, so its name can't clash with a table column. */
+  public static String calculatedId( String name ) {
+    return "CALC_" + name.toUpperCase( java.util.Locale.ROOT ).replaceAll( "[^A-Z0-9_]", "_" );
+  }
+
+  /**
+   * Places each kept calculated column (CWBA-74) on the table its expression reads, with the table column of each
+   * name it uses. A hidden column it reads joins the table as a key: in the table, not offered to report users.
+   */
+  private void calculated( DatasetDefinition d ) {
+    Map<String, Column> byName = new HashMap<>();
+    d.getColumns().forEach( c -> byName.put( c.getName(), c ) );
+    for ( Column c : kept( d ) ) {
+      if ( !c.isCalculated() ) {
+        continue;
+      }
+      org.pentaho.platform.dataaccess.dataset.expression.Expression e;
+      try {
+        e = org.pentaho.platform.dataaccess.dataset.expression.Expression.parse( c.getExpression() );
+      } catch ( org.pentaho.platform.dataaccess.dataset.expression.Expression.Problem p ) {
+        throw problem( "columns", "\"" + c.getName() + "\": " + p.describe() );
+      }
+      Table on = null;
+      Map<String, String> inputs = new LinkedHashMap<>();
+      for ( String ref : e.references() ) {
+        Table t = null;
+        String column = null;
+        for ( Table x : tables ) {
+          if ( x.columns.containsKey( ref ) && !x.formulas.containsKey( x.columns.get( ref ) ) ) {
+            t = x;
+            column = x.columns.get( ref );
+          }
+        }
+        Column hidden = byName.get( ref );
+        if ( t == null && hidden != null && !hidden.isCalculated() ) {
+          // Hidden: not read for reports, so read here for the calculation.
+          t = tables.size() == 1 ? tables.get( 0 )
+            : tables.stream().filter( x -> x.qualified().equals( hidden.getTable() ) ).findFirst().orElse( null );
+          column = t == null ? null : hiddenColumns.getOrDefault( ref, sourceName( hidden ) );
+          if ( t != null ) {
+            t.keys.add( column );
+          }
+        }
+        if ( t == null || column == null ) {
+          throw problem( "columns", "\"" + c.getName() + "\" reads [" + ref + "], which isn't a column the source has" );
+        }
+        if ( on != null && on != t ) {
+          throw problem( "columns", "\"" + c.getName() + "\" reads columns of several tables; a calculated column is worked out on each "
+            + "row of one table" );
+        }
+        on = t;
+        inputs.put( ref, column );
+      }
+      if ( on == null ) {
+        throw problem( "columns", "\"" + c.getName() + "\" names no column" );
+      }
+      String id = calculatedId( c.getName() );
+      on.columns.put( c.getName(), id );
+      on.formulas.put( id, e );
+      on.formulaInputs.putAll( inputs );
+    }
+  }
+
+  /** A file's staged name of each hidden column (other sources read a hidden column by its source name). */
+  private final Map<String, String> hiddenColumns = new HashMap<>();
+
+  private static PhysicalSource read( DatasetDefinition d, String connection, SqlDataSource dataSource ) {
     Source s = d.getSource();
     if ( s == null || s.getType() == null ) {
       throw problem( "source", "is required" );
@@ -186,7 +272,9 @@ public final class PhysicalSource {
       case SQL: {
         Table t = new Table( null, null, s.getSql() );
         for ( Column c : kept( d ) ) {
-          t.columns.put( c.getName(), sourceName( c ) );
+          if ( !c.isCalculated() ) {
+            t.columns.put( c.getName(), sourceName( c ) );
+          }
         }
         return new PhysicalSource( connection, dataSource, List.of( t ), List.of() );
       }
@@ -208,14 +296,23 @@ public final class PhysicalSource {
       staged.put( c.getSourceName(), c.getName() );
     }
     Table t = table( f.getStagingTable(), null );
+    PhysicalSource ps = new PhysicalSource( connection, dataSource, List.of( t ), List.of() );
+    for ( Column c : d.getColumns() ) {
+      if ( c.isHidden() && !c.isCalculated() && staged.containsKey( sourceName( c ) ) ) {
+        ps.hiddenColumns.put( c.getName(), staged.get( sourceName( c ) ) );
+      }
+    }
     for ( Column c : kept( d ) ) {
+      if ( c.isCalculated() ) {
+        continue;
+      }
       String name = staged.get( sourceName( c ) );
       if ( name == null ) {
         throw problem( "columns", "names \"" + sourceName( c ) + "\", which the loaded file doesn't have; load it again" );
       }
       t.columns.put( c.getName(), name );
     }
-    return new PhysicalSource( connection, dataSource, List.of( t ), List.of() );
+    return ps;
   }
 
   private static PhysicalSource ofTables( DatasetDefinition d, Source s, String connection, SqlDataSource dataSource ) {
@@ -234,6 +331,9 @@ public final class PhysicalSource {
     List<Column> kept = kept( d );
     for ( int i = 0; i < kept.size(); i++ ) {
       Column c = kept.get( i );
+      if ( c.isCalculated() ) {
+        continue;
+      }
       String tableName = c.getTable() == null && single ? s.getTables().get( 0 ) : c.getTable();
       Table t = tableName == null ? null : byName.get( tableName );
       if ( t == null ) {

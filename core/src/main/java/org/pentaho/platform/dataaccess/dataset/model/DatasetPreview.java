@@ -339,6 +339,16 @@ public final class DatasetPreview {
     for ( int i = 0; i < measures.size(); i++ ) {
       String name = measures.get( i );
       Measure m = measuresByName.get( name );
+      if ( m != null && m.isCalculated() ) {
+        // Worked out from the other measures' totals by its formula field (CWBA-74): not totalled again.
+        LogicalColumn calc = byId( reporting, Calculations.measureColumnId( name ) );
+        if ( calc == null ) {
+          throw invalid( "measures[" + i + "]", "the calculated measure \"" + name + "\" isn't in the model" );
+        }
+        q.getSelections().add( new Selection( category( reporting, calc ), calc, AggregationType.NONE ) );
+        columns.add( new PreviewColumn( name, name, PreviewColumn.Role.MEASURE, null, null, m.getFormat() ) );
+        continue;
+      }
       LogicalColumn lc = m == null ? null : logicalColumn( reporting, source, m.getColumn() );
       if ( lc == null ) {
         throw invalid( "measures[" + i + "]", m == null ? "\"" + name + "\" is not a measure of the model"
@@ -395,6 +405,17 @@ public final class DatasetPreview {
     for ( LogicalTable lt : reporting.getLogicalTables() ) {
       for ( LogicalColumn lc : lt.getLogicalColumns() ) {
         if ( key.equals( DatasetModelGenerator.fieldKey( lc ) ) ) {
+          return lc;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static LogicalColumn byId( LogicalModel reporting, String id ) {
+    for ( LogicalTable lt : reporting.getLogicalTables() ) {
+      for ( LogicalColumn lc : lt.getLogicalColumns() ) {
+        if ( id.equals( lc.getId() ) ) {
           return lc;
         }
       }
