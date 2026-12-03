@@ -39,6 +39,32 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
 
   static final String TABLES = "source.tables";
 
+  /** How long a column's repeat check is reused: it reads the whole table, and the editor asks again on each check. */
+  static final long REPEAT_CHECK_TTL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos( 5 );
+  private static final int REPEAT_CHECKS_KEPT = 500;
+  /** The time, for the repeat checks' cache; replaced in tests. */
+  java.util.function.LongSupplier clock = System::nanoTime;
+
+  /** A column's repeat check: a value it repeats, or none; and when it was read. */
+  private static final class RepeatCheck {
+    final String repeated;
+    final long at;
+
+    RepeatCheck( String repeated, long at ) {
+      this.repeated = repeated;
+      this.at = at;
+    }
+  }
+
+  /** Recent repeat checks, by connection, table and column; the oldest go first. */
+  private final java.util.Map<String, RepeatCheck> repeatChecks = java.util.Collections.synchronizedMap(
+    new java.util.LinkedHashMap<String, RepeatCheck>( 16, 0.75f, true ) {
+      @Override
+      protected boolean removeEldestEntry( java.util.Map.Entry<String, RepeatCheck> eldest ) {
+        return size() > REPEAT_CHECKS_KEPT;
+      }
+    } );
+
   public TablesSourceAdapter( ConnectionProvider connections, SourceLimits limits ) {
     super( connections, limits );
   }
@@ -246,17 +272,37 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
         if ( column == null ) {
           continue; // publishing says so
         }
-        String q = Table.quote( column, md.getIdentifierQuoteString() );
-        String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
-        try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
-          if ( rs.next() ) {
-            out.add( "Relationship " + ( i + 1 ) + " looks up \"" + tableName + "\" by " + column + ", which repeats (\"" + rs.getString( 1 )
-              + "\" appears more than once): each row it joins is counted once per repeat, so totals across it come out too large" );
-          }
+        String repeated = repeatedValue( c, md, source.getConnection(), t, column );
+        if ( repeated != null ) {
+          out.add( "Relationship " + ( i + 1 ) + " looks up \"" + tableName + "\" by " + column + ", which repeats (\"" + repeated
+            + "\" appears more than once): each row it joins is counted once per repeat, so totals across it come out too large" );
         }
       }
       return out;
     } );
+  }
+
+  /**
+   * A value the column repeats, or null when each value appears once. The check reads the whole table (GROUP BY), so
+   * its answer is reused for {@link #REPEAT_CHECK_TTL_NANOS}: validating, publishing and previewing ask again often.
+   */
+  private String repeatedValue( Connection c, DatabaseMetaData md, String connection, Table t, String column ) throws SQLException {
+    String key = connection + "\u0000" + t.catalog + "\u0000" + t.schema + "\u0000" + t.name + "\u0000" + column;
+    long now = clock.getAsLong();
+    RepeatCheck known = repeatChecks.get( key );
+    if ( known != null && now - known.at < REPEAT_CHECK_TTL_NANOS ) {
+      return known.repeated;
+    }
+    String q = Table.quote( column, md.getIdentifierQuoteString() );
+    String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
+    String repeated = null;
+    try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
+      if ( rs.next() ) {
+        repeated = String.valueOf( rs.getString( 1 ) );
+      }
+    }
+    repeatChecks.put( key, new RepeatCheck( repeated, now ) );
+    return repeated;
   }
 
   // ------------------------------------------------------------------------------------------------

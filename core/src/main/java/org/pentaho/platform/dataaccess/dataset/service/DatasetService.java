@@ -1277,8 +1277,9 @@ public class DatasetService {
 
   /** The original files of the wizard source a dataset was upgraded from (a zip). */
   public byte[] wizardOriginal( String id ) {
-    requireView();
-    StoredDataset s = readable( id );
+    // The original files hold the source's data or SQL: for those who may change the dataset, not all who may use it.
+    requireManage();
+    StoredDataset s = writable( id );
     if ( s.getDefinition().getLegacy() == null || s.getDefinition().getLegacy().getUpgradedFrom() == null ) {
       throw new DatasetApiException( Code.NOT_FOUND, "Dataset \"" + id + "\" wasn't upgraded from a Data Source Wizard source" );
     }

@@ -279,4 +279,27 @@ public class JdbcSourceAdaptersTest {
     assertEquals( 1, warnings.size() );
     assertTrue( warnings.get( 0 ), warnings.get( 0 ).startsWith( "Relationship 2 looks up \"sales.regions\" by CODE, which repeats (\"C1\"" ) );
   }
+
+  @Test
+  public void aRepeatCheckIsReusedForAWhile() throws Exception {
+    snowflakeTables();
+    long[] now = { 0 };
+    tables.clock = () -> now[ 0 ];
+    DatasetDefinition.Relationship r = new DatasetDefinition.Relationship();
+    r.setFromTable( "sales.order_lines" );
+    r.setFromColumn( "CODE" );
+    r.setToTable( "sales.regions" );
+    r.setToColumn( "CODE" );
+    r.setCardinality( DatasetDefinition.Cardinality.MANY_TO_ONE );
+    DatasetDefinition.Source source = tables( "sales.order_lines", "sales.regions" );
+    assertEquals( 1, tables.repeatedKeys( source, List.of( r ) ).size() );
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "DELETE FROM sales.regions WHERE region = 'West'" );
+    }
+    // The table isn't read again straight away: checking reads all of it.
+    now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 4 );
+    assertEquals( 1, tables.repeatedKeys( source, List.of( r ) ).size() );
+    now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 2 );
+    assertEquals( List.of(), tables.repeatedKeys( source, List.of( r ) ) );
+  }
 }
