@@ -181,14 +181,21 @@
     "rowRule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["column", "values"],
+      "description": "Who sees which rows (reports only: a dataset with rules isn't offered to Analyzer). A role or a user sees rows whose column is one of values, or equals their user attribute; with allRows, every row. A rule with an attribute may name no role or user: it applies to everyone. Anyone no rule grants sees no rows.",
       "properties": {
         "role": { "type": "string", "minLength": 1 },
         "user": { "type": "string", "minLength": 1 },
         "column": { "type": "string", "minLength": 1 },
-        "values": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "attribute": { "type": "string", "minLength": 1, "description": "A session attribute of the user (such as region) the column must equal" },
+        "allRows": { "type": "boolean" }
       },
-      "oneOf": [{ "required": ["role"] }, { "required": ["user"] }]
+      "not": { "required": ["role", "user"] },
+      "oneOf": [
+        { "required": ["column", "values"], "anyOf": [{ "required": ["role"] }, { "required": ["user"] }] },
+        { "required": ["column", "attribute"] },
+        { "required": ["allRows"], "anyOf": [{ "required": ["role"] }, { "required": ["user"] }] }
+      ]
     },
     "refresh": {
       "type": "object",

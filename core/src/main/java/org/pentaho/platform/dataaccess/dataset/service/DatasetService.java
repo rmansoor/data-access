@@ -546,8 +546,19 @@ public class DatasetService {
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
     DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
     // One preview query per user: the editor previews as the author types, and a newer preview stops the older one.
+    // Rows as the dataset's row rules grant them (CWBA-75): to the caller, or, for administrators, to a role.
+    String asRole = request == null ? null : request.getAsRole();
+    Viewer viewer;
+    if ( asRole != null && !asRole.trim().isEmpty() ) {
+      if ( !permissions.canAdminister() ) {
+        throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may preview as a role" );
+      }
+      viewer = Viewer.ofRole( asRole.trim() );
+    } else {
+      viewer = permissions.viewer();
+    }
     return org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.run( d, source, g, sources.connections(), request, started,
-      currentUser.get() );
+      currentUser.get(), viewer.getUser(), viewer.getRoles(), viewer.getAttributes() );
   }
 
   /** Rows profiled when no limit is asked for, and the most that may be. */

@@ -368,6 +368,12 @@ public class DatasetsResource {
         new org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request();
       r.setFields( names( req, "fields" ) );
       r.setMeasures( names( req, "measures" ) );
+      if ( req.hasNonNull( "asRole" ) ) {
+        if ( !req.get( "asRole" ).isTextual() ) {
+          throw new DatasetApiException( Code.INVALID_REQUEST, "asRole", "asRole must be a role name", null, null );
+        }
+        r.setAsRole( req.get( "asRole" ).asText() );
+      }
       if ( req.has( "limit" ) && !req.get( "limit" ).isNull() ) {
         if ( !req.get( "limit" ).canConvertToInt() ) {
           throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be a whole number", null, null );

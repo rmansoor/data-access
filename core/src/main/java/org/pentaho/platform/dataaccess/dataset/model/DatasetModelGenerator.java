@@ -171,6 +171,21 @@ public class DatasetModelGenerator {
       analysis.setId( ids.getModelId() + BaseModelerWorkspaceHelper.OLAP_SUFFIX );
     }
     boolean olap = analysis != null && hasMeasures( ws );
+    if ( olap && RowSecurity.secured( d ) ) {
+      // Row rules are kept in the reporting model only: an Analyzer cube would show every row to everyone.
+      olap = false;
+      warnings.add( "Not offered to Analyzer: the dataset's row security applies to reports, and Analyzer would show every row" );
+    }
+    if ( RowSecurity.secured( d ) ) {
+      List<String> attributes = new ArrayList<>();
+      d.getSecurity().getRules().stream().filter( r -> r.getAttribute() != null && !r.getAttribute().trim().isEmpty() )
+        .forEach( r -> attributes.add( r.getAttribute().trim() ) );
+      if ( !attributes.isEmpty() ) {
+        // The platform makes the whole constraint FALSE() for a session missing an attribute it names.
+        warnings.add( "Everyone who uses this dataset needs the user attribute " + String.join( ", ", attributes )
+          + " in their session: without it they see no rows, whatever role rules grant them" );
+      }
+    }
     if ( olap ) {
       addSnowflakeDimensions( ws.getDomain(), analysis, snowflake, source, d, warnings );
     }
@@ -183,6 +198,8 @@ public class DatasetModelGenerator {
       keepLegacyIds( reporting, d, source );
       // Calculated measures as formula fields, so reports total them as Analyzer does (CWBA-74).
       Calculations.addToReporting( reporting, d, source, tableIds( source ) );
+      // Who sees which rows, as a metadata constraint every report query adds (CWBA-75).
+      RowSecurity.apply( reporting, d, source, tableIds( source ) );
     }
     if ( reporting != null && d.getDescription() != null && !d.getDescription().trim().isEmpty() ) {
       reporting.setDescription( new LocalizedString( LOCALE, d.getDescription().trim() ) );

@@ -469,12 +469,40 @@ public final class DatasetValidator {
       }
       boolean role = !blank( rule.getRole() );
       boolean user = !blank( rule.getUser() );
-      if ( role == user ) {
+      boolean attribute = !blank( rule.getAttribute() );
+      if ( role && user ) {
         run.add( at, "needs either a role or a user, not both" );
+      } else if ( !role && !user && !attribute ) {
+        run.add( at, "needs a role or a user (a rule by user attribute may apply to everyone)" );
       }
-      knownColumn( rule.getColumn(), at + ".column", columns, run );
-      if ( rule.getValues().isEmpty() ) {
-        run.add( at + ".values", "needs at least one value" );
+      if ( rule.isAllRows() ) {
+        // Everything, for those it names: nothing else to say.
+        if ( !blank( rule.getColumn() ) || !rule.getValues().isEmpty() || attribute ) {
+          run.add( at, "grants all rows, so it takes no column, values or attribute" );
+        }
+        if ( !role && !user ) {
+          run.add( at, "needs a role or a user: all rows for everyone is no security" );
+        }
+        continue;
+      }
+      Column c = knownColumn( rule.getColumn(), at + ".column", columns, run );
+      if ( c != null && c.isCalculated() ) {
+        run.add( at + ".column", "\"" + c.getName() + "\" is calculated; a rule reads a column of the source" );
+      }
+      if ( attribute && !rule.getValues().isEmpty() ) {
+        run.add( at, "matches either values or a user attribute, not both" );
+      } else if ( !attribute && rule.getValues().isEmpty() ) {
+        run.add( at + ".values", "needs at least one value (or a user attribute)" );
+      } else if ( attribute && !rule.getAttribute().matches( "[A-Za-z_][A-Za-z0-9_.-]*" ) ) {
+        run.add( at + ".attribute", "must be a plain name: letters, digits, '_', '.' and '-'" );
+      }
+      if ( c != null && c.getType() != null && !attribute ) {
+        for ( int j = 0; j < rule.getValues().size(); j++ ) {
+          String problem = org.pentaho.platform.dataaccess.dataset.model.RowSecurity.valueProblem( rule.getValues().get( j ), c.getType() );
+          if ( problem != null ) {
+            run.add( at + ".values[" + j + "]", problem );
+          }
+        }
       }
     }
   }

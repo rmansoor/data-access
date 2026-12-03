@@ -50,6 +50,9 @@ public class DatasetPreviewTest {
   private Connection db;
   private DatasetService service;
   private boolean manage = true;
+  private boolean admin = false;
+  /** Who previews, as row rules read them (CWBA-75). */
+  private Viewer viewer = Viewer.nobody();
   /** What the preview's statements were told: query timeout and row cap. */
   private final List<String> statementCalls = new ArrayList<>();
   private final List<String> queries = new ArrayList<>();
@@ -92,7 +95,12 @@ public class DatasetPreviewTest {
 
       @Override
       public boolean canAdminister() {
-        return false;
+        return admin;
+      }
+
+      @Override
+      public Viewer viewer() {
+        return viewer;
       }
     }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ),
       new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( new InMemoryModelPublisher() )
@@ -387,5 +395,57 @@ public class DatasetPreviewTest {
     req.setFields( List.of( "customer" ) );
     req.setMeasures( List.of( "Average price" ) );
     assertEquals( null, byFirst( service.preview( "sales", null, req ) ).get( "Signal" ).get( 0 ) );
+  }
+
+  /** CWBA-75: the preview shows the rows the dataset's row rules grant whoever asks, as reports do. */
+  @Test
+  public void rowRulesDecideWhichRowsEachPersonSees() {
+    DatasetDefinition d = json.read( STAR.replace( "\"model\":", "\"security\":{\"rules\":["
+      + "{\"role\":\"Atelier team\",\"column\":\"customer\",\"values\":[\"Atelier\"]},"
+      + "{\"role\":\"Big accounts\",\"column\":\"customer\",\"values\":[\"Atelier\",\"Mini Gifts\"]},"
+      + "{\"user\":\"boss\",\"allRows\":true}]},\"model\":" ) );
+    service.create( d );
+    DatasetPreview.Request req = new DatasetPreview.Request();
+    req.setFields( List.of( "customer" ) );
+    req.setMeasures( List.of( "Sales" ) );
+    java.util.function.Supplier<List<Object>> customers = () -> new ArrayList<>( byFirst( service.preview( "sales", null, req ) ).keySet() );
+
+    viewer = new Viewer( "pat", List.of( "Authenticated", "Atelier team" ), a -> null );
+    assertEquals( List.of( "Atelier" ), customers.get() );
+    viewer = new Viewer( "pat", List.of( "Atelier team", "Big accounts" ), a -> null );
+    assertEquals( List.of( "Atelier", "Mini Gifts" ), customers.get() );
+    viewer = new Viewer( "boss", List.of( "Authenticated" ), a -> null );
+    assertEquals( List.of( "Atelier", "Mini Gifts", "Signal" ), customers.get() );
+    // No rule grants them anything: no rows, not every row.
+    viewer = new Viewer( "eve", List.of( "Authenticated" ), a -> null );
+    assertEquals( List.of(), customers.get() );
+
+    // Administrators preview as a role without being in it; others may not.
+    req.setAsRole( "Big accounts" );
+    try {
+      service.preview( "sales", null, req );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+    admin = true;
+    assertEquals( List.of( "Atelier", "Mini Gifts" ), customers.get() );
+  }
+
+  /**
+   * CWBA-75: a rule by user attribute grants each person the rows matching their session attribute. As on the platform,
+   * someone whose session lacks the attribute sees no rows of the dataset at all.
+   */
+  @Test
+  public void aUserAttributeRuleMatchesTheSessionsValue() {
+    service.create( json.read( STAR.replace( "\"model\":", "\"security\":{\"rules\":["
+      + "{\"column\":\"customer\",\"attribute\":\"account\"},{\"role\":\"Big accounts\",\"allRows\":true}]},\"model\":" ) ) );
+    DatasetPreview.Request req = new DatasetPreview.Request();
+    req.setFields( List.of( "customer" ) );
+    req.setMeasures( List.of( "Sales" ) );
+    viewer = new Viewer( "sam", List.of( "Authenticated" ), a -> "account".equals( a ) ? "Signal" : null );
+    assertEquals( List.of( "Signal" ), new ArrayList<>( byFirst( service.preview( "sales", null, req ) ).keySet() ) );
+    viewer = new Viewer( "pat", List.of( "Big accounts" ), a -> null );
+    assertEquals( List.of(), new ArrayList<>( byFirst( service.preview( "sales", null, req ) ).keySet() ) );
   }
 }
