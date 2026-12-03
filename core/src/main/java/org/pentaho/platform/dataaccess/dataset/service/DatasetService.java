@@ -1327,8 +1327,75 @@ public class DatasetService {
           break;
         }
       }
+      if ( c.isReadable() ) {
+        orientJoins( c );
+      }
     }
     return c;
+  }
+
+  /**
+   * The wizard saved every join as one-to-one, so the converter reads each from the wizard's left table (CWBA-186).
+   * Where the database shows the other side is the one that repeats, the join is read from there: the dataset then has
+   * the right fact table, and totals across the join aren't counted more than once. Left as it is when both or neither
+   * side repeats, or the database can't say.
+   */
+  private void orientJoins( WizardSourceConverter.Conversion c ) {
+    DatasetDefinition d = c.getDefinition();
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getRelationships().isEmpty() ) {
+      return;
+    }
+    org.pentaho.platform.dataaccess.dataset.source.TablesSourceAdapter tables;
+    try {
+      tables = sources.tables();
+    } catch ( DatasetApiException e ) {
+      return; // this server can't read tables
+    }
+    for ( DatasetDefinition.Relationship r : d.getRelationships() ) {
+      if ( r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_ONE ) {
+        continue;
+      }
+      boolean reversed = r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_MANY;
+      String manyTable = reversed ? r.getToTable() : r.getFromTable();
+      String manyColumn = reversed ? r.getToColumn() : r.getFromColumn();
+      String oneTable = reversed ? r.getFromTable() : r.getToTable();
+      String oneColumn = reversed ? r.getFromColumn() : r.getToColumn();
+      try {
+        Boolean oneRepeats = tables.repeats( d.getSource(), oneTable, oneColumn );
+        Boolean manyRepeats = tables.repeats( d.getSource(), manyTable, manyColumn );
+        if ( Boolean.TRUE.equals( oneRepeats ) && Boolean.FALSE.equals( manyRepeats ) ) {
+          r.setFromTable( oneTable );
+          r.setFromColumn( oneColumn );
+          r.setToTable( manyTable );
+          r.setToColumn( manyColumn );
+          r.setCardinality( DatasetDefinition.Cardinality.MANY_TO_ONE );
+          c.note( "The join of \"" + manyTable + "\" and \"" + oneTable + "\" is read from \"" + oneTable + "\": its " + oneColumn
+            + " repeats and " + manyTable + "." + manyColumn + " doesn't, so each " + oneTable + " row looks up its " + manyTable + " row" );
+        }
+      } catch ( RuntimeException e ) {
+        // The driver's own message can be long or show internals: the note says what happened, the log has the rest.
+        LOG.warn( "Could not check the direction of the join of " + manyTable + " and " + oneTable + " in wizard source upgrade", e );
+        c.note( "The direction of the join of \"" + manyTable + "\" and \"" + oneTable + "\" couldn't be checked in the database ("
+          + ( tookTooLong( e ) ? "the check took too long" : "the database refused the check" ) + "): it is read as the wizard listed it" );
+      }
+    }
+  }
+
+  /** Whether a database error was a query stopped for taking too long (some drivers say so only by SQL state). */
+  static boolean tookTooLong( Throwable e ) {
+    for ( Throwable t = e; t != null; t = t.getCause() ) {
+      if ( t instanceof java.sql.SQLTimeoutException ) {
+        return true;
+      }
+      if ( t instanceof java.sql.SQLException ) {
+        String state = ( (java.sql.SQLException) t ).getSQLState();
+        // HYT00/HYT01: timeout (SQL standard, SQL Server, H2); 57014: query canceled (PostgreSQL, DB2)
+        if ( "HYT00".equals( state ) || "HYT01".equals( state ) || "57014".equals( state ) ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static String domainName( Domain domain ) {

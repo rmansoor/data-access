@@ -283,6 +283,30 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
   }
 
   /**
+   * Whether a column of one of the source's tables repeats a value (CWBA-186): true, false, or null when the table or
+   * column isn't there. Reads at most one repeated value; the answer is reused for a while (see repeatedValue).
+   */
+  public Boolean repeats( Source source, String table, String column ) {
+    requireTables( source );
+    return withConnection( source.getConnection(), c -> {
+      DatabaseMetaData md = c.getMetaData();
+      Table t = resolve( md, table, "table", source.getConnection() );
+      String found = null;
+      try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
+        while ( rs.next() ) {
+          if ( rs.getString( "COLUMN_NAME" ).equalsIgnoreCase( column ) ) {
+            found = rs.getString( "COLUMN_NAME" );
+          }
+        }
+      }
+      if ( found == null ) {
+        return null;
+      }
+      return repeatedValue( c, md, source.getConnection(), t, found ) != null;
+    } );
+  }
+
+  /**
    * A value the column repeats, or null when each value appears once. The check reads the whole table (GROUP BY), so
    * its answer is reused for {@link #REPEAT_CHECK_TTL_NANOS}: validating, publishing and previewing ask again often.
    */
