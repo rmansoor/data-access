@@ -320,7 +320,7 @@ public class DatasetService {
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
     boolean fixedNow = !PublishedIds.assigned( d );
     PublishedIds ids = fixedNow ? unique( PublishedIds.of( d ), publisher ) : PublishedIds.of( d );
-    DatasetModelGenerator.Generated g = generator.generate( d, source, ids );
+    DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
     publisher.publish( connection, g );
     StoredDataset stored = current;
     boolean firstOverWizardSource = !fixedNow && !PublishedIds.published( d );
@@ -1046,7 +1046,29 @@ public class DatasetService {
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
-    publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ) ) );
+    publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ), reportAccess( d ) ) );
+  }
+
+  /**
+   * Who may use the published models in reports: everyone signed in, or, when the dataset is shared with a list, its
+   * owner and that list (as the metadata security property the platform checks before listing or querying).
+   */
+  private org.pentaho.metadata.model.concept.security.Security reportAccess( DatasetDefinition d ) {
+    DatasetShare share = sharing.get( d.getId() );
+    if ( share == null || !share.isRestricted() ) {
+      return null;
+    }
+    org.pentaho.metadata.model.concept.security.Security s = new org.pentaho.metadata.model.concept.security.Security();
+    if ( d.getOwner() != null && !d.getOwner().isEmpty() ) {
+      s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
+        org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, d.getOwner() ), DatasetModelGenerator.ALL_RIGHTS );
+    }
+    for ( DatasetShare.Entry e : share.getEntries() ) {
+      s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner( e.getType() == DatasetShare.RecipientType.ROLE
+        ? org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE
+        : org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, e.getRecipient() ), DatasetModelGenerator.ALL_RIGHTS );
+    }
+    return s;
   }
 
   /** Who the dataset is shared with. Anyone who can see the dataset can see this. */
@@ -1084,6 +1106,14 @@ public class DatasetService {
       toStore.getEntries().add( new DatasetShare.Entry( d.getOwner(), DatasetShare.RecipientType.USER, DatasetShare.Access.WRITE ) );
     }
     sharing.set( id, toStore );
+    // Reports follow who the dataset is shared with: a published model is published again with its new access.
+    if ( PublishedIds.published( d ) && sources.canPublish() ) {
+      try {
+        republish( d );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Dataset " + id + " was shared anew but its published model could not be updated", e );
+      }
+    }
     return sharing.get( id );
   }
 

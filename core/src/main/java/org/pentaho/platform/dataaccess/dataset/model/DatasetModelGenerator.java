@@ -135,6 +135,26 @@ public class DatasetModelGenerator {
    * @throws DatasetApiException VALIDATION_FAILED when the model names a column the dataset doesn't keep
    */
   public Generated generate( DatasetDefinition d, PhysicalSource source, PublishedIds ids ) {
+    return generate( d, source, ids, null );
+  }
+
+  /** Report users' access to a published model when the dataset isn't shared with a list: every signed-in user. */
+  public static org.pentaho.metadata.model.concept.security.Security everyone() {
+    org.pentaho.metadata.model.concept.security.Security s = new org.pentaho.metadata.model.concept.security.Security();
+    s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
+      org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE, "Authenticated" ), ALL_RIGHTS );
+    return s;
+  }
+
+  /** Read, write, update, delete and manage: what the Data Source Wizard granted (Authenticated, 31). */
+  public static final int ALL_RIGHTS = 31;
+
+  /**
+   * As above, with who may use the published models in reports (the metadata "security" property the platform checks
+   * before listing or querying a model); null for {@link #everyone()}, as the Data Source Wizard did.
+   */
+  public Generated generate( DatasetDefinition d, PhysicalSource source, PublishedIds ids,
+                             org.pentaho.metadata.model.concept.security.Security access ) {
     ModelerWorkspace ws = workspace( d, source, ids );
     List<String> warnings = new ArrayList<>();
     Model model = d.getModel();
@@ -192,6 +212,8 @@ public class DatasetModelGenerator {
     for ( LogicalModel m : domain.getLogicalModels() ) {
       m.setProperty( "AGILE_BI_GENERATED_SCHEMA", "TRUE" );
       m.setProperty( "WIZARD_GENERATED_SCHEMA", "TRUE" );
+      // Without it, only administrators may list or query the model (the platform's hasAccess reads it).
+      m.setProperty( org.pentaho.metadata.model.concept.Concept.SECURITY_PROPERTY, access != null ? access : everyone() );
     }
     if ( reporting != null ) {
       dropKeys( reporting, source );

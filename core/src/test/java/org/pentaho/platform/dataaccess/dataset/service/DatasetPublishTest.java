@@ -267,4 +267,24 @@ public class DatasetPublishTest {
     assertEquals( List.of( "SUM(amount)" ), measures );
     assertEquals( 2, m.getDimensions().size() );
   }
+
+  /**
+   * Report users see a published model only when its metadata security names them (the platform's hasAccess): everyone
+   * signed in, as the Data Source Wizard published, or the owner and the people it is shared with.
+   */
+  @Test
+  public void reportsFollowWhoTheDatasetIsSharedWith() {
+    StoredDataset orders = loadedOrders();
+    String id = orders.getDefinition().getId();
+    service.publish( id, service.get( id ).getVersion() );
+    String xmi = published.domains.get( id + ".xmi" );
+    assertTrue( xmi, xmi.contains( "&lt;name&gt;Authenticated&lt;/name&gt;" ) );
+
+    service.setSharing( id, DatasetShare.restricted( List.of(
+      new DatasetShare.Entry( "Sales", DatasetShare.RecipientType.ROLE, DatasetShare.Access.READ ) ) ), service.getSharing( id ).tag() );
+    xmi = published.domains.get( id + ".xmi" );
+    assertFalse( xmi, xmi.contains( "&lt;name&gt;Authenticated&lt;/name&gt;" ) );
+    assertTrue( xmi, xmi.contains( "&lt;type&gt;role&lt;/type&gt;&lt;name&gt;Sales&lt;/name&gt;" ) );
+    assertTrue( xmi, xmi.contains( "&lt;type&gt;user&lt;/type&gt;&lt;name&gt;suzy&lt;/name&gt;" ) );
+  }
 }
