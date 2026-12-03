@@ -242,6 +242,11 @@ public class DatasetService {
       LOG.warn( "Dataset " + id + " was deleted but its schedule could not be removed", e );
     }
     try {
+      sources.versions().deleteAll( id );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + id + " was deleted but its versions could not be", e );
+    }
+    try {
       sources.history().deleteAll( id );
     } catch ( RuntimeException e ) {
       LOG.warn( "Dataset " + id + " was deleted but its refresh history could not be", e );
@@ -297,6 +302,14 @@ public class DatasetService {
    * and catalog. A file must be loaded first.
    */
   public Published publish( String id, String expectedVersion ) {
+    return publish( id, expectedVersion, null, null );
+  }
+
+  /**
+   * As {@link #publish(String, String)}, recording the published definition as the dataset's next version (CWBA-76),
+   * with {@code note} saying why; {@code restoredFrom} is the version a restore published again.
+   */
+  public Published publish( String id, String expectedVersion, String note, Integer restoredFrom ) {
     requireManage();
     requireValidId( id, "" );
     requireVersion( expectedVersion );
@@ -335,7 +348,85 @@ public class DatasetService {
     }
     List<String> warnings = new ArrayList<>( g.getWarnings() );
     warnings.addAll( joinWarnings( d ) );
+    recordVersion( stored.getDefinition(), note, restoredFrom, warnings );
     return new Published( stored, ids, g.getMondrianSchema() != null, warnings );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Versions (CWBA-76)
+
+  private void recordVersion( DatasetDefinition published, String note, Integer restoredFrom, List<String> warnings ) {
+    try {
+      List<DatasetVersion> before = sources.versions().list( published.getId() );
+      int number = before.isEmpty() ? 1 : before.get( before.size() - 1 ).getNumber() + 1;
+      String text = note == null || note.trim().isEmpty() ? null : note.trim();
+      if ( text != null && text.length() > 1000 ) {
+        text = text.substring( 0, 1000 );
+      }
+      sources.versions().add( published.getId(), new DatasetVersion( number, currentUser.get(), java.time.Instant.now().toString(),
+        text, restoredFrom, json.tree( published ) ) );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + published.getId() + " was published but its version could not be recorded", e );
+      warnings.add( "Published, but this version could not be recorded" );
+    }
+  }
+
+  /** The dataset's published versions, newest first, without their definitions. */
+  public List<DatasetVersion> versions( String id ) {
+    requireView();
+    readable( id );
+    List<DatasetVersion> out = new ArrayList<>();
+    sources.versions().list( id ).forEach( v -> out.add( 0, v.summary() ) );
+    return out;
+  }
+
+  /** One published version, with the definition it published. */
+  public DatasetVersion version( String id, int number ) {
+    requireView();
+    readable( id );
+    return sources.versions().list( id ).stream().filter( v -> v.getNumber() == number ).findFirst()
+      .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "Dataset \"" + id + "\" has no version " + number ) );
+  }
+
+  /**
+   * What changed from version {@code from} to version {@code to}; {@code to} null compares with the dataset as it is
+   * now (perhaps changed since it was last published).
+   */
+  public List<DatasetDiff.Change> diff( String id, int from, Integer to ) {
+    com.fasterxml.jackson.databind.JsonNode before = version( id, from ).getDefinition();
+    com.fasterxml.jackson.databind.JsonNode after = to == null ? json.tree( readable( id ).getDefinition() ) : version( id, to ).getDefinition();
+    return DatasetDiff.between( before, after );
+  }
+
+  /**
+   * Publishes an earlier version again, as a new version (CWBA-76): its name, description, fields, model,
+   * relationships and row security, and its source unless the dataset reads a loaded file (whose data stays current).
+   * The ids the dataset was published with are kept, so reports keep working.
+   */
+  public Published restore( String id, int number, String expectedVersion, String note ) {
+    requireManage();
+    requireValidId( id, "" );
+    requireVersion( expectedVersion );
+    StoredDataset current = writable( id );
+    if ( !current.getVersion().equals( expectedVersion ) ) {
+      throw new DatasetApiException( Code.STALE_VERSION, "The dataset changed since it was read; read it again before restoring" );
+    }
+    DatasetDefinition old = json.read( version( id, number ).getDefinition().toString() );
+    DatasetDefinition d = json.read( json.write( current.getDefinition() ) );
+    d.setName( old.getName() );
+    d.setDescription( old.getDescription() );
+    d.setColumns( old.getColumns() );
+    d.setExcludedColumns( old.getExcludedColumns() );
+    d.setModel( old.getModel() );
+    d.setRelationships( old.getRelationships() );
+    d.setSecurity( old.getSecurity() );
+    boolean file = d.getSource() != null && d.getSource().getType() == SourceType.FILE;
+    if ( !file && old.getSource() != null && old.getSource().getType() != SourceType.FILE ) {
+      d.setSource( old.getSource() );
+    }
+    StoredDataset saved = update( id, d, expectedVersion );
+    String why = note == null || note.trim().isEmpty() ? "Restored version " + number : note;
+    return publish( id, saved.getVersion(), why, number );
   }
 
   /**

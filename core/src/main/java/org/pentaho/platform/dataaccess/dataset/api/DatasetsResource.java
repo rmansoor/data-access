@@ -559,10 +559,70 @@ public class DatasetsResource {
    */
   @POST
   @Path( "{id}/publish" )
-  public Response publish( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch ) {
+  public Response publish( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch, String request ) {
     return handle( () -> {
       DatasetService s = service.get();
-      DatasetService.Published p = s.publish( id, expected( s, id, ifMatch ) );
+      DatasetService.Published p = s.publish( id, expected( s, id, ifMatch ), note( request ), null );
+      return published( p );
+    } );
+  }
+
+  /** The body {@code {"note": "why"}} of a publish or restore, optional: its note, or null. */
+  private String note( String body ) throws JsonProcessingException {
+    if ( body == null || body.trim().isEmpty() ) {
+      return null;
+    }
+    com.fasterxml.jackson.databind.JsonNode n = mapper.readTree( body );
+    if ( !n.isObject() || n.has( "note" ) && !n.get( "note" ).isTextual() && !n.get( "note" ).isNull() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "note", "Send {\"note\": \"…\"}, or nothing", null, null );
+    }
+    return n.hasNonNull( "note" ) ? n.get( "note" ).asText() : null;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Versions (CWBA-76)
+
+  /** {@code {"versions": [{number, author, at, note?, restoredFrom?}]}}: each publish of the dataset, newest first. */
+  @GET
+  @Path( "{id}/versions" )
+  public Response versions( @PathParam( "id" ) String id ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( java.util.Map.of( "versions", service.get().versions( id ) ) ) ).build() );
+  }
+
+  /** One version: {@code {number, author, at, note?, restoredFrom?, definition}}. */
+  @GET
+  @Path( "{id}/versions/{number}" )
+  public Response version( @PathParam( "id" ) String id, @PathParam( "number" ) int number ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().version( id, number ) ) ).build() );
+  }
+
+  /**
+   * {@code {"changes": [{section, kind: ADDED|REMOVED|CHANGED, name?, fields?, before?, after?}]}}: what changed from
+   * version {@code number} to version {@code to}, or, without {@code to}, to the dataset as it is now.
+   */
+  @GET
+  @Path( "{id}/versions/{number}/diff" )
+  public Response diff( @PathParam( "id" ) String id, @PathParam( "number" ) int number, @QueryParam( "to" ) Integer to ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( java.util.Map.of( "changes", service.get().diff( id, number, to ) ) ) )
+      .build() );
+  }
+
+  /**
+   * Publishes version {@code number} again as a new version (If-Match the dataset's version); optional body
+   * {@code {"note"}}. Answers as publish does; the ETag is the dataset's new version.
+   */
+  @POST
+  @Path( "{id}/versions/{number}/restore" )
+  public Response restore( @PathParam( "id" ) String id, @PathParam( "number" ) int number,
+                           @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch, String request ) {
+    return handle( () -> {
+      DatasetService s = service.get();
+      return published( s.restore( id, number, expected( s, id, ifMatch ), note( request ) ) );
+    } );
+  }
+
+  private Response published( DatasetService.Published p ) throws JsonProcessingException {
+    {
       java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
       body.put( "domainId", p.getIds().getDomainId() );
       body.put( "modelId", p.getIds().getModelId() );
@@ -571,7 +631,7 @@ public class DatasetsResource {
       body.put( "warnings", p.getWarnings() );
       return Response.ok( mapper.writeValueAsString( body ) ).tag( etag( p.getDataset() ) ).type( MediaType.APPLICATION_JSON )
         .build();
-    } );
+    }
   }
 
   /**

@@ -281,14 +281,76 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/versions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listDatasetVersions",
+        "summary": "List the dataset's published versions",
+        "description": "Each publish of the dataset, newest first (up to 200 kept): who published it, when and why. Without the definitions.",
+        "responses": {
+          "200": { "description": "The versions", "content": { "application/json": { "schema": { "type": "object", "required": ["versions"], "properties": { "versions": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetVersion" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetVersion",
+        "summary": "Read a published version, with its definition",
+        "responses": {
+          "200": { "description": "The version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetVersion" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}/diff": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "diffDatasetVersions",
+        "summary": "Compare a version with another, or with the dataset now",
+        "description": "What changed from version `number` to version `to` (or, without `to`, to the dataset as it is now): its name and description, source, fields, dimensions, measures, relationships and row rules.",
+        "parameters": [{ "name": "to", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "The changes", "content": { "application/json": { "schema": { "type": "object", "required": ["changes"], "properties": { "changes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetChange" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}/restore": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "restoreDatasetVersion",
+        "summary": "Publish an earlier version again, as a new version",
+        "description": "Restores the version's name, description, fields, model, relationships and row rules, and its source unless the dataset reads a loaded file (whose data stays current), then publishes them as the dataset's next version. The published ids are kept, so reports keep working. Needs the permission to change the dataset.",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VersionNote" } } } },
+        "responses": {
+          "200": { "description": "Published", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Published" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/publish": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
         "tags": ["Datasets"],
         "operationId": "publishDataset",
         "summary": "Publish the dataset for reports and analysis",
-        "description": "Generates the metadata domain (XMI) for Interactive Reports and Report Designer and, when the model has measures, the Mondrian schema for Analyzer, the way the Data Source Wizard did, and stores them (replacing an earlier publish). A definition without a model gets the Agile BI modeler's suggestion. The domain id, model id and catalog name are fixed on the first publish (from the dataset's id and name, made unique against other data sources) and kept in `legacy`, so the version changes then; renaming the dataset later doesn't change them. A FILE source must be loaded first; a TABLES source must name one table. Republishing an unchanged definition writes identical files.",
+        "description": "Generates the metadata domain (XMI) for Interactive Reports and Report Designer and, when the model has measures, the Mondrian schema for Analyzer, the way the Data Source Wizard did, and stores them (replacing an earlier publish). A definition without a model gets the Agile BI modeler's suggestion. The domain id, model id and catalog name are fixed on the first publish (from the dataset's id and name, made unique against other data sources) and kept in `legacy`, so the version changes then; renaming the dataset later doesn't change them. A FILE source must be loaded first; a TABLES source must name one table. Republishing an unchanged definition writes identical files. Each publish is recorded as the dataset's next version (CWBA-76), with an optional note.",
         "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VersionNote" } } } },
         "responses": {
           "200": {
             "description": "Published",
@@ -581,6 +643,7 @@
   },
   "components": {
     "parameters": {
+      "VersionNumber": { "name": "number", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
       "DomainId": { "name": "domainId", "in": "path", "required": true, "description": "The metadata domain's id, such as \"Sales.xmi\"", "schema": { "type": "string", "minLength": 1 } },
       "Id": {
         "name": "id", "in": "path", "required": true,
@@ -683,6 +746,31 @@
           "error": { "type": "string" },
           "warnings": { "type": "array", "items": { "type": "string" } },
           "republished": { "type": "boolean", "description": "Whether the published domain and catalog were brought up to date" }
+        }
+      },
+      "VersionNote": { "type": "object", "properties": { "note": { "type": "string", "maxLength": 1000, "description": "Why it was published" } } },
+      "DatasetVersion": {
+        "type": "object",
+        "required": ["number", "author", "at"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1 },
+          "author": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" },
+          "note": { "type": "string" },
+          "restoredFrom": { "type": "integer", "description": "The version this one published again" },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" }
+        }
+      },
+      "DatasetChange": {
+        "type": "object",
+        "required": ["section", "kind"],
+        "properties": {
+          "section": { "enum": ["name", "description", "source", "columns", "dimensions", "measures", "relationships", "security"] },
+          "kind": { "enum": ["ADDED", "REMOVED", "CHANGED"] },
+          "name": { "type": "string", "description": "The column, dimension, measure, relationship or rule" },
+          "fields": { "type": "array", "items": { "type": "string" }, "description": "For a changed item, its properties that differ" },
+          "before": {},
+          "after": {}
         }
       },
       "Published": {

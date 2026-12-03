@@ -42,10 +42,12 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
@@ -59,6 +61,7 @@ public class DatasetPublishTest {
   private Connection db;
   private DatasetService service;
   private InMemoryModelPublisher published;
+  private final DatasetVersions.InMemory versionStore = new DatasetVersions.InMemory();
 
   @Before
   public void setUp() throws Exception {
@@ -86,7 +89,8 @@ public class DatasetPublishTest {
         return false;
       }
     }, () -> "suzy", new InMemoryDatasetSharing( () -> "suzy", List::of ),
-      new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections ).withPublisher( published ) );
+      new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections ).withPublisher( published )
+        .withVersions( versionStore ) );
   }
 
   @After
@@ -286,5 +290,67 @@ public class DatasetPublishTest {
     assertFalse( xmi, xmi.contains( "&lt;name&gt;Authenticated&lt;/name&gt;" ) );
     assertTrue( xmi, xmi.contains( "&lt;type&gt;role&lt;/type&gt;&lt;name&gt;Sales&lt;/name&gt;" ) );
     assertTrue( xmi, xmi.contains( "&lt;type&gt;user&lt;/type&gt;&lt;name&gt;suzy&lt;/name&gt;" ) );
+  }
+
+  /**
+   * CWBA-76: each publish is a version (who, when, why); two versions compare by what changed; restoring one publishes
+   * it again as a new version, generating the same XMI and Mondrian schema as when it was first published.
+   */
+  @Test
+  public void publishesAreVersionsThatCompareAndRestore() {
+    String id = loadedOrders().getDefinition().getId();
+    service.publish( id, service.get( id ).getVersion(), "First cut", null );
+    String firstXmi = published.domains.get( id + ".xmi" );
+    String firstSchema = published.catalogs.get( "Orders" );
+
+    // A different total, a description and a format, published.
+    DatasetDefinition d = service.get( id ).getDefinition();
+    d.getModel().getMeasures().get( 0 ).setAggregation( Aggregation.AVERAGE );
+    d.getColumns().get( 1 ).setFormat( "#,##0.00" );
+    d.setDescription( "Orders by region" );
+    service.update( id, d, service.get( id ).getVersion() );
+    service.publish( id, service.get( id ).getVersion(), null, null );
+    assertNotEquals( firstSchema, published.catalogs.get( "Orders" ) );
+
+    List<DatasetVersion> versions = service.versions( id );
+    assertEquals( List.of( 2, 1 ), versions.stream().map( DatasetVersion::getNumber ).collect( Collectors.toList() ) );
+    assertEquals( "suzy", versions.get( 1 ).getAuthor() );
+    assertEquals( "First cut", versions.get( 1 ).getNote() );
+    assertNull( versions.get( 0 ).getDefinition() ); // lists leave the definitions out
+    assertNotNull( service.version( id, 1 ).getDefinition() );
+
+    List<String> changes = service.diff( id, 1, 2 ).stream()
+      .map( c -> c.getSection() + " " + c.getKind() + " " + ( c.getName() == null ? "" : c.getName() ) + " " + c.getFields() )
+      .collect( Collectors.toList() );
+    assertEquals( List.of( "description CHANGED  null", "columns CHANGED amount [format]", "measures CHANGED Amount [aggregation]" ), changes );
+
+    // Against the dataset as it is now: an unsaved-to-publish change shows too.
+    d = service.get( id ).getDefinition();
+    d.getModel().getMeasures().get( 0 ).setName( "Average amount" );
+    service.update( id, d, service.get( id ).getVersion() );
+    assertEquals( List.of( "measures REMOVED Amount", "measures ADDED Average amount" ), service.diff( id, 2, null ).stream()
+      .map( c -> c.getSection() + " " + c.getKind() + " " + c.getName() ).collect( Collectors.toList() ) );
+
+    // Restore the first: published again, as version 3, exactly as it was.
+    DatasetService.Published p = service.restore( id, 1, service.get( id ).getVersion(), null );
+    assertEquals( firstXmi, published.domains.get( id + ".xmi" ) );
+    assertEquals( firstSchema, published.catalogs.get( "Orders" ) );
+    DatasetVersion third = service.versions( id ).get( 0 );
+    assertEquals( 3, third.getNumber() );
+    assertEquals( Integer.valueOf( 1 ), third.getRestoredFrom() );
+    assertEquals( "Restored version 1", third.getNote() );
+    assertEquals( List.of(), service.diff( id, 1, 3 ) );
+    assertEquals( "Amount", p.getDataset().getDefinition().getModel().getMeasures().get( 0 ).getName() );
+
+    // Restoring needs the version last read, and a version that exists.
+    try {
+      service.restore( id, 9, service.get( id ).getVersion(), null );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.NOT_FOUND, e.getCode() );
+    }
+    // Deleting the dataset deletes its versions.
+    service.delete( id, service.get( id ).getVersion() );
+    assertTrue( versionStore.list( id ).isEmpty() );
   }
 }
