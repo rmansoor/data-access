@@ -1322,8 +1322,9 @@ public class DatasetService {
 
   /** The original files of the wizard source a dataset was upgraded from (a zip). */
   public byte[] wizardOriginal( String id ) {
-    requireView();
-    StoredDataset s = readable( id );
+    // The original files hold the source's data or SQL: for those who may change the dataset, not all who may use it.
+    requireManage();
+    StoredDataset s = writable( id );
     if ( s.getDefinition().getLegacy() == null || s.getDefinition().getLegacy().getUpgradedFrom() == null ) {
       throw new DatasetApiException( Code.NOT_FOUND, "Dataset \"" + id + "\" wasn't upgraded from a Data Source Wizard source" );
     }
@@ -1417,10 +1418,29 @@ public class DatasetService {
             + " repeats and " + manyTable + "." + manyColumn + " doesn't, so each " + oneTable + " row looks up its " + manyTable + " row" );
         }
       } catch ( RuntimeException e ) {
+        // The driver's own message can be long or show internals: the note says what happened, the log has the rest.
+        LOG.warn( "Could not check the direction of the join of " + manyTable + " and " + oneTable + " in wizard source upgrade", e );
         c.note( "The direction of the join of \"" + manyTable + "\" and \"" + oneTable + "\" couldn't be checked in the database ("
-          + e.getMessage() + "): it is read as the wizard listed it" );
+          + ( tookTooLong( e ) ? "the check took too long" : "the database refused the check" ) + "): it is read as the wizard listed it" );
       }
     }
+  }
+
+  /** Whether a database error was a query stopped for taking too long (some drivers say so only by SQL state). */
+  static boolean tookTooLong( Throwable e ) {
+    for ( Throwable t = e; t != null; t = t.getCause() ) {
+      if ( t instanceof java.sql.SQLTimeoutException ) {
+        return true;
+      }
+      if ( t instanceof java.sql.SQLException ) {
+        String state = ( (java.sql.SQLException) t ).getSQLState();
+        // HYT00/HYT01: timeout (SQL standard, SQL Server, H2); 57014: query canceled (PostgreSQL, DB2)
+        if ( "HYT00".equals( state ) || "HYT01".equals( state ) || "57014".equals( state ) ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private static String domainName( Domain domain ) {

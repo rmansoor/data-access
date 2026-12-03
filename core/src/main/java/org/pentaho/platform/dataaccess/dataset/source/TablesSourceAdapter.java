@@ -39,6 +39,32 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
 
   static final String TABLES = "source.tables";
 
+  /** How long a column's repeat check is reused: it reads the whole table, and the editor asks again on each check. */
+  static final long REPEAT_CHECK_TTL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos( 5 );
+  private static final int REPEAT_CHECKS_KEPT = 500;
+  /** The time, for the repeat checks' cache; replaced in tests. */
+  java.util.function.LongSupplier clock = System::nanoTime;
+
+  /** A column's repeat check: a value it repeats, or none; and when it was read. */
+  private static final class RepeatCheck {
+    final String repeated;
+    final long at;
+
+    RepeatCheck( String repeated, long at ) {
+      this.repeated = repeated;
+      this.at = at;
+    }
+  }
+
+  /** Recent repeat checks, by connection, table and column; the oldest go first. */
+  private final java.util.Map<String, RepeatCheck> repeatChecks = java.util.Collections.synchronizedMap(
+    new java.util.LinkedHashMap<String, RepeatCheck>( 16, 0.75f, true ) {
+      @Override
+      protected boolean removeEldestEntry( java.util.Map.Entry<String, RepeatCheck> eldest ) {
+        return size() > REPEAT_CHECKS_KEPT;
+      }
+    } );
+
   public TablesSourceAdapter( ConnectionProvider connections, SourceLimits limits ) {
     super( connections, limits );
   }
@@ -56,7 +82,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       List<SourceColumn> columns = new ArrayList<>();
       List<String> names = source.getTables();
       for ( int i = 0; i < names.size(); i++ ) {
-        Table t = resolve( md, source.tableOf( names.get( i ) ), TABLES + "[" + i + "]", source.getConnection() );
+        Table t = sourceTable( md, source, i );
         try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
           while ( rs.next() ) {
             int nullable = rs.getInt( "NULLABLE" );
@@ -81,7 +107,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     }
     String name = names.get( index );
     return withConnection( source.getConnection(), c -> {
-      Table t = resolve( c.getMetaData(), source.tableOf( name ), TABLES + "[" + index + "]", source.getConnection() );
+      Table t = sourceTable( c.getMetaData(), source, index );
       String sql = "SELECT * FROM " + t.quoted( c );
       try ( Statement st = capped( c.createStatement(), limit + 1 ); ResultSet rs = st.executeQuery( sql ) ) {
         return JdbcValues.read( rs, JdbcValues.columns( rs.getMetaData(), name ), limit );
@@ -136,7 +162,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       List<String> names = source.getTables();
       List<Table> tables = new ArrayList<>();
       for ( int i = 0; i < names.size(); i++ ) {
-        tables.add( resolve( md, source.tableOf( names.get( i ) ), TABLES + "[" + i + "]", source.getConnection() ) );
+        tables.add( sourceTable( md, source, i ) );
       }
       List<JoinSuggestion> out = new ArrayList<>();
       Set<String> seen = new java.util.HashSet<>();
@@ -241,13 +267,10 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
         if ( column == null ) {
           continue; // publishing says so
         }
-        String q = Table.quote( column, md.getIdentifierQuoteString() );
-        String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
-        try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
-          if ( rs.next() ) {
-            out.add( "Relationship " + ( i + 1 ) + " looks up \"" + tableName + "\" by " + column + ", which repeats (\"" + rs.getString( 1 )
-              + "\" appears more than once): each row it joins is counted once per repeat, so totals across it come out too large" );
-          }
+        String repeated = repeatedValue( c, md, source.getConnection(), t, column );
+        if ( repeated != null ) {
+          out.add( "Relationship " + ( i + 1 ) + " looks up \"" + tableName + "\" by " + column + ", which repeats (\"" + repeated
+            + "\" appears more than once): each row it joins is counted once per repeat, so totals across it come out too large" );
         }
       }
       return out;
@@ -256,7 +279,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
 
   /**
    * Whether a column of one of the source's tables repeats a value (CWBA-186): true, false, or null when the table or
-   * column isn't there. Reads at most one repeated value.
+   * column isn't there. Reads at most one repeated value; the answer is reused for a while (see repeatedValue).
    */
   public Boolean repeats( Source source, String table, String column ) {
     requireTables( source );
@@ -274,12 +297,31 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       if ( found == null ) {
         return null;
       }
-      String q = Table.quote( found, md.getIdentifierQuoteString() );
-      String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
-      try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
-        return rs.next();
-      }
+      return repeatedValue( c, md, source.getConnection(), t, found ) != null;
     } );
+  }
+
+  /**
+   * A value the column repeats, or null when each value appears once. The check reads the whole table (GROUP BY), so
+   * its answer is reused for {@link #REPEAT_CHECK_TTL_NANOS}: validating, publishing and previewing ask again often.
+   */
+  private String repeatedValue( Connection c, DatabaseMetaData md, String connection, Table t, String column ) throws SQLException {
+    String key = connection + "\u0000" + t.catalog + "\u0000" + t.schema + "\u0000" + t.name + "\u0000" + column;
+    long now = clock.getAsLong();
+    RepeatCheck known = repeatChecks.get( key );
+    if ( known != null && now - known.at < REPEAT_CHECK_TTL_NANOS ) {
+      return known.repeated;
+    }
+    String q = Table.quote( column, md.getIdentifierQuoteString() );
+    String sql = "SELECT " + q + " FROM " + t.quoted( c ) + " WHERE " + q + " IS NOT NULL GROUP BY " + q + " HAVING COUNT(*) > 1";
+    String repeated = null;
+    try ( Statement st = capped( c.createStatement(), 1 ); ResultSet rs = st.executeQuery( sql ) ) {
+      if ( rs.next() ) {
+        repeated = String.valueOf( rs.getString( 1 ) );
+      }
+    }
+    repeatChecks.put( key, new RepeatCheck( repeated, now ) );
+    return repeated;
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -316,6 +358,36 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
         return identifier;
       }
       return q + identifier.replace( q, q + q ) + q;
+    }
+  }
+
+  /**
+   * The source's {@code i}th table. An alias (CWBA-187) reads its table; it may not also be the name of a table the
+   * connection can see, or the model would say one table and read another.
+   */
+  static Table sourceTable( DatabaseMetaData md, Source source, int i ) throws SQLException {
+    String name = source.getTables().get( i );
+    String table = source.tableOf( name );
+    if ( !table.equals( name ) ) {
+      Table same = find( md, name );
+      if ( same != null ) {
+        throw invalid( "source.aliases." + name, "is also the name of a table the connection \"" + source.getConnection()
+          + "\" can see (\"" + ( same.schema == null ? "" : same.schema + "." ) + same.name + "\"); choose a name no table has" );
+      }
+    }
+    return resolve( md, table, TABLES + "[" + i + "]", source.getConnection() );
+  }
+
+  /** The table or view a plain "table" or "schema.table" name finds, or null. */
+  private static Table find( DatabaseMetaData md, String given ) throws SQLException {
+    String[] parts = given.split( "\\.", -1 );
+    if ( parts.length < 1 || parts.length > 2 || Arrays.stream( parts ).anyMatch( p -> p.trim().isEmpty() ) ) {
+      return null;
+    }
+    try {
+      return resolve( md, given, "", "" );
+    } catch ( RuntimeException notThere ) {
+      return null;
     }
   }
 

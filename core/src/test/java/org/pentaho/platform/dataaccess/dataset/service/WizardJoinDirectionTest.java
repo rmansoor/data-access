@@ -41,6 +41,7 @@ public class WizardJoinDirectionTest {
   private Connection db;
   private DatasetService service;
   private InMemoryDatasetStore store;
+  private boolean slow;
 
   @Before
   public void setUp() throws Exception {
@@ -64,7 +65,23 @@ public class WizardJoinDirectionTest {
         throw new NoSuchElementException( name );
       }
       return (Connection) Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { Connection.class },
-        ( proxy, method, args ) -> "close".equals( method.getName() ) ? null : method.invoke( db, args ) );
+        ( proxy, method, args ) -> {
+          if ( "close".equals( method.getName() ) ) {
+            return null;
+          }
+          Object out = method.invoke( db, args );
+          if ( slow && "createStatement".equals( method.getName() ) ) {
+            Statement real = (Statement) out;
+            // A database that stops every query for taking too long, with a driver message nobody should read.
+            return Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { Statement.class }, ( p, m, a ) -> {
+              if ( "executeQuery".equals( m.getName() ) ) {
+                throw new java.sql.SQLException( "ERROR: canceling statement due to statement timeout [internal: pid 4242]", "57014" );
+              }
+              return m.invoke( real, a );
+            } );
+          }
+          return out;
+        } );
     }, SourceLimits.standard() );
     store = new InMemoryDatasetStore();
     service = new DatasetService( store, new DatasetPermissions() {
@@ -117,5 +134,16 @@ public class WizardJoinDirectionTest {
     assertEquals( List.of(), p.getCheck().getDifferences() );
     // And no join repeats its looked-up key any more.
     assertEquals( List.of(), service.joinWarnings( service.upgrade( "Sample_DB_Table_Joins.xmi" ).getDataset().getDefinition().getId() ) );
+  }
+
+  @Test
+  public void aCheckThatTakesTooLongLeavesTheJoinAndSaysSoBriefly() {
+    slow = true;
+    DatasetService.WizardPreview p = service.wizardSource( "Sample_DB_Table_Joins.xmi" );
+    List<String> notes = p.getConversion().getNotes();
+    assertTrue( notes.toString(), notes.stream().anyMatch( n ->
+      n.equals( "The direction of the join of \"ORDERS\" and \"ORDERDETAILS\" couldn't be checked in the database (the check took "
+        + "too long): it is read as the wizard listed it" ) ) );
+    assertTrue( notes.toString(), notes.stream().noneMatch( n -> n.contains( "pid 4242" ) ) );
   }
 }

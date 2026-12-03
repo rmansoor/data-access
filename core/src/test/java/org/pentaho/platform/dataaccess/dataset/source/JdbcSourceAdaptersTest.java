@@ -279,4 +279,45 @@ public class JdbcSourceAdaptersTest {
     assertEquals( 1, warnings.size() );
     assertTrue( warnings.get( 0 ), warnings.get( 0 ).startsWith( "Relationship 2 looks up \"sales.regions\" by CODE, which repeats (\"C1\"" ) );
   }
+
+  @Test
+  public void aRepeatCheckIsReusedForAWhile() throws Exception {
+    snowflakeTables();
+    long[] now = { 0 };
+    tables.clock = () -> now[ 0 ];
+    DatasetDefinition.Relationship r = new DatasetDefinition.Relationship();
+    r.setFromTable( "sales.order_lines" );
+    r.setFromColumn( "CODE" );
+    r.setToTable( "sales.regions" );
+    r.setToColumn( "CODE" );
+    r.setCardinality( DatasetDefinition.Cardinality.MANY_TO_ONE );
+    DatasetDefinition.Source source = tables( "sales.order_lines", "sales.regions" );
+    assertEquals( 1, tables.repeatedKeys( source, List.of( r ) ).size() );
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "DELETE FROM sales.regions WHERE region = 'West'" );
+    }
+    // The table isn't read again straight away: checking reads all of it.
+    now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 4 );
+    assertEquals( 1, tables.repeatedKeys( source, List.of( r ) ).size() );
+    now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 2 );
+    assertEquals( List.of(), tables.repeatedKeys( source, List.of( r ) ) );
+  }
+
+  /** Review of #21: an alias named like a table the connection can see would make the model say one table and read another. */
+  @Test
+  public void anAliasMayNotBeTheNameOfATableTheConnectionSees() throws Exception {
+    snowflakeTables();
+    Source s = tables( "sales.order_lines", "LINES" );
+    s.setAliases( new java.util.LinkedHashMap<>( java.util.Map.of( "LINES", "sales.products" ) ) );
+    try {
+      tables.sample( s, 5, "LINES" );
+      org.junit.Assert.fail();
+    } catch ( org.pentaho.platform.dataaccess.dataset.service.DatasetApiException e ) {
+      assertEquals( "source.aliases.LINES", e.getPath() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "is also the name of a table the connection \"Sample\" can see (\"SALES.LINES\")" ) );
+    }
+    s.setAliases( new java.util.LinkedHashMap<>( java.util.Map.of( "PRODUCT", "sales.products" ) ) );
+    s.setTables( new java.util.ArrayList<>( List.of( "sales.order_lines", "PRODUCT" ) ) );
+    assertEquals( 2, tables.sample( s, 5, "PRODUCT" ).getRows().size() );
+  }
 }

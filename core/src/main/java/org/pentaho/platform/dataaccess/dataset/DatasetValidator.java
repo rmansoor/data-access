@@ -326,8 +326,16 @@ public final class DatasetValidator {
       String at = "source.aliases." + a.getKey();
       if ( a.getKey() == null || !a.getKey().matches( "[A-Za-z_][A-Za-z0-9_]*" ) ) {
         run.add( at, "must be a plain name: letters, digits and underscores, not starting with a digit" );
+      } else if ( SQL_RESERVED.contains( a.getKey().toUpperCase( Locale.ROOT ) ) ) {
+        // Mondrian and the metadata SQL put the alias in the queries they write; not every dialect quotes it.
+        run.add( at, "is a word SQL reserves; choose another name, such as " + a.getKey().toUpperCase( Locale.ROOT ) + "_1" );
       } else if ( !s.getTables().contains( a.getKey() ) ) {
         run.add( at, "isn't listed in source.tables" );
+      } else {
+        String clash = tableNamed( s, a.getKey() );
+        if ( clash != null ) {
+          run.add( at, "is also the name of the table \"" + clash + "\"; choose a name no table has" );
+        }
       }
       if ( blank( a.getValue() ) ) {
         run.add( at, "needs the table it names" );
@@ -336,6 +344,36 @@ public final class DatasetValidator {
       }
     }
   }
+
+  /** A table the source reads (listed, or named by an alias) whose name, or name without its schema, is {@code alias}. */
+  private static String tableNamed( Source s, String alias ) {
+    List<String> real = new ArrayList<>();
+    s.getTables().stream().filter( t -> !s.getAliases().containsKey( t ) ).forEach( real::add );
+    real.addAll( s.getAliases().values() );
+    for ( String t : real ) {
+      if ( t == null ) {
+        continue;
+      }
+      String bare = t.substring( t.lastIndexOf( '.' ) + 1 );
+      if ( t.equalsIgnoreCase( alias ) || bare.equalsIgnoreCase( alias ) ) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  /** Words SQL reserves (SQL:2016 and the common dialects): unsafe as a table alias where it isn't quoted. */
+  static final Set<String> SQL_RESERVED = Set.of( "ALL", "ALTER", "AND", "ANY", "ARRAY", "AS", "ASC", "BETWEEN", "BIGINT",
+    "BINARY", "BOOLEAN", "BOTH", "BY", "CALL", "CASE", "CAST", "CHAR", "CHARACTER", "CHECK", "COLUMN", "CONSTRAINT",
+    "CREATE", "CROSS", "CUBE", "CURRENT", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "DATE",
+    "DAY", "DEC", "DECIMAL", "DEFAULT", "DELETE", "DESC", "DISTINCT", "DOUBLE", "DROP", "ELSE", "END", "EXCEPT",
+    "EXISTS", "FALSE", "FETCH", "FILTER", "FLOAT", "FOR", "FOREIGN", "FROM", "FULL", "FUNCTION", "GRANT", "GROUP",
+    "GROUPING", "HAVING", "HOUR", "IF", "IN", "INNER", "INSERT", "INT", "INTEGER", "INTERSECT", "INTERVAL", "INTO", "IS",
+    "JOIN", "KEY", "LEADING", "LEFT", "LIKE", "LIMIT", "LOCAL", "MERGE", "MINUS", "MINUTE", "MONTH", "NATURAL", "NOT",
+    "NULL", "NUMERIC", "OF", "OFFSET", "ON", "OR", "ORDER", "OUTER", "OVER", "PARTITION", "PRIMARY", "RANGE", "REFERENCES",
+    "RIGHT", "ROLLUP", "ROW", "ROWNUM", "ROWS", "SECOND", "SELECT", "SET", "SMALLINT", "SOME", "TABLE", "THEN", "TIME",
+    "TIMESTAMP", "TO", "TOP", "TRAILING", "TRUE", "UNION", "UNIQUE", "UNKNOWN", "UPDATE", "USER", "USING", "VALUE",
+    "VALUES", "VARCHAR", "WHEN", "WHERE", "WINDOW", "WITH", "YEAR" );
 
   private static void knownTable( String table, String at, Set<String> tables, Run run ) {
     if ( blank( table ) ) {

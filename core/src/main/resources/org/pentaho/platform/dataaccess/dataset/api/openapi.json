@@ -479,9 +479,10 @@
         "tags": ["Datasets"],
         "operationId": "getWizardOriginal",
         "summary": "Download the original files of an upgraded source",
-        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded.",
+        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded. They hold the source's data or SQL, so only those who may change the dataset (Manage Data Sources and write access) get them.",
         "responses": {
           "200": { "description": "The original files", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" }
         }
       }
