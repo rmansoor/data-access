@@ -187,4 +187,24 @@ public class DatasetValidatorTest {
         "source.aliases.F2: isn't listed in source.tables" ),
       problems( String.format( base, "{\"ORDER_DATE\":\"F2\",\"F2\":\"DIM_TIME\"}" ) ) );
   }
+
+  /** Review of #21 (CWBA-193): an alias goes into the SQL Mondrian and the metadata layer write. */
+  @Test
+  public void anAliasIsNeitherAReservedWordNorATablesName() {
+    String base = "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\","
+      + "\"tables\":[\"sales.F\",\"%1$s\"],\"aliases\":{\"%1$s\":\"%2$s\"}},\"columns\":[{\"name\":\"x\",\"table\":\"sales.F\","
+      + "\"type\":\"STRING\"}],\"relationships\":[{\"fromTable\":\"sales.F\",\"fromColumn\":\"k\",\"toTable\":\"%1$s\",\"toColumn\":\"k\","
+      + "\"joinType\":\"INNER\"}]}";
+    assertEquals( List.of( "source.aliases.ORDER: is a word SQL reserves; choose another name, such as ORDER_1" ),
+      problems( String.format( base, "ORDER", "DIM_TIME" ) ) );
+    assertEquals( List.of( "source.aliases.date: is a word SQL reserves; choose another name, such as DATE_1" ),
+      problems( String.format( base, "date", "DIM_TIME" ) ) );
+    // The name of a table the source reads, with or without its schema, in any case.
+    assertEquals( List.of( "source.aliases.f: is also the name of the table \"sales.F\"; choose a name no table has" ),
+      problems( String.format( base, "f", "DIM_TIME" ) ) );
+    assertEquals( List.of( "source.aliases.DIM_TIME: is also the name of the table \"DIM_TIME\"; choose a name no table has",
+        "source.aliases.DIM_TIME: names \"DIM_TIME\", which is another alias, not a table" ),
+      problems( String.format( base, "DIM_TIME", "DIM_TIME" ) ) );
+    assertEquals( List.of(), problems( String.format( base, "ORDER_DATE", "DIM_TIME" ) ) );
+  }
 }

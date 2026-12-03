@@ -82,7 +82,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       List<SourceColumn> columns = new ArrayList<>();
       List<String> names = source.getTables();
       for ( int i = 0; i < names.size(); i++ ) {
-        Table t = resolve( md, source.tableOf( names.get( i ) ), TABLES + "[" + i + "]", source.getConnection() );
+        Table t = sourceTable( md, source, i );
         try ( ResultSet rs = md.getColumns( t.catalog, escape( md, t.schema ), escape( md, t.name ), "%" ) ) {
           while ( rs.next() ) {
             int nullable = rs.getInt( "NULLABLE" );
@@ -107,7 +107,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     }
     String name = names.get( index );
     return withConnection( source.getConnection(), c -> {
-      Table t = resolve( c.getMetaData(), source.tableOf( name ), TABLES + "[" + index + "]", source.getConnection() );
+      Table t = sourceTable( c.getMetaData(), source, index );
       String sql = "SELECT * FROM " + t.quoted( c );
       try ( Statement st = capped( c.createStatement(), limit + 1 ); ResultSet rs = st.executeQuery( sql ) ) {
         return JdbcValues.read( rs, JdbcValues.columns( rs.getMetaData(), name ), limit );
@@ -162,7 +162,7 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
       List<String> names = source.getTables();
       List<Table> tables = new ArrayList<>();
       for ( int i = 0; i < names.size(); i++ ) {
-        tables.add( resolve( md, source.tableOf( names.get( i ) ), TABLES + "[" + i + "]", source.getConnection() ) );
+        tables.add( sourceTable( md, source, i ) );
       }
       List<JoinSuggestion> out = new ArrayList<>();
       Set<String> seen = new java.util.HashSet<>();
@@ -358,6 +358,36 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
         return identifier;
       }
       return q + identifier.replace( q, q + q ) + q;
+    }
+  }
+
+  /**
+   * The source's {@code i}th table. An alias (CWBA-187) reads its table; it may not also be the name of a table the
+   * connection can see, or the model would say one table and read another.
+   */
+  static Table sourceTable( DatabaseMetaData md, Source source, int i ) throws SQLException {
+    String name = source.getTables().get( i );
+    String table = source.tableOf( name );
+    if ( !table.equals( name ) ) {
+      Table same = find( md, name );
+      if ( same != null ) {
+        throw invalid( "source.aliases." + name, "is also the name of a table the connection \"" + source.getConnection()
+          + "\" can see (\"" + ( same.schema == null ? "" : same.schema + "." ) + same.name + "\"); choose a name no table has" );
+      }
+    }
+    return resolve( md, table, TABLES + "[" + i + "]", source.getConnection() );
+  }
+
+  /** The table or view a plain "table" or "schema.table" name finds, or null. */
+  private static Table find( DatabaseMetaData md, String given ) throws SQLException {
+    String[] parts = given.split( "\\.", -1 );
+    if ( parts.length < 1 || parts.length > 2 || Arrays.stream( parts ).anyMatch( p -> p.trim().isEmpty() ) ) {
+      return null;
+    }
+    try {
+      return resolve( md, given, "", "" );
+    } catch ( RuntimeException notThere ) {
+      return null;
     }
   }
 
