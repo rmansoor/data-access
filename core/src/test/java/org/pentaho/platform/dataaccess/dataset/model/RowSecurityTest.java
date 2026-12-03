@@ -120,4 +120,18 @@ public class RowSecurityTest {
     assertEquals( "grants all rows, so it takes no column, values or attribute", problems.get( "security.rules[5]" ) );
     assertEquals( "a rule can't match a date and time; use a date or text column", RowSecurity.valueProblem( "x", ColumnType.TIMESTAMP ) );
   }
+
+  /** Review of #24: an attribute rule on a number column with a value that isn't a number grants no rows. */
+  @Test
+  public void aNumberColumnsAttributeMustBeANumber() {
+    DatasetDefinition d = secured( rule( null, null, "quantity", null, "max_quantity", false ) );
+    LogicalModel model = new LogicalModel();
+    model.setRowLevelSecurity( new RowLevelSecurity( RowSecurity.formula( d, n -> "[" + n + "]" ) ) );
+    assertEquals( "[quantity] = 40", RowSecurity.constraint( model, "sam", List.of( "Authenticated" ), a -> "40" ) );
+    assertEquals( "FALSE()", RowSecurity.constraint( model, "sam", List.of( "Authenticated" ), a -> "forty" ) );
+    // On a text column the value is quoted: any text will do.
+    DatasetDefinition text = secured( rule( null, null, "country", null, "region", false ) );
+    model.setRowLevelSecurity( new RowLevelSecurity( RowSecurity.formula( text, n -> "[" + n + "]" ) ) );
+    assertEquals( "[country] = \"forty\"", RowSecurity.constraint( model, "sam", List.of( "Authenticated" ), a -> "forty" ) );
+  }
 }

@@ -435,7 +435,27 @@ public class DatasetService {
    */
   public List<String> joinWarnings( String id ) {
     requireView();
-    return joinWarnings( readable( id ).getDefinition() );
+    DatasetDefinition d = readable( id ).getDefinition();
+    // They quote a value of the source: under row security, for those who may change the dataset only.
+    return mayReadRawRows( d ) ? joinWarnings( d ) : List.of();
+  }
+
+  /**
+   * A dataset whose source rows the caller may read directly (sample, profile). With row rules (CWBA-75), only those
+   * who may change the dataset: its readers see the rows the rules grant them, through reports and the preview.
+   */
+  private DatasetDefinition rawRows( String id ) {
+    DatasetDefinition d = readable( id ).getDefinition();
+    if ( !mayReadRawRows( d ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "This dataset has row security: its source rows are for those who may change "
+        + "it. The preview shows the rows the rules grant you" );
+    }
+    return d;
+  }
+
+  private boolean mayReadRawRows( DatasetDefinition d ) {
+    return !org.pentaho.platform.dataaccess.dataset.model.RowSecurity.secured( d )
+      || permissions.canManage() && ( isOwnerOrAdmin( d ) || sharing.canWrite( d.getId() ) );
   }
 
   private List<String> joinWarnings( DatasetDefinition d ) {
@@ -584,7 +604,7 @@ public class DatasetService {
    */
   public Sample sample( String id, Integer limit, String table ) {
     requireView();
-    DatasetDefinition d = readable( id ).getDefinition();
+    DatasetDefinition d = rawRows( id );
     int n = limit == null ? SourceLimits.DEFAULT_SAMPLE_ROWS : limit;
     if ( n < 1 || n > SourceLimits.MAX_SAMPLE_ROWS ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + SourceLimits.MAX_SAMPLE_ROWS,
@@ -663,7 +683,7 @@ public class DatasetService {
    */
   public org.pentaho.platform.dataaccess.dataset.source.DatasetProfile profile( String id, Integer limit, String table ) {
     requireView();
-    DatasetDefinition d = readable( id ).getDefinition();
+    DatasetDefinition d = rawRows( id );
     int n = limit == null ? DEFAULT_PROFILE_ROWS : limit;
     if ( n < 1 || n > MAX_PROFILE_ROWS ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + MAX_PROFILE_ROWS, null, null );
@@ -1150,14 +1170,16 @@ public class DatasetService {
       return null;
     }
     org.pentaho.metadata.model.concept.security.Security s = new org.pentaho.metadata.model.concept.security.Security();
-    if ( d.getOwner() != null && !d.getOwner().isEmpty() ) {
-      s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
-        org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, d.getOwner() ), DatasetModelGenerator.ALL_RIGHTS );
-    }
+    // Those who may change the dataset get every right on its model; those it is shared with to use, read (query).
     for ( DatasetShare.Entry e : share.getEntries() ) {
       s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner( e.getType() == DatasetShare.RecipientType.ROLE
         ? org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE
-        : org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, e.getRecipient() ), DatasetModelGenerator.ALL_RIGHTS );
+        : org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, e.getRecipient() ),
+        e.getAccess() == DatasetShare.Access.WRITE ? DatasetModelGenerator.ALL_RIGHTS : DatasetModelGenerator.READ_RIGHTS );
+    }
+    if ( d.getOwner() != null && !d.getOwner().isEmpty() ) {
+      s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
+        org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, d.getOwner() ), DatasetModelGenerator.ALL_RIGHTS );
     }
     return s;
   }
@@ -1196,13 +1218,18 @@ public class DatasetService {
       toStore.getEntries().removeIf( e -> e.getType() == DatasetShare.RecipientType.USER && e.getRecipient().equals( d.getOwner() ) );
       toStore.getEntries().add( new DatasetShare.Entry( d.getOwner(), DatasetShare.RecipientType.USER, DatasetShare.Access.WRITE ) );
     }
+    DatasetShare before = sharing.get( id );
     sharing.set( id, toStore );
-    // Reports follow who the dataset is shared with: a published model is published again with its new access.
+    // Reports follow who the dataset is shared with: a published model is published again with its new access. If that
+    // fails, the sharing goes back as it was, so that it never says one thing while the published model does another.
     if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
         republish( d );
       } catch ( RuntimeException e ) {
-        LOG.warn( "Dataset " + id + " was shared anew but its published model could not be updated", e );
+        LOG.warn( "Dataset " + id + " could not be published with its new sharing; the sharing was left as it was", e );
+        sharing.set( id, before );
+        throw new DatasetApiException( Code.SOURCE_FAILED, "", "The sharing was not changed: the published dataset could not be "
+          + "updated to match (" + e.getMessage() + ")", null, e );
       }
     }
     return sharing.get( id );
