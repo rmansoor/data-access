@@ -57,6 +57,8 @@ import java.util.NoSuchElementException;
  */
 public final class DatasetPreview {
 
+  private static final org.apache.commons.logging.Log LOG = org.apache.commons.logging.LogFactory.getLog( DatasetPreview.class );
+
   public static final int DEFAULT_ROWS = 100;
   public static final int MAX_ROWS = 1000;
   /** The most fields, and the most measures, one preview may ask for. */
@@ -189,6 +191,27 @@ public final class DatasetPreview {
    */
   public static Result run( DatasetDefinition d, PhysicalSource source, DatasetModelGenerator.Generated generated,
                             ConnectionProvider connections, Request request, long started ) {
+    return run( d, source, generated, connections, request, started, null );
+  }
+
+  /** The preview query each caller is running, so that a newer preview stops it (the editor previews as you type). */
+  private static final Map<String, Running> RUNNING = new java.util.concurrent.ConcurrentHashMap<>();
+
+  private static final class Running {
+    final Statement statement;
+    volatile boolean superseded;
+
+    Running( Statement statement ) {
+      this.statement = statement;
+    }
+  }
+
+  /**
+   * As {@link #run(DatasetDefinition, PhysicalSource, DatasetModelGenerator.Generated, ConnectionProvider, Request, long)};
+   * with {@code caller}, a newer preview of the same caller stops this one's query (one preview query per caller).
+   */
+  public static Result run( DatasetDefinition d, PhysicalSource source, DatasetModelGenerator.Generated generated,
+                            ConnectionProvider connections, Request request, long started, String caller ) {
     Request r = request == null ? new Request() : request;
     int limit = r.getLimit() == null ? DEFAULT_ROWS : r.getLimit();
     if ( limit < 1 || limit > MAX_ROWS ) {
@@ -199,14 +222,31 @@ public final class DatasetPreview {
     String sql;
     try {
       DatabaseMeta meta = databaseMeta( source.getConnection(), source.getDataSource() );
+      // No metadata domain repository: no row-level security constraints are added. Datasets have none yet, and
+      // sample shows the same users the raw rows. When they get row-level security (DS16, CWBA-75), pass the
+      // repository here so that the preview shows only what the caller's reports would.
       MappedQuery mapped = new SqlGenerator().generateSql( q, DatasetModelGenerator.LOCALE, null, meta );
       sql = mapped.getQuery();
     } catch ( Exception e ) {
+      LOG.warn( "The preview query of dataset " + d.getId() + " could not be written", e );
       throw new DatasetApiException( Code.INTERNAL, "", "The preview query could not be written: " + e.getMessage(), null, e );
     }
+    Running mine = null;
     try ( Connection c = connections.open( source.getConnection() ); Statement st = c.createStatement() ) {
       st.setQueryTimeout( TIMEOUT_SECONDS );
       st.setMaxRows( limit + 1 );
+      if ( caller != null ) {
+        mine = new Running( st );
+        Running before = RUNNING.put( caller, mine );
+        if ( before != null ) {
+          before.superseded = true;
+          try {
+            before.statement.cancel();
+          } catch ( SQLException | RuntimeException e ) {
+            LOG.debug( "Could not stop an earlier preview", e );
+          }
+        }
+      }
       try ( ResultSet rs = st.executeQuery( sql ) ) {
         List<SourceColumn> read = JdbcValues.columns( rs.getMetaData(), null );
         Sample s = JdbcValues.read( rs, read, limit );
@@ -218,14 +258,22 @@ public final class DatasetPreview {
         }
         return new Result( typed, s.getRows(), s.isTruncated(), ( System.nanoTime() - started ) / 1_000_000 );
       }
-    } catch ( SQLTimeoutException e ) {
-      throw new DatasetApiException( Code.SOURCE_FAILED, "", "The preview took longer than " + TIMEOUT_SECONDS
-        + " seconds; ask for fewer fields, or add a filter to the source", null, e );
+    } catch ( SQLException e ) {
+      if ( mine != null && mine.superseded ) {
+        throw new DatasetApiException( Code.SOURCE_FAILED, "", "A newer preview replaced this one", null, e );
+      }
+      if ( e instanceof SQLTimeoutException ) {
+        throw new DatasetApiException( Code.SOURCE_FAILED, "", "The preview took longer than " + TIMEOUT_SECONDS
+          + " seconds; ask for fewer fields, or add a filter to the source", null, e );
+      }
+      throw new DatasetApiException( Code.SOURCE_FAILED, "", "The preview query failed: " + e.getMessage(), null, e );
     } catch ( NoSuchElementException e ) {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection", "No connection named \""
         + source.getConnection() + "\"", null, e );
-    } catch ( SQLException e ) {
-      throw new DatasetApiException( Code.SOURCE_FAILED, "", "The preview query failed: " + e.getMessage(), null, e );
+    } finally {
+      if ( mine != null ) {
+        RUNNING.remove( caller, mine );
+      }
     }
   }
 

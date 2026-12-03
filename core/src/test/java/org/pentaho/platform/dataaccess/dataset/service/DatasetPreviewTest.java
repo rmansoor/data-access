@@ -54,6 +54,9 @@ public class DatasetPreviewTest {
   private final List<String> statementCalls = new ArrayList<>();
   private final List<String> queries = new ArrayList<>();
   private final DatasetJson json = new DatasetJson();
+  /** The next preview query is slow: it waits until cancelled. */
+  private final java.util.concurrent.atomic.AtomicBoolean slowNext = new java.util.concurrent.atomic.AtomicBoolean();
+  private final java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch( 1 );
 
   /** The database types, as the server has them (the rest of Kettle isn't needed). */
   @BeforeClass
@@ -109,12 +112,24 @@ public class DatasetPreviewTest {
         Object out = method.invoke( db, args );
         if ( "createStatement".equals( method.getName() ) ) {
           Statement real = (Statement) out;
+          java.util.concurrent.CountDownLatch cancelled = new java.util.concurrent.CountDownLatch( 1 );
           return Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { Statement.class }, ( p, m, a ) -> {
             if ( "setQueryTimeout".equals( m.getName() ) || "setMaxRows".equals( m.getName() ) ) {
               statementCalls.add( m.getName() + "=" + a[ 0 ] );
             }
+            if ( "cancel".equals( m.getName() ) ) {
+              cancelled.countDown();
+              return null;
+            }
             if ( "executeQuery".equals( m.getName() ) ) {
               queries.add( (String) a[ 0 ] );
+              if ( slowNext.compareAndSet( true, false ) ) {
+                // A slow query: runs until it is cancelled.
+                started.countDown();
+                if ( cancelled.await( 10, java.util.concurrent.TimeUnit.SECONDS ) ) {
+                  throw new java.sql.SQLException( "Statement cancelled", "HY008" );
+                }
+              }
             }
             return m.invoke( real, a );
           } );
@@ -309,5 +324,25 @@ public class DatasetPreviewTest {
     assertEquals( List.of( "France", "USA" ), new ArrayList<>( rows.keySet() ) );
     assertEquals( 150.5, num( rows.get( "France" ).get( 0 ) ), 0.001 );
     assertEquals( 110.0, num( rows.get( "USA" ).get( 0 ) ), 0.001 );
+  }
+
+  /** Review of #22: the editor previews as the author types; a newer preview stops the caller's older query. */
+  @Test
+  public void aNewerPreviewStopsTheOlderOne() throws Exception {
+    service.create( star() );
+    slowNext.set( true );
+    java.util.concurrent.CompletableFuture<Object> older = java.util.concurrent.CompletableFuture.supplyAsync( () -> {
+      try {
+        return service.preview( "sales", null, null );
+      } catch ( DatasetApiException e ) {
+        return e;
+      }
+    } );
+    assertTrue( started.await( 10, java.util.concurrent.TimeUnit.SECONDS ) );
+    DatasetPreview.Result newer = service.preview( "sales", null, null );
+    assertEquals( 3, newer.getRows().size() );
+    Object old = older.get( 10, java.util.concurrent.TimeUnit.SECONDS );
+    assertTrue( String.valueOf( old ), old instanceof DatasetApiException );
+    assertEquals( "A newer preview replaced this one", ( (DatasetApiException) old ).getMessage() );
   }
 }

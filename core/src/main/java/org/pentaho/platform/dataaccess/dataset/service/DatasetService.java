@@ -545,7 +545,9 @@ public class DatasetService {
     ModelPublisher publisher = sources.publisher();
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
     DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
-    return org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.run( d, source, g, sources.connections(), request, started );
+    // One preview query per user: the editor previews as the author types, and a newer preview stops the older one.
+    return org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.run( d, source, g, sources.connections(), request, started,
+      currentUser.get() );
   }
 
   /** Rows profiled when no limit is asked for, and the most that may be. */
