@@ -165,17 +165,13 @@ public class WizardSourceConverterTest {
   /** The acceptance criterion: publishing the upgraded dataset keeps every name saved reports use. */
   @Test
   public void republishingKeepsWhatSavedReportsName() throws Exception {
-    for ( String name : new String[] { "Sample_CSV", "Sample_SQL_Query", "Sample_Star_Schema" } ) {
+    // Sample_DB_Table_Joins joins its tables in a chain: a snowflake, published since CWBA-73.
+    for ( String name : new String[] { "Sample_CSV", "Sample_SQL_Query", "Sample_Star_Schema", "Sample_DB_Table_Joins" } ) {
       Domain original = sample( name );
       RepublishCheck.Result r = republish( original, convert( name, original ).getDefinition() );
       assertNull( name, r.getUnpublishable() );
       assertEquals( name, List.of(), r.getDifferences() );
     }
-    // a chain of joins isn't a star: the dataset is kept, but can't be published until the joins are changed
-    Domain chain = sample( "Sample_DB_Table_Joins" );
-    RepublishCheck.Result r = republish( chain, convert( "Sample_DB_Table_Joins", chain ).getDefinition() );
-    assertNotNull( r.getUnpublishable() );
-    assertTrue( r.getUnpublishable(), r.getUnpublishable().contains( "star" ) );
   }
 
   /** Control: without the wizard's ids the generator names fields its own way, and the check sees it. */

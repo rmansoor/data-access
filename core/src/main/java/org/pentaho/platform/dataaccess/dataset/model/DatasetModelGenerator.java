@@ -46,6 +46,11 @@ import org.pentaho.metadata.model.concept.types.LocaleType;
 import org.pentaho.metadata.model.concept.types.LocalizedString;
 import org.pentaho.metadata.model.concept.types.RelationshipType;
 import org.pentaho.metadata.model.concept.types.TargetTableType;
+import org.pentaho.metadata.model.olap.OlapDimension;
+import org.pentaho.metadata.model.olap.OlapHierarchy;
+import org.pentaho.metadata.model.olap.OlapHierarchyLevel;
+import org.pentaho.metadata.model.olap.OlapDimensionUsage;
+import org.pentaho.metadata.model.olap.OlapCube;
 import org.pentaho.metadata.util.MondrianModelExporter;
 import org.pentaho.metadata.util.Util;
 import org.pentaho.metadata.util.XmiParser;
@@ -133,12 +138,19 @@ public class DatasetModelGenerator {
     List<String> warnings = new ArrayList<>();
     Model model = d.getModel();
     boolean empty = model == null || ( model.getDimensions().isEmpty() && model.getMeasures().isEmpty() );
+    if ( empty && source.isSnowflake() ) {
+      // The modeler's own suggestion can't publish a snowflake's further tables; published as an explicit model, it can.
+      model = suggest( d, source );
+      empty = false;
+    }
+    // A snowflake's dimensions beyond the tables the fact table joins are added after the modeler (it can't make them).
+    List<SnowflakeDimensions.Plan> snowflake = empty ? List.of() : SnowflakeDimensions.plan( source, model );
     try {
       if ( empty ) {
         helper( ws ).autoModelFlat( ws );
         dropKeys( ws, source );
       } else {
-        apply( ws, d, source, model, warnings );
+        apply( ws, d, source, model, warnings, snowflake );
       }
       // The reporting model's category of fields (Interactive Reports, Report Designer), as the wizard made it.
       helper( ws ).autoModelRelationalFlat( ws );
@@ -158,6 +170,9 @@ public class DatasetModelGenerator {
       analysis.setId( ids.getModelId() + BaseModelerWorkspaceHelper.OLAP_SUFFIX );
     }
     boolean olap = analysis != null && hasMeasures( ws );
+    if ( olap ) {
+      addSnowflakeDimensions( ws.getDomain(), analysis, snowflake, source, d, warnings );
+    }
     for ( LogicalModel m : domain.getLogicalModels() ) {
       m.setProperty( "AGILE_BI_GENERATED_SCHEMA", "TRUE" );
       m.setProperty( "WIZARD_GENERATED_SCHEMA", "TRUE" );
@@ -180,6 +195,8 @@ public class DatasetModelGenerator {
         if ( !source.getJoins().isEmpty() ) {
           mondrian = degenerateFactDimensions( mondrian );
         }
+        // A snowflake's hierarchies, written over the table the fact table joins, read their chain of tables.
+        mondrian = SnowflakeDimensions.rewrite( mondrian, snowflake );
       } catch ( Exception e ) {
         throw new DatasetApiException( Code.INTERNAL, "", "The Mondrian schema could not be generated: " + e.getMessage(), null, e );
       }
@@ -452,7 +469,9 @@ public class DatasetModelGenerator {
   // The definition's model, as modeler dimensions and measures.
 
   private static void apply( ModelerWorkspace ws, DatasetDefinition d, PhysicalSource source, Model model,
-                             List<String> warnings ) {
+                             List<String> warnings, List<SnowflakeDimensions.Plan> later ) {
+    java.util.Set<Integer> skip = new java.util.HashSet<>();
+    later.forEach( p -> skip.add( p.index ) );
     Map<String, AvailableField> fields = new HashMap<>();
     for ( AvailableTable table : ws.getAvailableTables().getAsAvailableTablesList() ) {
       for ( AvailableField f : table.getAvailableFields() ) {
@@ -470,6 +489,13 @@ public class DatasetModelGenerator {
     MainModelNode main = ws.getModel();
     for ( int i = 0; i < model.getDimensions().size(); i++ ) {
       Dimension dim = model.getDimensions().get( i );
+      if ( skip.contains( i ) ) {
+        // Added after the modeler; its levels must still be columns the dataset keeps.
+        for ( int j = 0; j < dim.getLevels().size(); j++ ) {
+          field( fields, physical, dim.getLevels().get( j ), "model.dimensions[" + i + "].levels[" + j + "]", problems );
+        }
+        continue;
+      }
       DimensionMetaData dm = new DimensionMetaData( dim.getName() );
       HierarchyMetaData h = new HierarchyMetaData( dim.getName() );
       h.setParent( dm );
@@ -588,6 +614,103 @@ public class DatasetModelGenerator {
       }
     }
     return name;
+  }
+
+  /**
+   * Adds a snowflake's further dimensions to the analysis model the modeler made: each hierarchy over the table the fact
+   * table joins (keyed by that join), its levels on the tables beyond, and used by the cube. Their schema is rewritten
+   * after export to read the chain of tables ({@link SnowflakeDimensions#rewrite}).
+   */
+  @SuppressWarnings( "unchecked" )
+  private static void addSnowflakeDimensions( Domain domain, LogicalModel analysis, List<SnowflakeDimensions.Plan> plans,
+                                              PhysicalSource source, DatasetDefinition d, List<String> warnings ) {
+    if ( plans.isEmpty() ) {
+      return;
+    }
+    List<String> ids = tableIds( source );
+    List<OlapDimension> dims = (List<OlapDimension>) analysis.getProperty( "olap_dimensions" );
+    if ( dims == null ) {
+      dims = new ArrayList<>();
+      analysis.setProperty( "olap_dimensions", dims );
+    }
+    List<OlapCube> cubes = (List<OlapCube>) analysis.getProperty( "olap_cubes" );
+    for ( SnowflakeDimensions.Plan p : plans ) {
+      Dimension dim = p.dimension;
+      List<TimeRole> roles = dim.isTime() ? timeRoles( d, dim ) : null;
+      if ( dim.isTime() && roles == null ) {
+        warnings.add( "Dimension \"" + dim.getName() + "\" was published as a plain dimension: name its levels' columns "
+          + "after years, quarters, months, weeks or days (or end with a date column) to make it a time dimension" );
+      }
+      OlapDimension od = new OlapDimension();
+      od.setName( dim.getName() );
+      od.setTimeDimension( roles != null );
+      OlapHierarchy h = new OlapHierarchy( od );
+      h.setName( dim.getName() );
+      h.setHavingAll( true );
+      PhysicalSource.Join first = p.path.get( 0 );
+      LogicalTable firstTable = olapTable( domain, analysis, ids, source, first.getTo() );
+      h.setLogicalTable( firstTable );
+      h.setPrimaryKey( olapColumn( firstTable, first.getToColumn() ) );
+      List<OlapHierarchyLevel> levels = new ArrayList<>();
+      for ( int j = 0; j < dim.getLevels().size(); j++ ) {
+        PhysicalSource.Table t = p.levelTables.get( j );
+        LogicalTable lt = olapTable( domain, analysis, ids, source, t );
+        OlapHierarchyLevel level = new OlapHierarchyLevel( h );
+        level.setName( columnLabel( d, dim.getLevels().get( j ) ) );
+        level.setReferenceColumn( olapColumn( lt, t.getColumns().get( dim.getLevels().get( j ) ) ) );
+        level.setLogicalColumns( new ArrayList<>() );
+        level.setHavingUniqueMembers( false );
+        if ( roles != null ) {
+          level.setLevelType( roles.get( j ).getMondrianAttributeValue() );
+        }
+        levels.add( level );
+      }
+      h.setHierarchyLevels( levels );
+      od.setHierarchies( new ArrayList<>( List.of( h ) ) );
+      dims.add( od );
+      cubes.get( 0 ).getOlapDimensionUsages().add( new OlapDimensionUsage( dim.getName(), od ) );
+    }
+  }
+
+  /** The analysis model's table over a physical table, made when the modeler didn't make one. */
+  private static LogicalTable olapTable( Domain domain, LogicalModel analysis, List<String> ids, PhysicalSource source, PhysicalSource.Table t ) {
+    String id = ids.get( source.getTables().indexOf( t ) );
+    for ( LogicalTable lt : analysis.getLogicalTables() ) {
+      if ( lt.getPhysicalTable() != null && id.equals( lt.getPhysicalTable().getId() ) ) {
+        return lt;
+      }
+    }
+    for ( org.pentaho.metadata.model.IPhysicalModel pm : domain.getPhysicalModels() ) {
+      for ( org.pentaho.metadata.model.IPhysicalTable pt : pm.getPhysicalTables() ) {
+        if ( id.equals( pt.getId() ) ) {
+          LogicalTable lt = new LogicalTable( analysis, pt );
+          lt.setId( "BT_" + id + BaseModelerWorkspaceHelper.OLAP_SUFFIX );
+          analysis.addLogicalTable( lt );
+          return lt;
+        }
+      }
+    }
+    throw new DatasetApiException( Code.INTERNAL, "", "The Mondrian schema could not be generated: no table " + t.qualified(), null, null );
+  }
+
+  /** The analysis table's column reading a table column, made when the table has none. */
+  private static LogicalColumn olapColumn( LogicalTable lt, String column ) {
+    for ( LogicalColumn lc : lt.getLogicalColumns() ) {
+      if ( lc.getPhysicalColumn() != null && column.equals( lc.getPhysicalColumn().getProperty( SqlPhysicalColumn.TARGET_COLUMN ) ) ) {
+        return lc;
+      }
+    }
+    for ( IPhysicalColumn pc : lt.getPhysicalTable().getPhysicalColumns() ) {
+      if ( column.equals( pc.getProperty( SqlPhysicalColumn.TARGET_COLUMN ) ) || column.equals( pc.getId() ) ) {
+        LogicalColumn lc = new LogicalColumn();
+        lc.setId( "LC_" + lt.getId() + "_" + pc.getId() );
+        lc.setPhysicalColumn( pc );
+        lc.setLogicalTable( lt );
+        lt.addLogicalColumn( lc );
+        return lc;
+      }
+    }
+    throw new DatasetApiException( Code.INTERNAL, "", "The Mondrian schema could not be generated: no column " + column, null, null );
   }
 
   /**

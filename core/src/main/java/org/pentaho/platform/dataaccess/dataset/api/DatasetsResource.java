@@ -210,7 +210,7 @@ public class DatasetsResource {
     } );
   }
 
-  /** The original files (XMI, Mondrian schema) of the wizard source a dataset was upgraded from, as a zip. */
+  /** The original files (XMI, Mondrian schema) of the wizard source a dataset was upgraded from, as a zip; for those who may change the dataset. */
   @GET
   @Path( "{id}/wizard-original" )
   @Produces( "application/zip" )
@@ -286,15 +286,23 @@ public class DatasetsResource {
     return handle( () -> definition( Response.ok(), service.get().uncertify( id ) ) );
   }
 
-  /** {@code {"valid": true|false, "problems": [{path, message}]}}: what blocks publishing. */
+  /**
+   * {@code {"valid": true|false, "problems": [{path, message}], "warnings": [..]}}: what blocks publishing, and what
+   * wouldn't block it but would make totals wrong (a join on a column that repeats, CWBA-73).
+   */
   @POST
   @Path( "{id}/validate" )
   public Response validate( @PathParam( "id" ) String id ) {
     return handle( () -> {
-      List<DatasetProblem> problems = service.get().validate( id );
+      DatasetService s = service.get();
+      List<DatasetProblem> problems = s.validate( id );
       ObjectNode body = mapper.createObjectNode();
       body.put( "valid", problems.isEmpty() );
       problemsInto( body, problems );
+      ArrayNode warnings = body.putArray( "warnings" );
+      if ( problems.isEmpty() ) {
+        s.joinWarnings( id ).forEach( warnings::add );
+      }
       return Response.ok( mapper.writeValueAsString( body ) ).build();
     } );
   }
@@ -509,6 +517,21 @@ public class DatasetsResource {
    * The Agile BI modeler's suggested model for the dataset's kept columns ({@code {"dimensions", "measures"}},
    * as {@code model} in the definition); nothing is stored.
    */
+  /**
+   * {@code {"suggestions": [{fromTable, fromColumn, toTable, toColumn, reason: FOREIGN_KEY|NAME}]}}: joins the dataset's
+   * tables could use, from the many side, leaving out those it has (CWBA-73).
+   */
+  @GET
+  @Path( "{id}/relationships/suggestions" )
+  @Produces( MediaType.APPLICATION_JSON )
+  public Response joinSuggestions( @PathParam( "id" ) String id ) {
+    return handle( () -> {
+      ObjectNode body = mapper.createObjectNode();
+      body.set( "suggestions", mapper.valueToTree( service.get().joinSuggestions( id ) ) );
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
   @GET
   @Path( "{id}/model/suggestion" )
   public Response suggestModel( @PathParam( "id" ) String id ) {

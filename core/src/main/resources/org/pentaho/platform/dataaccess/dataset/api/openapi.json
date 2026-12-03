@@ -321,6 +321,22 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/relationships/suggestions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetJoins",
+        "summary": "Suggest joins between the dataset's tables",
+        "description": "For a TABLES source with several tables: the foreign keys the database declares among them, then columns named like another table's one-column primary key. Each from its many side; composite keys and joins the dataset already has are left out. Nothing is stored.",
+        "responses": {
+          "200": { "description": "The suggestions", "content": { "application/json": { "schema": { "type": "object", "required": ["suggestions"], "properties": { "suggestions": { "type": "array", "items": { "$ref": "#/components/schemas/JoinSuggestion" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/files": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
@@ -444,9 +460,10 @@
         "tags": ["Datasets"],
         "operationId": "getWizardOriginal",
         "summary": "Download the original files of an upgraded source",
-        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded.",
+        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded. They hold the source's data or SQL, so only those who may change the dataset (Manage Data Sources and write access) get them.",
         "responses": {
           "200": { "description": "The original files", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" }
         }
       }
@@ -859,7 +876,20 @@
         "required": ["valid", "problems"],
         "properties": {
           "valid": { "type": "boolean" },
-          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } }
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "What wouldn't stop publishing but would make totals wrong: a join whose looked-up column repeats a value. Checked only when there are no problems." }
+        }
+      },
+      "JoinSuggestion": {
+        "type": "object",
+        "required": ["fromTable", "fromColumn", "toTable", "toColumn", "reason"],
+        "description": "A join read from its many side: fromTable.fromColumn looks up toTable.toColumn.",
+        "properties": {
+          "fromTable": { "type": "string" },
+          "fromColumn": { "type": "string" },
+          "toTable": { "type": "string" },
+          "toColumn": { "type": "string" },
+          "reason": { "enum": ["FOREIGN_KEY", "NAME"], "description": "FOREIGN_KEY: the database declares it. NAME: the column is named like the other table's one-column primary key." }
         }
       },
       "Sharing": {

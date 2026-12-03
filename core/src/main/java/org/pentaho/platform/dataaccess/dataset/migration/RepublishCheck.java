@@ -114,24 +114,42 @@ public final class RepublishCheck {
       out.add( "The reporting model \"" + was.getId() + "\" would not be published" );
       return;
     }
-    Map<String, Set<String>> fields = new LinkedHashMap<>();
+    Map<String, Map<String, LogicalColumn>> fields = new LinkedHashMap<>();
     for ( Category c : now.getCategories() ) {
-      Set<String> ids = fields.computeIfAbsent( c.getId(), k -> new LinkedHashSet<>() );
-      c.getLogicalColumns().forEach( lc -> ids.add( lc.getId() ) );
+      Map<String, LogicalColumn> ids = fields.computeIfAbsent( c.getId(), k -> new LinkedHashMap<>() );
+      c.getLogicalColumns().forEach( lc -> ids.put( lc.getId(), lc ) );
     }
     for ( Category c : was.getCategories() ) {
-      Set<String> ids = fields.get( c.getId() );
+      Map<String, LogicalColumn> ids = fields.get( c.getId() );
       if ( ids == null ) {
         out.add( "Category \"" + c.getId() + "\" would be gone: reports using its fields would no longer open" );
         continue;
       }
       for ( LogicalColumn lc : c.getLogicalColumns() ) {
-        if ( !ids.contains( lc.getId() ) ) {
+        LogicalColumn kept = ids.get( lc.getId() );
+        if ( kept == null ) {
           out.add( "Field \"" + WizardSourceConverter.text( lc, "en_US" ) + "\" (" + c.getId() + "." + lc.getId()
             + ") would be gone: reports using it would no longer open" );
+        } else if ( !reads( lc ).equalsIgnoreCase( reads( kept ) ) ) {
+          // The same id over another column: reports would open, showing other values.
+          out.add( "Field \"" + WizardSourceConverter.text( lc, "en_US" ) + "\" (" + c.getId() + "." + lc.getId() + ") would read "
+            + reads( kept ) + " instead of " + reads( lc ) + ": reports using it would show other values" );
         }
       }
     }
+  }
+
+  /** The table and column a field reads, as the database names them ("TABLE.COLUMN"; a query's columns by name). */
+  private static String reads( LogicalColumn lc ) {
+    if ( lc.getPhysicalColumn() == null ) {
+      return "?";
+    }
+    Object column = lc.getPhysicalColumn().getProperty( org.pentaho.metadata.model.SqlPhysicalColumn.TARGET_COLUMN );
+    org.pentaho.metadata.model.IPhysicalTable t = lc.getPhysicalColumn().getPhysicalTable();
+    Object table = t == null ? null : t.getProperty( org.pentaho.metadata.model.SqlPhysicalTable.TARGET_TABLE );
+    Object type = t == null ? null : t.getProperty( org.pentaho.metadata.model.SqlPhysicalTable.TARGET_TABLE_TYPE );
+    String tableName = type == org.pentaho.metadata.model.concept.types.TargetTableType.INLINE_SQL || table == null ? "" : table + ".";
+    return tableName + ( column == null ? lc.getPhysicalColumn().getId() : column );
   }
 
   private static void analysis( String was, String now, List<String> out ) {

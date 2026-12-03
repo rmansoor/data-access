@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -249,11 +250,78 @@ public class DatasetModelGeneratorTest {
   }
 
   @Test
-  public void tablesMustFormAStar() {
+  public void aSnowflakeReachesEachTableThroughOneChainOfJoins() {
+    PhysicalSource p = PhysicalSource.of( snowflake(), "SampleData", dataSource( "SampleData" ) );
+    assertTrue( p.isSnowflake() );
+    assertEquals( "ORDERFACT", p.getTables().get( 0 ).getName() );
+    PhysicalSource.Table offices = p.getTables().stream().filter( t -> t.getName().equals( "OFFICES" ) ).findFirst().orElseThrow();
+    List<String> path = new ArrayList<>();
+    offices.pathFromFact().forEach( j -> path.add( j.getFrom().getName() + "." + j.getFromColumn() + "->" + j.getTo().getName() ) );
+    assertEquals( List.of( "ORDERFACT.CUSTOMERNUMBER->CUSTOMER_W_TER", "CUSTOMER_W_TER.SALESREPEMPLOYEENUMBER->EMPLOYEES",
+      "EMPLOYEES.OFFICECODE->OFFICES" ), path );
+    assertFalse( PhysicalSource.of( star(), "SampleData", dataSource( "SampleData" ) ).isSnowflake() );
+  }
+
+  @Test
+  public void aCircularJoinIsRefusedNamingItsTables() {
+    DatasetDefinition d = snowflake();
+    // Offices back to customers: round in a circle.
+    d.getRelationships().add( relationship( "PUBLIC.OFFICES", "OFFICECODE", "PUBLIC.CUSTOMER_W_TER", "CUSTOMERNUMBER",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    String message = expectProblem( "relationships[4]", () -> PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ) );
+    assertTrue( message, message.contains( "circular join: PUBLIC.CUSTOMER_W_TER \u2192 PUBLIC.EMPLOYEES \u2192 PUBLIC.OFFICES \u2192 PUBLIC.CUSTOMER_W_TER" ) );
+  }
+
+  @Test
+  public void aCircleWithoutAFactTableIsRefusedNamingItsTables() {
     DatasetDefinition d = star();
-    // Products joined to customers, not to the fact table: a snowflake.
-    d.getRelationships().get( 1 ).setFromTable( "PUBLIC.CUSTOMER_W_TER" );
-    expectProblem( "relationships[1]", () -> PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ) );
+    d.getRelationships().add( relationship( "PUBLIC.CUSTOMER_W_TER", "CUSTOMERNUMBER", "PUBLIC.ORDERFACT", "CUSTOMERNUMBER",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    String message = expectProblem( "relationships[2]", () -> PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ) );
+    assertTrue( message, message.contains( "circular join" ) && message.contains( "PUBLIC.ORDERFACT" ) && message.contains( "PUBLIC.CUSTOMER_W_TER" ) );
+  }
+
+  @Test
+  public void aTableReachedTwoWaysIsRefused() {
+    DatasetDefinition d = snowflake();
+    // Employees straight from the fact table too: two paths, so a query could total its rows twice.
+    d.getRelationships().add( relationship( "PUBLIC.ORDERFACT", "SALESREP", "PUBLIC.EMPLOYEES", "EMPLOYEENUMBER",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    String message = expectProblem( "relationships[1]", () -> PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ) );
+    assertTrue( message, message.contains( "reaches \"PUBLIC.EMPLOYEES\" a second way" ) );
+    assertTrue( message, message.contains( "PUBLIC.ORDERFACT \u2192 PUBLIC.CUSTOMER_W_TER \u2192 PUBLIC.EMPLOYEES" ) );
+  }
+
+  @Test
+  public void aSnowflakeWithASharedTimeDimension() throws Exception {
+    DatasetDefinition d = snowflake();
+    DatasetModelGenerator.Generated g = generator.generate( d, PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ),
+      PublishedIds.of( d ) );
+    golden( "snowflake-orders.mondrian.xml", g.getMondrianSchema() );
+    String schema = g.getMondrianSchema();
+    // The office hierarchy reads customers, then their sales reps, then the reps' offices; the cube joins customers.
+    assertTrue( schema, schema.contains( "primaryKey=\"CUSTOMERNUMBER\" primaryKeyTable=\"CUSTOMER_W_TER\"" ) );
+    assertTrue( schema, schema.contains( "<Join leftKey=\"SALESREPEMPLOYEENUMBER\" rightAlias=\"EMPLOYEES\" rightKey=\"EMPLOYEENUMBER\">" ) );
+    assertTrue( schema, schema.contains( "<Join leftKey=\"OFFICECODE\" rightAlias=\"OFFICES\" rightKey=\"OFFICECODE\">" ) );
+    assertTrue( schema, schema.contains( "table=\"OFFICES\"" ) && schema.contains( "table=\"EMPLOYEES\"" ) );
+    // The time dimension is shared, used by the cube through the fact table's key.
+    assertTrue( schema, schema.contains( "<DimensionUsage foreignKey=\"TIME_ID\" name=\"Order date\" source=\"Order date\"/>" )
+      || schema.contains( "<DimensionUsage name=\"Order date\" source=\"Order date\" foreignKey=\"TIME_ID\"/>" ) );
+    assertTrue( schema, schema.contains( "type=\"TimeDimension\"" ) );
+
+    Domain domain = new XmiParser().parseXmi( stream( g.getXmi() ) );
+    assertEquals( 4, domain.findLogicalModel( PublishedIds.MODEL_ID ).getLogicalRelationships().size() );
+    // The analysis model is as the modeler made it: the hierarchy was only pointed elsewhere while writing the schema.
+    assertEquals( g.getXmi(), generator.generate( d, PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ), PublishedIds.of( d ) ).getXmi() );
+  }
+
+  @Test
+  public void aDimensionOnTwoBranchesIsRefused() {
+    DatasetDefinition d = snowflake();
+    // Office country and the order year: different branches of the snowflake.
+    d.getModel().getDimensions().get( 0 ).getLevels().add( "year" );
+    expectProblem( "model.dimensions[0]", () -> generator.generate( d, PhysicalSource.of( d, "SampleData", dataSource( "SampleData" ) ),
+      PublishedIds.of( d ) ) );
   }
 
   @Test
@@ -364,6 +432,56 @@ public class DatasetModelGeneratorTest {
     return d;
   }
 
+  /**
+   * Orders (fact) with Steel Wheels' snowflake: customers, their sales reps (employees) and the reps' offices, and a
+   * time table the fact table joins (a shared time dimension).
+   */
+  static DatasetDefinition snowflake() {
+    DatasetDefinition d = new DatasetDefinition();
+    d.setId( "orders-snowflake" );
+    d.setName( "Orders snowflake" );
+    Source s = new Source();
+    s.setType( SourceType.TABLES );
+    s.setConnection( "SampleData" );
+    s.setTables( new ArrayList<>( List.of( "PUBLIC.ORDERFACT", "PUBLIC.CUSTOMER_W_TER", "PUBLIC.EMPLOYEES", "PUBLIC.OFFICES",
+      "PUBLIC.DIM_TIME" ) ) );
+    d.setSource( s );
+    d.setColumns( new ArrayList<>( List.of(
+      tableColumn( "quantity", "PUBLIC.ORDERFACT", "QUANTITYORDERED", ColumnType.INTEGER ),
+      tableColumn( "price", "PUBLIC.ORDERFACT", "TOTALPRICE", ColumnType.DECIMAL ),
+      tableColumn( "customer", "PUBLIC.CUSTOMER_W_TER", "CUSTOMERNAME", ColumnType.STRING ),
+      tableColumn( "rep", "PUBLIC.EMPLOYEES", "LASTNAME", ColumnType.STRING ),
+      tableColumn( "officeCountry", "PUBLIC.OFFICES", "COUNTRY", ColumnType.STRING ),
+      tableColumn( "officeCity", "PUBLIC.OFFICES", "CITY", ColumnType.STRING ),
+      tableColumn( "year", "PUBLIC.DIM_TIME", "YEAR_ID", ColumnType.INTEGER ),
+      tableColumn( "month", "PUBLIC.DIM_TIME", "MONTH_NAME", ColumnType.STRING ) ) ) );
+    d.getRelationships().add( relationship( "PUBLIC.ORDERFACT", "CUSTOMERNUMBER", "PUBLIC.CUSTOMER_W_TER", "CUSTOMERNUMBER",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    d.getRelationships().add( relationship( "PUBLIC.CUSTOMER_W_TER", "SALESREPEMPLOYEENUMBER", "PUBLIC.EMPLOYEES", "EMPLOYEENUMBER",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    // Written from the one side; read from the many side.
+    d.getRelationships().add( relationship( "PUBLIC.OFFICES", "OFFICECODE", "PUBLIC.EMPLOYEES", "OFFICECODE",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.ONE_TO_MANY ) );
+    d.getRelationships().add( relationship( "PUBLIC.ORDERFACT", "TIME_ID", "PUBLIC.DIM_TIME", "TIME_ID",
+      DatasetDefinition.JoinType.INNER, DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    Model m = new Model();
+    Dimension office = new Dimension();
+    office.setName( "Sales office" );
+    office.getLevels().addAll( List.of( "officeCountry", "officeCity", "rep" ) );
+    Dimension customer = new Dimension();
+    customer.setName( "Customer" );
+    customer.getLevels().add( "customer" );
+    Dimension time = new Dimension();
+    time.setName( "Order date" );
+    time.setTime( true );
+    time.getLevels().addAll( List.of( "year", "month" ) );
+    m.getDimensions().addAll( List.of( office, customer, time ) );
+    m.getMeasures().add( measure( "Quantity", "quantity", Aggregation.SUM, null ) );
+    m.getMeasures().add( measure( "Sales", "price", Aggregation.SUM, "#,##0.00" ) );
+    d.setModel( m );
+    return d;
+  }
+
   private static Column tableColumn( String name, String table, String sourceName, ColumnType type ) {
     Column c = column( name, type );
     c.setTable( table );
@@ -458,13 +576,15 @@ public class DatasetModelGeneratorTest {
     return new ByteArrayInputStream( s.getBytes( StandardCharsets.UTF_8 ) );
   }
 
-  private static void expectProblem( String path, Runnable call ) {
+  private static String expectProblem( String path, Runnable call ) {
     try {
       call.run();
       fail( "accepted" );
+      return null;
     } catch ( DatasetApiException e ) {
-      assertEquals( Code.VALIDATION_FAILED, e.getCode() );
-      assertEquals( path, e.getPath() );
+      assertEquals( e.getMessage(), Code.VALIDATION_FAILED, e.getCode() );
+      assertEquals( e.getMessage(), path, e.getPath() );
+      return e.getMessage();
     }
   }
 

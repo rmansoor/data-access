@@ -50,6 +50,7 @@ public class WizardUpgradeTest {
   private InMemoryDatasetStore store;
   private WizardSources.InMemory wizard;
   private boolean manage = true;
+  private String user = "admin";
   private DatasetService service;
   private InMemoryModelPublisher publisher;
 
@@ -91,7 +92,7 @@ public class WizardUpgradeTest {
       public boolean canAdminister() {
         return false;
       }
-    }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ), SourceAdapters.none().withWizardSources( wizard ).withPublisher( publisher ) );
+    }, () -> user, new InMemoryDatasetSharing( () -> user, List::of ), SourceAdapters.none().withWizardSources( wizard ).withPublisher( publisher ) );
   }
 
   private Map<String, WizardSource> listed() {
@@ -116,7 +117,8 @@ public class WizardUpgradeTest {
     assertNull( p.getCheck().getUnpublishable() );
     assertNull( p.getDatasetId() );
     assertTrue( store.list().isEmpty() );
-    assertTrue( service.wizardSource( "Sample_DB_Table_Joins.xmi" ).getCheck().getUnpublishable().contains( "star" ) );
+    // a chain of joins (a snowflake) publishes since CWBA-73
+    assertNull( service.wizardSource( "Sample_DB_Table_Joins.xmi" ).getCheck().getUnpublishable() );
   }
 
   @Test
@@ -143,6 +145,32 @@ public class WizardUpgradeTest {
     assertEquals( WizardSource.Status.UPGRADED, listed.getStatus() );
     assertEquals( "sample-csv", listed.getDatasetId() );
     assertEquals( "sample-csv", service.wizardSource( "Sample_CSV.xmi" ).getDatasetId() );
+  }
+
+  /** CWBA-194: the original files hold the source's data or SQL, so only those who may change the dataset get them. */
+  @Test
+  public void theOriginalFilesAreForThoseWhoMayChangeTheDataset() {
+    service.upgradeWizardSource( "Sample_CSV.xmi" );
+    assertTrue( service.wizardOriginal( "sample-csv" ).length > 0 );
+    // Shared with joe to use, not to change: he sees the dataset, but not its original files.
+    service.setSharing( "sample-csv", DatasetShare.restricted( List.of(
+      new DatasetShare.Entry( "joe", DatasetShare.RecipientType.USER, DatasetShare.Access.READ ) ) ), service.getSharing( "sample-csv" ).tag() );
+    user = "joe";
+    assertEquals( "sample-csv", service.get( "sample-csv" ).getDefinition().getId() );
+    expectForbidden();
+    // Nor does anyone without the permission to manage datasets.
+    user = "admin";
+    manage = false;
+    expectForbidden();
+  }
+
+  private void expectForbidden() {
+    try {
+      service.wizardOriginal( "sample-csv" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
   }
 
   @Test

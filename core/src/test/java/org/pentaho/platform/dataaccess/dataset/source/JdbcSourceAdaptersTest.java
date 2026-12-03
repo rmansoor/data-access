@@ -16,6 +16,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.ColumnType;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
@@ -231,5 +232,74 @@ public class JdbcSourceAdaptersTest {
     } catch ( DatasetApiException e ) {
       assertEquals( Code.VALIDATION_FAILED, e.getCode() );
     }
+  }
+
+  /** A snowflake: lines look up products (declared), products look up product lines (by name only). */
+  private void snowflakeTables() throws Exception {
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "CREATE TABLE sales.lines (line VARCHAR(20) NOT NULL PRIMARY KEY, label VARCHAR(40))" );
+      st.execute( "CREATE TABLE sales.products (code VARCHAR(10) NOT NULL PRIMARY KEY, line VARCHAR(20), name VARCHAR(40))" );
+      st.execute( "CREATE TABLE sales.order_lines (order_id INTEGER, code VARCHAR(10), qty INTEGER, "
+        + "FOREIGN KEY (code) REFERENCES sales.products (code))" );
+      st.execute( "INSERT INTO sales.lines VALUES ('Cars', 'Classic cars'), ('Planes', 'Planes')" );
+      st.execute( "INSERT INTO sales.products VALUES ('C1', 'Cars', 'Mustang'), ('P1', 'Planes', 'Spitfire')" );
+      st.execute( "INSERT INTO sales.order_lines VALUES (1, 'C1', 2), (1, 'P1', 1), (2, 'C1', 5)" );
+      // a "dimension" whose key repeats
+      st.execute( "CREATE TABLE sales.regions (code VARCHAR(10), region VARCHAR(20))" );
+      st.execute( "INSERT INTO sales.regions VALUES ('C1', 'East'), ('C1', 'West')" );
+    }
+  }
+
+  @Test
+  public void suggestsJoinsFromForeignKeysThenFromKeyNames() throws Exception {
+    snowflakeTables();
+    List<JoinSuggestion> s = tables.suggestJoins( tables( "sales.order_lines", "sales.products", "sales.lines" ) );
+    List<String> got = new java.util.ArrayList<>();
+    s.forEach( x -> got.add( x.getFromTable() + "." + x.getFromColumn() + ">" + x.getToTable() + "." + x.getToColumn() + " " + x.getReason() ) );
+    assertEquals( List.of( "sales.order_lines.CODE>sales.products.CODE FOREIGN_KEY", "sales.products.LINE>sales.lines.LINE NAME" ), got );
+  }
+
+  @Test
+  public void findsJoinsWhoseLookedUpColumnRepeats() throws Exception {
+    snowflakeTables();
+    DatasetDefinition.Relationship good = new DatasetDefinition.Relationship();
+    good.setFromTable( "sales.order_lines" );
+    good.setFromColumn( "CODE" );
+    good.setToTable( "sales.products" );
+    good.setToColumn( "CODE" );
+    good.setCardinality( DatasetDefinition.Cardinality.MANY_TO_ONE );
+    // written from the one side, which repeats
+    DatasetDefinition.Relationship bad = new DatasetDefinition.Relationship();
+    bad.setFromTable( "sales.regions" );
+    bad.setFromColumn( "code" );
+    bad.setToTable( "sales.order_lines" );
+    bad.setToColumn( "CODE" );
+    bad.setCardinality( DatasetDefinition.Cardinality.ONE_TO_MANY );
+    List<String> warnings = tables.repeatedKeys( tables( "sales.order_lines", "sales.products", "sales.regions" ), List.of( good, bad ) );
+    assertEquals( 1, warnings.size() );
+    assertTrue( warnings.get( 0 ), warnings.get( 0 ).startsWith( "Relationship 2 looks up \"sales.regions\" by CODE, which repeats (\"C1\"" ) );
+  }
+
+  @Test
+  public void aRepeatCheckIsReusedForAWhile() throws Exception {
+    snowflakeTables();
+    long[] now = { 0 };
+    tables.clock = () -> now[ 0 ];
+    DatasetDefinition.Relationship r = new DatasetDefinition.Relationship();
+    r.setFromTable( "sales.order_lines" );
+    r.setFromColumn( "CODE" );
+    r.setToTable( "sales.regions" );
+    r.setToColumn( "CODE" );
+    r.setCardinality( DatasetDefinition.Cardinality.MANY_TO_ONE );
+    DatasetDefinition.Source source = tables( "sales.order_lines", "sales.regions" );
+    assertEquals( 1, tables.repeatedKeys( source, List.of( r ) ).size() );
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "DELETE FROM sales.regions WHERE region = 'West'" );
+    }
+    // The table isn't read again straight away: checking reads all of it.
+    now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 4 );
+    assertEquals( 1, tables.repeatedKeys( source, List.of( r ) ).size() );
+    now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 2 );
+    assertEquals( List.of(), tables.repeatedKeys( source, List.of( r ) ) );
   }
 }
