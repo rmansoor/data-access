@@ -204,6 +204,27 @@ public class DatasetsResourceTest {
   }
 
   @Test
+  public void previewRequestsAreChecked() throws Exception {
+    resource.create( CSV );
+    Response notJson = resource.preview( "monthly-orders", "{fields" );
+    assertEquals( 400, notJson.getStatus() );
+    Response notAList = resource.preview( "monthly-orders", "{\"fields\":\"region\"}" );
+    assertEquals( 400, notAList.getStatus() );
+    assertEquals( "fields", body( notAList ).get( "path" ).asText() );
+    Response badLimit = resource.preview( "monthly-orders", "{\"limit\":\"many\"}" );
+    assertEquals( "limit", body( badLimit ).get( "path" ).asText() );
+    Response other = resource.preview( "monthly-orders", "{\"definition\":" + CSV.replace( "\"name\":\"Monthly orders\"",
+      "\"id\":\"other\",\"name\":\"Other\"" ) + "}" );
+    assertEquals( 400, other.getStatus() );
+    assertEquals( "definition.id", body( other ).get( "path" ).asText() );
+    // A file must be loaded before there is anything to preview.
+    Response unloaded = resource.preview( "monthly-orders", "" );
+    assertEquals( 422, unloaded.getStatus() );
+    assertEquals( "source.connection", body( unloaded ).get( "path" ).asText() );
+    assertEquals( 404, resource.preview( "nope", "{}" ).getStatus() );
+  }
+
+  @Test
   public void saysWhatIsNotBuiltYet() throws Exception {
     resource.create( CSV );
     // No source adapters are configured in this test.

@@ -1,0 +1,348 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+
+package org.pentaho.platform.dataaccess.dataset.service;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.pentaho.di.core.plugins.DatabasePluginType;
+import org.pentaho.di.core.plugins.PluginRegistry;
+import org.junit.Test;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
+import org.pentaho.platform.dataaccess.dataset.DatasetJson;
+import org.pentaho.platform.dataaccess.dataset.model.DatasetPreview;
+import org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.PreviewColumn;
+import org.pentaho.platform.dataaccess.dataset.model.InMemoryModelPublisher;
+import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
+import org.pentaho.platform.dataaccess.dataset.source.SourceLimits;
+import org.pentaho.platform.dataaccess.dataset.source.TablesSourceAdapter;
+
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/** CWBA-67: previews query the model publishing would generate, as reports would. */
+public class DatasetPreviewTest {
+
+  private Connection db;
+  private DatasetService service;
+  private boolean manage = true;
+  /** What the preview's statements were told: query timeout and row cap. */
+  private final List<String> statementCalls = new ArrayList<>();
+  private final List<String> queries = new ArrayList<>();
+  private final DatasetJson json = new DatasetJson();
+  /** The next preview query is slow: it waits until cancelled. */
+  private final java.util.concurrent.atomic.AtomicBoolean slowNext = new java.util.concurrent.atomic.AtomicBoolean();
+  private final java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch( 1 );
+
+  /** The database types, as the server has them (the rest of Kettle isn't needed). */
+  @BeforeClass
+  public static void databaseTypes() throws Exception {
+    PluginRegistry.addPluginType( DatabasePluginType.getInstance() );
+    PluginRegistry.init( true );
+  }
+
+  @Before
+  public void setUp() throws Exception {
+    db = DriverManager.getConnection( "jdbc:hsqldb:mem:preview" + UUID.randomUUID(), "SA", "" );
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "CREATE TABLE OFFICES (OFFICECODE VARCHAR(10), COUNTRY VARCHAR(20))" );
+      st.execute( "CREATE TABLE EMPLOYEES (EMPLOYEENUMBER INTEGER, LASTNAME VARCHAR(20), OFFICECODE VARCHAR(10))" );
+      st.execute( "CREATE TABLE CUSTOMERS (CUSTOMERNUMBER INTEGER, CUSTOMERNAME VARCHAR(40), EMPLOYEENUMBER INTEGER)" );
+      st.execute( "CREATE TABLE ORDERFACT (CUSTOMERNUMBER INTEGER, QUANTITYORDERED INTEGER, TOTALPRICE DECIMAL(10,2))" );
+      st.execute( "INSERT INTO OFFICES VALUES ('1', 'USA'), ('4', 'France')" );
+      st.execute( "INSERT INTO EMPLOYEES VALUES (10, 'Jennings', '1'), (20, 'Hernandez', '4')" );
+      st.execute( "INSERT INTO CUSTOMERS VALUES (1, 'Atelier', 20), (2, 'Signal', 10), (3, 'Mini Gifts', 10)" );
+      st.execute( "INSERT INTO ORDERFACT VALUES (1, 2, 100.00), (1, 4, 50.50), (2, 1, 10.00), (3, 3, 30.00), (3, 5, 70.00)" );
+    }
+    TablesSourceAdapter tables = new TablesSourceAdapter( this::open, SourceLimits.standard() );
+    service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
+      @Override
+      public boolean canView() {
+        return true;
+      }
+
+      @Override
+      public boolean canManage() {
+        return manage;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return false;
+      }
+    }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ),
+      new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( new InMemoryModelPublisher() )
+        .withConnections( this::open ) );
+  }
+
+  /** The test database, through a connection whose statements report their timeout and row cap. */
+  private Connection open( String name ) {
+    if ( !"SampleData".equals( name ) ) {
+      throw new NoSuchElementException( name );
+    }
+    return (Connection) Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { Connection.class },
+      ( proxy, method, args ) -> {
+        if ( "close".equals( method.getName() ) ) {
+          return null;
+        }
+        Object out = method.invoke( db, args );
+        if ( "createStatement".equals( method.getName() ) ) {
+          Statement real = (Statement) out;
+          java.util.concurrent.CountDownLatch cancelled = new java.util.concurrent.CountDownLatch( 1 );
+          return Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { Statement.class }, ( p, m, a ) -> {
+            if ( "setQueryTimeout".equals( m.getName() ) || "setMaxRows".equals( m.getName() ) ) {
+              statementCalls.add( m.getName() + "=" + a[ 0 ] );
+            }
+            if ( "cancel".equals( m.getName() ) ) {
+              cancelled.countDown();
+              return null;
+            }
+            if ( "executeQuery".equals( m.getName() ) ) {
+              queries.add( (String) a[ 0 ] );
+              if ( slowNext.compareAndSet( true, false ) ) {
+                // A slow query: runs until it is cancelled.
+                started.countDown();
+                if ( cancelled.await( 10, java.util.concurrent.TimeUnit.SECONDS ) ) {
+                  throw new java.sql.SQLException( "Statement cancelled", "HY008" );
+                }
+              }
+            }
+            return m.invoke( real, a );
+          } );
+        }
+        return out;
+      } );
+  }
+
+  @After
+  public void tearDown() throws Exception {
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "SHUTDOWN" );
+    }
+  }
+
+  private static final String STAR = "{\"schemaVersion\":1,\"id\":\"sales\",\"name\":\"Sales\","
+    + "\"source\":{\"type\":\"TABLES\",\"connection\":\"SampleData\",\"tables\":[\"ORDERFACT\",\"CUSTOMERS\"]},"
+    + "\"columns\":["
+    + "{\"name\":\"quantity\",\"table\":\"ORDERFACT\",\"sourceName\":\"QUANTITYORDERED\",\"type\":\"INTEGER\",\"label\":\"Quantity\"},"
+    + "{\"name\":\"sales\",\"table\":\"ORDERFACT\",\"sourceName\":\"TOTALPRICE\",\"type\":\"DECIMAL\",\"label\":\"Sales\"},"
+    + "{\"name\":\"customer\",\"table\":\"CUSTOMERS\",\"sourceName\":\"CUSTOMERNAME\",\"type\":\"STRING\",\"label\":\"Customer\"}],"
+    + "\"relationships\":[{\"fromTable\":\"ORDERFACT\",\"fromColumn\":\"CUSTOMERNUMBER\",\"toTable\":\"CUSTOMERS\","
+    + "\"toColumn\":\"CUSTOMERNUMBER\",\"joinType\":\"INNER\",\"cardinality\":\"MANY_TO_ONE\"}],"
+    + "\"model\":{\"dimensions\":[{\"name\":\"Customer\",\"levels\":[\"customer\"]}],"
+    + "\"measures\":[{\"name\":\"Sales\",\"column\":\"sales\",\"aggregation\":\"SUM\",\"format\":\"#,##0.00\"},"
+    + "{\"name\":\"Quantity\",\"column\":\"quantity\",\"aggregation\":\"SUM\"}]}}";
+
+  private DatasetDefinition star() {
+    return json.read( STAR );
+  }
+
+  private static Map<Object, List<Object>> byFirst( DatasetPreview.Result r ) {
+    Map<Object, List<Object>> out = new TreeMap<>();
+    r.getRows().forEach( row -> out.put( row.get( 0 ), row.subList( 1, row.size() ) ) );
+    return out;
+  }
+
+  private static double num( Object o ) {
+    return ( (Number) o ).doubleValue();
+  }
+
+  @Test
+  public void byDefaultTotalsTheMeasuresByTheFirstDimension() {
+    service.create( star() );
+    DatasetPreview.Result r = service.preview( "sales", null, null );
+    assertEquals( List.of( "customer", "Sales", "Quantity" ),
+      r.getColumns().stream().map( PreviewColumn::getName ).collect( Collectors.toList() ) );
+    assertEquals( List.of( PreviewColumn.Role.FIELD, PreviewColumn.Role.MEASURE, PreviewColumn.Role.MEASURE ),
+      r.getColumns().stream().map( PreviewColumn::getRole ).collect( Collectors.toList() ) );
+    assertEquals( "#,##0.00", r.getColumns().get( 1 ).getFormat() );
+    assertEquals( "Customer", r.getColumns().get( 0 ).getLabel() );
+    Map<Object, List<Object>> rows = byFirst( r );
+    assertEquals( 3, rows.size() );
+    assertEquals( 150.5, num( rows.get( "Atelier" ).get( 0 ) ), 0.001 );
+    assertEquals( 6, num( rows.get( "Atelier" ).get( 1 ) ), 0.001 );
+    assertEquals( 100.0, num( rows.get( "Mini Gifts" ).get( 0 ) ), 0.001 );
+    // Sorted by the field, so the first rows are always the same.
+    assertEquals( "Atelier", r.getRows().get( 0 ).get( 0 ) );
+    assertFalse( r.isTruncated() );
+    assertTrue( "took " + r.getMillis() + " ms", r.getMillis() < 2000 );
+  }
+
+  @Test
+  public void theTimeoutAndTheRowCapAreSetOnTheServer() {
+    service.create( star() );
+    DatasetPreview.Request req = new DatasetPreview.Request();
+    req.setLimit( 2 );
+    DatasetPreview.Result r = service.preview( "sales", null, req );
+    assertEquals( List.of( "setQueryTimeout=" + DatasetPreview.TIMEOUT_SECONDS, "setMaxRows=3" ), statementCalls );
+    assertEquals( 2, r.getRows().size() );
+    assertTrue( r.isTruncated() );
+  }
+
+  @Test
+  public void aDraftIsPreviewedWithoutBeingSaved() {
+    String version = service.create( star() ).getVersion();
+    DatasetDefinition draft = star();
+    draft.getModel().getMeasures().get( 0 ).setAggregation( DatasetDefinition.Aggregation.AVERAGE );
+    draft.getModel().getMeasures().get( 1 ).setAggregation( DatasetDefinition.Aggregation.COUNT );
+    DatasetPreview.Result r = service.preview( "sales", draft, null );
+    Map<Object, List<Object>> rows = byFirst( r );
+    assertEquals( 75.25, num( rows.get( "Atelier" ).get( 0 ) ), 0.001 );
+    assertEquals( 2, num( rows.get( "Atelier" ).get( 1 ) ), 0.001 );
+    assertEquals( DatasetDefinition.Aggregation.AVERAGE, r.getColumns().get( 1 ).getAggregation() );
+    // The stored dataset is as it was.
+    assertEquals( version, service.get( "sales" ).getVersion() );
+    assertEquals( DatasetDefinition.Aggregation.SUM, service.get( "sales" ).getDefinition().getModel().getMeasures().get( 0 ).getAggregation() );
+  }
+
+  @Test
+  public void onlyThoseWhoMayChangeTheDatasetSendADraft() {
+    service.create( star() );
+    manage = false;
+    try {
+      service.preview( "sales", star(), null );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+    // The stored model can still be previewed.
+    assertEquals( 3, service.preview( "sales", null, null ).getRows().size() );
+  }
+
+  @Test
+  public void fieldsAndMeasuresCanBeChosen() {
+    service.create( star() );
+    DatasetPreview.Request req = new DatasetPreview.Request();
+    req.setFields( List.of() );
+    req.setMeasures( List.of( "Quantity" ) );
+    DatasetPreview.Result total = service.preview( "sales", null, req );
+    assertEquals( 1, total.getRows().size() );
+    assertEquals( 15, num( total.getRows().get( 0 ).get( 0 ) ), 0.001 );
+
+    req.setFields( List.of( "customer", "quantity" ) );
+    req.setMeasures( List.of() );
+    DatasetPreview.Result rows = service.preview( "sales", null, req );
+    assertEquals( List.of( "customer", "quantity" ),
+      rows.getColumns().stream().map( PreviewColumn::getName ).collect( Collectors.toList() ) );
+    assertEquals( 5, rows.getRows().size() );
+  }
+
+  @Test
+  public void unknownFieldsAndMeasuresAreRefused() {
+    service.create( star() );
+    DatasetPreview.Request req = new DatasetPreview.Request();
+    req.setFields( List.of( "nope" ) );
+    expect( req, DatasetApiException.Code.INVALID_REQUEST, "fields[0]" );
+    req.setFields( null );
+    req.setMeasures( List.of( "Profit" ) );
+    expect( req, DatasetApiException.Code.INVALID_REQUEST, "measures[0]" );
+    req.setMeasures( null );
+    req.setLimit( 5000 );
+    expect( req, DatasetApiException.Code.INVALID_REQUEST, "limit" );
+  }
+
+  private void expect( DatasetPreview.Request req, DatasetApiException.Code code, String path ) {
+    try {
+      service.preview( "sales", null, req );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( code, e.getCode() );
+      assertEquals( path, e.getPath() );
+    }
+  }
+
+  @Test
+  public void anInvalidDraftSaysWhy() {
+    service.create( star() );
+    DatasetDefinition draft = star();
+    draft.getModel().getMeasures().get( 0 ).setColumn( "gone" );
+    try {
+      service.preview( "sales", draft, null );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+      assertTrue( e.getPath(), e.getPath().startsWith( "model.measures[0]" ) );
+    }
+  }
+
+  @Test
+  public void withoutMeasuresTheRowsAreListed() {
+    DatasetDefinition d = star();
+    d.setModel( null );
+    service.create( d );
+    DatasetPreview.Result r = service.preview( "sales", null, null );
+    assertEquals( List.of( "quantity", "sales", "customer" ),
+      r.getColumns().stream().map( PreviewColumn::getName ).collect( Collectors.toList() ) );
+    assertTrue( r.getColumns().stream().allMatch( c -> c.getRole() == PreviewColumn.Role.FIELD ) );
+    assertEquals( 5, r.getRows().size() );
+  }
+
+  @Test
+  public void aSnowflakeIsPreviewedThroughItsChainOfTables() {
+    String rel = "{\"fromTable\":\"%s\",\"fromColumn\":\"%s\",\"toTable\":\"%s\",\"toColumn\":\"%s\","
+      + "\"joinType\":\"INNER\",\"cardinality\":\"MANY_TO_ONE\"}";
+    DatasetDefinition d = json.read( "{\"schemaVersion\":1,\"id\":\"sales\",\"name\":\"Sales\","
+      + "\"source\":{\"type\":\"TABLES\",\"connection\":\"SampleData\","
+      + "\"tables\":[\"ORDERFACT\",\"CUSTOMERS\",\"EMPLOYEES\",\"OFFICES\"]},"
+      + "\"columns\":["
+      + "{\"name\":\"sales\",\"table\":\"ORDERFACT\",\"sourceName\":\"TOTALPRICE\",\"type\":\"DECIMAL\"},"
+      + "{\"name\":\"customer\",\"table\":\"CUSTOMERS\",\"sourceName\":\"CUSTOMERNAME\",\"type\":\"STRING\"},"
+      + "{\"name\":\"country\",\"table\":\"OFFICES\",\"sourceName\":\"COUNTRY\",\"type\":\"STRING\"}],"
+      + "\"relationships\":["
+      + String.format( rel, "ORDERFACT", "CUSTOMERNUMBER", "CUSTOMERS", "CUSTOMERNUMBER" ) + ","
+      + String.format( rel, "CUSTOMERS", "EMPLOYEENUMBER", "EMPLOYEES", "EMPLOYEENUMBER" ) + ","
+      + String.format( rel, "EMPLOYEES", "OFFICECODE", "OFFICES", "OFFICECODE" ) + "],"
+      + "\"model\":{\"dimensions\":[{\"name\":\"Office\",\"levels\":[\"country\",\"customer\"]}],"
+      + "\"measures\":[{\"name\":\"Sales\",\"column\":\"sales\",\"aggregation\":\"SUM\"}]}}" );
+    service.create( d );
+    DatasetPreview.Result r = service.preview( "sales", null, null );
+    Map<Object, List<Object>> rows = byFirst( r );
+    assertEquals( List.of( "France", "USA" ), new ArrayList<>( rows.keySet() ) );
+    assertEquals( 150.5, num( rows.get( "France" ).get( 0 ) ), 0.001 );
+    assertEquals( 110.0, num( rows.get( "USA" ).get( 0 ) ), 0.001 );
+  }
+
+  /** Review of #22: the editor previews as the author types; a newer preview stops the caller's older query. */
+  @Test
+  public void aNewerPreviewStopsTheOlderOne() throws Exception {
+    service.create( star() );
+    slowNext.set( true );
+    java.util.concurrent.CompletableFuture<Object> older = java.util.concurrent.CompletableFuture.supplyAsync( () -> {
+      try {
+        return service.preview( "sales", null, null );
+      } catch ( DatasetApiException e ) {
+        return e;
+      }
+    } );
+    assertTrue( started.await( 10, java.util.concurrent.TimeUnit.SECONDS ) );
+    DatasetPreview.Result newer = service.preview( "sales", null, null );
+    assertEquals( 3, newer.getRows().size() );
+    Object old = older.get( 10, java.util.concurrent.TimeUnit.SECONDS );
+    assertTrue( String.valueOf( old ), old instanceof DatasetApiException );
+    assertEquals( "A newer preview replaced this one", ( (DatasetApiException) old ).getMessage() );
+  }
+}

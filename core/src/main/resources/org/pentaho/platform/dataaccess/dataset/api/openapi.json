@@ -321,6 +321,25 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/preview": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "previewDataset",
+        "summary": "Preview what reports will see",
+        "description": "A small query on the model publishing would generate, through Pentaho Metadata as Interactive Reports and Report Designer query it: `fields` grouped by, `measures` totalled with the model's aggregation. Without either, the model's measures by its first dimension's top level, or with no measures the first columns' rows. With `definition`, the editor's unsaved definition of this dataset is previewed instead of the stored one (only for those who may change it). The query stops after 15 seconds; at most 1000 rows. A newer preview by the same user stops the older one's query (which then answers 422 `source-failed`). Rows are ordered by the fields. Nothing is stored or published.",
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewRequest" } } } },
+        "responses": {
+          "200": { "description": "The preview", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "description": "`validation-failed`: the definition can't be published as it is (`problems` says where). `source-failed`: the database failed, or took longer than 15 seconds.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/relationships/suggestions": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": {
@@ -878,6 +897,31 @@
           "valid": { "type": "boolean" },
           "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
           "warnings": { "type": "array", "items": { "type": "string" }, "description": "What wouldn't stop publishing but would make totals wrong: a join whose looked-up column repeats a value. Checked only when there are no problems." }
+        }
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "properties": {
+          "fields": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Definition columns to group by" },
+          "measures": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Names of the model's measures to total" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" }
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "required": ["columns", "rows", "truncated", "millis"],
+        "properties": {
+          "columns": { "type": "array", "items": { "type": "object", "required": ["name", "label", "role", "type"], "properties": {
+            "name": { "type": "string", "description": "The definition column (FIELD) or the measure's name (MEASURE)" },
+            "label": { "type": "string" },
+            "role": { "enum": ["FIELD", "MEASURE"] },
+            "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+            "aggregation": { "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVERAGE", "MINIMUM", "MAXIMUM"] },
+            "format": { "type": "string" } } } },
+          "rows": { "type": "array", "items": { "type": "array", "items": {} } },
+          "truncated": { "type": "boolean", "description": "There were more rows than the limit" },
+          "millis": { "type": "integer", "description": "How long the preview took on the server" }
         }
       },
       "JoinSuggestion": {
