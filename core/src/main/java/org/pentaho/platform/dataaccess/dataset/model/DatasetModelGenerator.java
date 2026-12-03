@@ -197,6 +197,8 @@ public class DatasetModelGenerator {
         }
         // A snowflake's hierarchies, written over the table the fact table joins, read their chain of tables.
         mondrian = SnowflakeDimensions.rewrite( mondrian, snowflake );
+        // A table used under several names gives each dimension its own alias (CWBA-187).
+        mondrian = SnowflakeDimensions.aliases( mondrian, source, model );
       } catch ( Exception e ) {
         throw new DatasetApiException( Code.INTERNAL, "", "The Mondrian schema could not be generated: " + e.getMessage(), null, e );
       }
@@ -285,7 +287,7 @@ public class DatasetModelGenerator {
         }
         table.setTargetTable( t.getName() );
       }
-      String tableLabel = single ? ids.getCatalogName() : PhysicalTableImporter.beautifyName( t.getName() );
+      String tableLabel = single ? ids.getCatalogName() : PhysicalTableImporter.beautifyName( t.getAlias() != null ? t.getAlias() : t.getName() );
       table.setName( new LocalizedString( LOCALE, tableLabel ) );
       for ( Map.Entry<String, String> e : t.getColumns().entrySet() ) {
         Column c = byName.get( e.getKey() );
@@ -346,7 +348,7 @@ public class DatasetModelGenerator {
     List<String> ids = new ArrayList<>();
     for ( PhysicalSource.Table t : source.getTables() ) {
       String id = t.getSql() != null ? INLINE_SQL_TABLE_ID
-        : source.getTables().size() == 1 ? PHYSICAL_TABLE_ID : Util.getPhysicalTableIdPrefix() + Util.toId( t.getName() );
+        : source.getTables().size() == 1 ? PHYSICAL_TABLE_ID : Util.getPhysicalTableIdPrefix() + Util.toId( t.getAlias() != null ? t.getAlias() : t.getName() );
       String unique = id;
       for ( int n = 2; ids.contains( unique ); n++ ) {
         unique = id + "_" + n;

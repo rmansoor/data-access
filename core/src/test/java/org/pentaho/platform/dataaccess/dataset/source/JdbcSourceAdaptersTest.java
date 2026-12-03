@@ -302,4 +302,22 @@ public class JdbcSourceAdaptersTest {
     now[ 0 ] += java.util.concurrent.TimeUnit.MINUTES.toNanos( 2 );
     assertEquals( List.of(), tables.repeatedKeys( source, List.of( r ) ) );
   }
+
+  /** Review of #21: an alias named like a table the connection can see would make the model say one table and read another. */
+  @Test
+  public void anAliasMayNotBeTheNameOfATableTheConnectionSees() throws Exception {
+    snowflakeTables();
+    Source s = tables( "sales.order_lines", "LINES" );
+    s.setAliases( new java.util.LinkedHashMap<>( java.util.Map.of( "LINES", "sales.products" ) ) );
+    try {
+      tables.sample( s, 5, "LINES" );
+      org.junit.Assert.fail();
+    } catch ( org.pentaho.platform.dataaccess.dataset.service.DatasetApiException e ) {
+      assertEquals( "source.aliases.LINES", e.getPath() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "is also the name of a table the connection \"Sample\" can see (\"SALES.LINES\")" ) );
+    }
+    s.setAliases( new java.util.LinkedHashMap<>( java.util.Map.of( "PRODUCT", "sales.products" ) ) );
+    s.setTables( new java.util.ArrayList<>( List.of( "sales.order_lines", "PRODUCT" ) ) );
+    assertEquals( 2, tables.sample( s, 5, "PRODUCT" ).getRows().size() );
+  }
 }

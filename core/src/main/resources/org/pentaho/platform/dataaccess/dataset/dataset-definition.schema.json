@@ -38,6 +38,12 @@
         "type": { "enum": ["TABLES", "SQL", "FILE"] },
         "connection": { "type": "string", "minLength": 1 },
         "tables": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "aliases": {
+          "type": "object",
+          "description": "TABLES: a table used more than once under other names, alias to table (\"schema.table\" or \"table\"), such as ORDER_DATE and SHIP_DATE for DIM_TIME. Each alias is listed in tables; columns, relationships and the model name the alias.",
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
         "sql": { "type": "string", "minLength": 1 },
         "file": { "$ref": "#/$defs/file" }
       },

@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A dataset: where its data comes from, its columns, its model, how it relates tables, who may see
@@ -183,8 +184,15 @@ public class DatasetDefinition {
     private SourceType type;
     /** Name of the JDBC connection (TABLES and SQL); for FILE, the staging connection, if not the default. */
     private String connection;
-    /** Fully qualified table names ("schema.table" or "table") for TABLES. */
+    /** Fully qualified table names ("schema.table" or "table") for TABLES; an alias in {@link #aliases} names its table. */
     private List<String> tables = new ArrayList<>();
+    /**
+     * TABLES: a table used more than once, under other names (CWBA-187): alias -> the table ("schema.table" or "table"),
+     * such as ORDER_DATE and SHIP_DATE -> DIM_TIME. Each alias is listed in {@code tables}; columns, relationships and
+     * the model name the alias.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY )
+    private Map<String, String> aliases = new java.util.LinkedHashMap<>();
     private String sql;
     private FileSource file;
 
@@ -210,6 +218,20 @@ public class DatasetDefinition {
 
     public void setTables( List<String> tables ) {
       this.tables = tables == null ? new ArrayList<>() : tables;
+    }
+
+    public Map<String, String> getAliases() {
+      return aliases;
+    }
+
+    public void setAliases( Map<String, String> aliases ) {
+      this.aliases = aliases == null ? new java.util.LinkedHashMap<>() : aliases;
+    }
+
+    /** The table a name in {@code tables} reads: an alias's table, else the name itself. */
+    public String tableOf( String name ) {
+      String t = name == null ? null : aliases.get( name );
+      return t == null ? name : t;
     }
 
     public String getSql() {
