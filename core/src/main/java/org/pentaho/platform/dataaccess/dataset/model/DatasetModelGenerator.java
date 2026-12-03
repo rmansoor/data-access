@@ -138,16 +138,18 @@ public class DatasetModelGenerator {
     return generate( d, source, ids, null );
   }
 
-  /** Report users' access to a published model when the dataset isn't shared with a list: every signed-in user. */
+  /** Report users' access to a published model when the dataset isn't shared with a list: every signed-in user may read it. */
   public static org.pentaho.metadata.model.concept.security.Security everyone() {
     org.pentaho.metadata.model.concept.security.Security s = new org.pentaho.metadata.model.concept.security.Security();
     s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
-      org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE, "Authenticated" ), ALL_RIGHTS );
+      org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE, "Authenticated" ), READ_RIGHTS );
     return s;
   }
 
-  /** Read, write, update, delete and manage: what the Data Source Wizard granted (Authenticated, 31). */
+  /** Read, write, update, delete and manage: for those who may change the dataset. */
   public static final int ALL_RIGHTS = 31;
+  /** Read: list and query the model in reports (the platform checks PERM_EXECUTE). */
+  public static final int READ_RIGHTS = 1;
 
   /**
    * As above, with who may use the published models in reports (the metadata "security" property the platform checks
@@ -203,7 +205,8 @@ public class DatasetModelGenerator {
       if ( !attributes.isEmpty() ) {
         // The platform makes the whole constraint FALSE() for a session missing an attribute it names.
         warnings.add( "Everyone who uses this dataset needs the user attribute " + String.join( ", ", attributes )
-          + " in their session: without it they see no rows, whatever role rules grant them" );
+          + " in their session: without it they see no rows, whatever role rules grant them (and for a rule on a number "
+          + "column, the attribute must be a number)" );
       }
     }
     if ( olap ) {

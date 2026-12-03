@@ -59,6 +59,7 @@ public class DatasetPublishTest {
   private Connection db;
   private DatasetService service;
   private InMemoryModelPublisher published;
+  private boolean failPublish;
 
   @Before
   public void setUp() throws Exception {
@@ -69,7 +70,15 @@ public class DatasetPublishTest {
     StagingConfig config = new StagingConfig( new StagingSettings.InMemoryStore(), () -> "Staging", () -> null );
     AtomicLong clock = new AtomicLong( 1_800_000_000_000L );
     CsvStager stager = new CsvStager( csv, connections, config::connection, config::schema, 1000, clock::incrementAndGet );
-    published = new InMemoryModelPublisher();
+    published = new InMemoryModelPublisher() {
+      @Override
+      public void publish( String connection, org.pentaho.platform.dataaccess.dataset.model.DatasetModelGenerator.Generated g ) {
+        if ( failPublish ) {
+          throw new IllegalStateException( "repository unavailable" );
+        }
+        super.publish( connection, g );
+      }
+    };
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
       public boolean canView() {
@@ -278,13 +287,27 @@ public class DatasetPublishTest {
     String id = orders.getDefinition().getId();
     service.publish( id, service.get( id ).getVersion() );
     String xmi = published.domains.get( id + ".xmi" );
-    assertTrue( xmi, xmi.contains( "&lt;name&gt;Authenticated&lt;/name&gt;" ) );
+    assertTrue( xmi, xmi.contains( "&lt;name&gt;Authenticated&lt;/name&gt;&lt;/owner&gt; &lt;rights&gt;1&lt;/rights&gt;" ) );
 
     service.setSharing( id, DatasetShare.restricted( List.of(
       new DatasetShare.Entry( "Sales", DatasetShare.RecipientType.ROLE, DatasetShare.Access.READ ) ) ), service.getSharing( id ).tag() );
     xmi = published.domains.get( id + ".xmi" );
     assertFalse( xmi, xmi.contains( "&lt;name&gt;Authenticated&lt;/name&gt;" ) );
-    assertTrue( xmi, xmi.contains( "&lt;type&gt;role&lt;/type&gt;&lt;name&gt;Sales&lt;/name&gt;" ) );
-    assertTrue( xmi, xmi.contains( "&lt;type&gt;user&lt;/type&gt;&lt;name&gt;suzy&lt;/name&gt;" ) );
+    // Shared to use: read. The owner: every right.
+    assertTrue( xmi, xmi.contains( "&lt;type&gt;role&lt;/type&gt;&lt;name&gt;Sales&lt;/name&gt;&lt;/owner&gt; &lt;rights&gt;1&lt;/rights&gt;" ) );
+    assertTrue( xmi, xmi.contains( "&lt;type&gt;user&lt;/type&gt;&lt;name&gt;suzy&lt;/name&gt;&lt;/owner&gt; &lt;rights&gt;31&lt;/rights&gt;" ) );
+
+    // Review of #24: when the published model can't follow, the sharing stays as it was, and says so.
+    failPublish = true;
+    DatasetShare before = service.getSharing( id );
+    try {
+      service.setSharing( id, DatasetShare.unrestricted(), before.tag() );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
+      assertTrue( e.getMessage(), e.getMessage().startsWith( "The sharing was not changed" ) );
+    }
+    assertTrue( service.getSharing( id ).isRestricted() );
+    assertEquals( xmi, published.domains.get( id + ".xmi" ) );
   }
 }

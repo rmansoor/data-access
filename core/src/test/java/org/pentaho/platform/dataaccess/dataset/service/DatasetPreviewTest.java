@@ -448,4 +448,23 @@ public class DatasetPreviewTest {
     viewer = new Viewer( "pat", List.of( "Big accounts" ), a -> null );
     assertEquals( List.of(), new ArrayList<>( byFirst( service.preview( "sales", null, req ) ).keySet() ) );
   }
+
+  /** Review of #24: under row security, the source's raw rows are for those who may change the dataset. */
+  @Test
+  public void aSecuredDatasetsRawRowsAreForThoseWhoMayChangeIt() {
+    service.create( json.read( STAR.replace( "\"model\":", "\"security\":{\"rules\":["
+      + "{\"role\":\"Atelier team\",\"column\":\"customer\",\"values\":[\"Atelier\"]}]},\"model\":" ) ) );
+    // Its owner may sample and profile it.
+    assertEquals( 5, service.sample( "sales", 10, "ORDERFACT" ).getRows().size() );
+    manage = false;
+    for ( Runnable call : List.<Runnable>of( () -> service.sample( "sales", 10, null ), () -> service.profile( "sales", 10, null ) ) ) {
+      try {
+        call.run();
+        fail();
+      } catch ( DatasetApiException e ) {
+        assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+      }
+    }
+    assertEquals( List.of(), service.joinWarnings( "sales" ) );
+  }
 }

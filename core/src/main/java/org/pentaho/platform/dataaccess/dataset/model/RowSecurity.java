@@ -184,6 +184,15 @@ public final class RowSecurity {
       if ( value == null ) {
         return "FALSE()";
       }
+      // Outside quotes the value is a number (a rule on a number column): anything else would break the query, so no rows.
+      boolean quoted = m.start() > 0 && formula.charAt( m.start() - 1 ) == '"';
+      if ( !quoted ) {
+        try {
+          new java.math.BigDecimal( value.toString().trim() );
+        } catch ( NumberFormatException e ) {
+          return "FALSE()";
+        }
+      }
       m.appendReplacement( out, Matcher.quoteReplacement( value.toString().replace( "\"", "\"\"" ) ) );
     }
     m.appendTail( out );
