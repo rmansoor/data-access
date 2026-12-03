@@ -503,6 +503,51 @@ public class DatasetService {
     return sources.forSource( d.getSource() ).sample( d.getSource(), n, table );
   }
 
+  /**
+   * What reports will see (CWBA-67): a small query on the model publishing would generate, grouped by {@code fields}
+   * and totalling {@code measures}. With {@code draft}, the editor's unsaved definition of this dataset is previewed
+   * instead of the stored one, so the preview follows each change; only those who may change the dataset may send one.
+   * Nothing is stored or published.
+   */
+  public org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result preview( String id, DatasetDefinition draft,
+                                                                                       org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request request ) {
+    long started = System.nanoTime();
+    requireView();
+    requireValidId( id, "" );
+    DatasetDefinition d;
+    if ( draft != null ) {
+      requireManage();
+      DatasetDefinition stored = writable( id ).getDefinition();
+      if ( !id.equals( draft.getId() ) ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "definition.id", "The draft is of another dataset", null, null );
+      }
+      d = draft;
+      // The ids it was published with, and its upgrade from the wizard, if the editor didn't send them back.
+      if ( d.getLegacy() == null ) {
+        d.setLegacy( stored.getLegacy() );
+      }
+    } else {
+      d = json.read( json.write( readable( id ).getDefinition() ) );
+    }
+    List<DatasetProblem> problems = validator.validate( d );
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
+        "The dataset can't be previewed: " + problems.get( 0 ), problems, null );
+    }
+    String connection = d.getSource().getConnection();
+    if ( connection == null || connection.trim().isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
+        d.getSource().getType() == SourceType.FILE ? "Load the file first" : "The source has no connection", null, null );
+    }
+    if ( sources.connections() == null ) {
+      throw new DatasetApiException( Code.INTERNAL, "", "Previews aren't available on this server", null, null );
+    }
+    ModelPublisher publisher = sources.publisher();
+    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
+    return org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.run( d, source, g, sources.connections(), request, started );
+  }
+
   /** Rows profiled when no limit is asked for, and the most that may be. */
   public static final int DEFAULT_PROFILE_ROWS = 100_000;
   public static final int MAX_PROFILE_ROWS = 1_000_000;

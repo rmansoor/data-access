@@ -343,6 +343,61 @@ public class DatasetsResource {
   }
 
   /**
+   * What reports will see (CWBA-67): {@code {"columns": [{name, label, role: FIELD|MEASURE, type, aggregation?,
+   * format?}], "rows": [[…]], "truncated": bool, "millis": n}}, from a query on the model publishing would generate.
+   * The body, all optional: {@code {"fields": [column names to group by], "measures": [model measure names],
+   * "limit": 1..1000 (100), "definition": {the editor's unsaved definition}}}. Without fields or measures, the model's
+   * measures by its first dimension's top level (or, with no measures, the first columns' rows). The query is
+   * stopped after 15 seconds.
+   */
+  @POST
+  @Path( "{id}/preview" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response preview( @PathParam( "id" ) String id, String body ) {
+    return handle( () -> {
+      com.fasterxml.jackson.databind.JsonNode req;
+      try {
+        req = body == null || body.trim().isEmpty() ? mapper.createObjectNode() : mapper.readTree( body );
+      } catch ( JsonProcessingException e ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "", "The request is not JSON: " + e.getOriginalMessage(), null, e );
+      }
+      if ( !req.isObject() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "", "The request must be a JSON object", null, null );
+      }
+      org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request r =
+        new org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request();
+      r.setFields( names( req, "fields" ) );
+      r.setMeasures( names( req, "measures" ) );
+      if ( req.has( "limit" ) && !req.get( "limit" ).isNull() ) {
+        if ( !req.get( "limit" ).canConvertToInt() ) {
+          throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be a whole number", null, null );
+        }
+        r.setLimit( req.get( "limit" ).asInt() );
+      }
+      DatasetDefinition draft = req.hasNonNull( "definition" ) ? parse( mapper.writeValueAsString( req.get( "definition" ) ) ) : null;
+      return Response.ok( mapper.writeValueAsString( service.get().preview( id, draft, r ) ) ).build();
+    } );
+  }
+
+  private static List<String> names( com.fasterxml.jackson.databind.JsonNode req, String field ) {
+    com.fasterxml.jackson.databind.JsonNode n = req.get( field );
+    if ( n == null || n.isNull() ) {
+      return null;
+    }
+    if ( !n.isArray() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, field, field + " must be a list of names", null, null );
+    }
+    List<String> out = new java.util.ArrayList<>();
+    for ( com.fasterxml.jackson.databind.JsonNode e : n ) {
+      if ( !e.isTextual() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, field, field + " must be a list of names", null, null );
+      }
+      out.add( e.asText() );
+    }
+    return out;
+  }
+
+  /**
    * Each column's profile over the source's first rows: {@code {"rows", "truncated", "typesFrom", "columns": [{name,
    * type, values, empty, distinct, typeConfidence, min, max, histogram, problems}]}}. {@code limit} is 1 to
    * 1,000,000 (100,000 by default); {@code table} picks a table of a TABLES source.

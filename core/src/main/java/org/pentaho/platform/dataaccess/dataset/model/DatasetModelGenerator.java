@@ -752,7 +752,7 @@ public class DatasetModelGenerator {
   }
 
   /** A field's table id and column, as {@link #suggest} keys definition columns. */
-  private static String fieldKey( LogicalColumn c ) {
+  static String fieldKey( LogicalColumn c ) {
     return c == null ? null : c.getPhysicalColumn().getPhysicalTable().getId() + "\u0000" + c.getPhysicalColumn().getId();
   }
 

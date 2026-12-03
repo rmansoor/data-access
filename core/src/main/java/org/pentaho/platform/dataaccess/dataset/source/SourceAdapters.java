@@ -135,6 +135,17 @@ public final class SourceAdapters {
 
   private ConnectionProvider connections;
 
+  /** The connections datasets read, for queries on a generated model (previews); null when not set. */
+  public ConnectionProvider connections() {
+    return connections;
+  }
+
+  /** Sets the connections previews query; for tests. */
+  public SourceAdapters withConnections( ConnectionProvider connections ) {
+    this.connections = connections;
+    return this;
+  }
+
   /** Sets where files are loaded and the connections to check a new choice against; for tests. */
   public SourceAdapters withStaging( StagingConfig staging, ConnectionProvider connections ) {
     this.staging = staging;
