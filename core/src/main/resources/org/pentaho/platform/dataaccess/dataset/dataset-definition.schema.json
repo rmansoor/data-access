@@ -101,7 +101,9 @@
         "label": { "type": "string" },
         "description": { "type": "string" },
         "format": { "type": "string" },
-        "hidden": { "type": "boolean" }
+        "hidden": { "type": "boolean" },
+        "expression": { "type": "string", "minLength": 1, "description": "A calculated column (CWBA-74): worked out on each row from other columns of one table, such as [Quantity] * [Price]. It has no sourceName." },
+        "synonyms": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Other names people use for the column" }
       }
     },
     "certification": {
@@ -143,12 +145,17 @@
     "measure": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "column", "aggregation"],
+      "required": ["name"],
+      "description": "A column totalled with an aggregation, or a calculated measure (CWBA-74): an expression over other measures' totals, such as [Profit] / [Sales].",
+      "oneOf": [{ "required": ["column", "aggregation"] }, { "required": ["expression"] }],
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "column": { "type": "string", "minLength": 1 },
         "aggregation": { "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVERAGE", "MINIMUM", "MAXIMUM"] },
-        "format": { "type": "string" }
+        "expression": { "type": "string", "minLength": 1 },
+        "format": { "type": "string" },
+        "description": { "type": "string" },
+        "synonyms": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     },
     "relationship": {

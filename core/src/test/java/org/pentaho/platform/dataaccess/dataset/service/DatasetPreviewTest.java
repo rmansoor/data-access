@@ -345,4 +345,47 @@ public class DatasetPreviewTest {
     assertTrue( String.valueOf( old ), old instanceof DatasetApiException );
     assertEquals( "A newer preview replaced this one", ( (DatasetApiException) old ).getMessage() );
   }
+
+  /** CWBA-74: calculated columns and a calculated measure, through the metadata layer's SQL as reports run it. */
+  @Test
+  public void calculationsArePreviewedAsReportsRunThem() {
+    DatasetDefinition d = json.read( STAR
+      .replace( "{\"name\":\"customer\",", "{\"name\":\"size\",\"expression\":\"IF([quantity] > 2, 'Big', 'Small')\",\"type\":\"STRING\","
+        + "\"label\":\"Order size\"},{\"name\":\"doubled\",\"expression\":\"[sales] * 2\",\"type\":\"DECIMAL\"},{\"name\":\"customer\"," )
+      .replace( "{\"name\":\"Quantity\",\"column\":\"quantity\",\"aggregation\":\"SUM\"}]",
+        "{\"name\":\"Quantity\",\"column\":\"quantity\",\"aggregation\":\"SUM\"},{\"name\":\"Doubled\",\"column\":\"doubled\","
+          + "\"aggregation\":\"SUM\"},{\"name\":\"Average price\",\"expression\":\"[Sales] / [Quantity]\",\"format\":\"#,##0.00\"}]" )
+      .replace( "{\"name\":\"Customer\",\"levels\":[\"customer\"]}", "{\"name\":\"Customer\",\"levels\":[\"customer\"]},{\"name\":\"Size\",\"levels\":[\"size\"]}" ) );
+    service.create( d );
+
+    DatasetPreview.Request req = new DatasetPreview.Request();
+    req.setFields( List.of( "customer" ) );
+    req.setMeasures( List.of( "Quantity", "Average price" ) );
+    Map<Object, List<Object>> byCustomer = byFirst( service.preview( "sales", null, req ) );
+    // Sales over quantity per customer, not the average of each row's price.
+    assertEquals( 150.5 / 6, num( byCustomer.get( "Atelier" ).get( 1 ) ), 0.0001 );
+    assertEquals( 10.0, num( byCustomer.get( "Signal" ).get( 1 ) ), 0.0001 );
+    assertEquals( 100.0 / 8, num( byCustomer.get( "Mini Gifts" ).get( 1 ) ), 0.0001 );
+
+    req.setFields( List.of( "size" ) );
+    req.setMeasures( List.of( "Sales", "Doubled" ) );
+    DatasetPreview.Result bySize = service.preview( "sales", null, req );
+    assertEquals( "Order size", bySize.getColumns().get( 0 ).getLabel() );
+    // HSQLDB types IF's text as CHAR(5) and pads "Big" (standard SQL; PostgreSQL and MySQL don't): compare trimmed.
+    Map<Object, List<Object>> rows = new TreeMap<>();
+    byFirst( bySize ).forEach( ( k, v ) -> rows.put( String.valueOf( k ).trim(), v ) );
+    assertEquals( 150.5, num( rows.get( "Big" ).get( 0 ) ), 0.001 );
+    assertEquals( 110.0, num( rows.get( "Small" ).get( 0 ) ), 0.001 );
+    assertEquals( 301.0, num( rows.get( "Big" ).get( 1 ) ), 0.001 );
+
+    // No quantity at all: the average is empty, not a division error.
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "UPDATE ORDERFACT SET QUANTITYORDERED = 0 WHERE CUSTOMERNUMBER = 2" );
+    } catch ( java.sql.SQLException e ) {
+      throw new AssertionError( e );
+    }
+    req.setFields( List.of( "customer" ) );
+    req.setMeasures( List.of( "Average price" ) );
+    assertEquals( null, byFirst( service.preview( "sales", null, req ) ).get( "Signal" ).get( 0 ) );
+  }
 }

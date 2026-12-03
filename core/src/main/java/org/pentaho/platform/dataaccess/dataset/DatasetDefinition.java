@@ -446,7 +446,7 @@ public class DatasetDefinition {
 
   /** A column as people see it: its business name, type, format and description. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "name", "table", "sourceName", "type", "label", "description", "format", "hidden" } )
+  @JsonPropertyOrder( { "name", "table", "sourceName", "expression", "type", "label", "description", "synonyms", "format", "hidden" } )
   public static class Column {
     /** Unique within the dataset; what the model refers to. */
     private String name;
@@ -460,6 +460,32 @@ public class DatasetDefinition {
     /** A display format, for example "#,##0.00" or "yyyy-MM-dd". */
     private String format;
     private boolean hidden;
+    /** A calculated column (CWBA-74): worked out on each row from columns of one table; it has no source name. */
+    private String expression;
+    /** Other names people use for the column. */
+    private List<String> synonyms = new ArrayList<>();
+
+    public String getExpression() {
+      return expression;
+    }
+
+    public void setExpression( String expression ) {
+      this.expression = expression;
+    }
+
+    /** Whether it is worked out from other columns rather than read from the source. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isCalculated() {
+      return expression != null && !expression.trim().isEmpty();
+    }
+
+    public List<String> getSynonyms() {
+      return synonyms;
+    }
+
+    public void setSynonyms( List<String> synonyms ) {
+      this.synonyms = synonyms == null ? new ArrayList<>() : synonyms;
+    }
 
     public String getName() {
       return name;
@@ -665,12 +691,47 @@ public class DatasetDefinition {
 
   /** An aggregated column. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "name", "column", "aggregation", "format" } )
+  @JsonPropertyOrder( { "name", "column", "aggregation", "expression", "format", "description", "synonyms" } )
   public static class Measure {
     private String name;
     private String column;
     private Aggregation aggregation;
     private String format;
+    /** A calculated measure (CWBA-74): an expression over other measures' totals; it has no column. */
+    private String expression;
+    private String description;
+    /** Other names people use for the measure. */
+    private List<String> synonyms = new ArrayList<>();
+
+    public String getExpression() {
+      return expression;
+    }
+
+    public void setExpression( String expression ) {
+      this.expression = expression;
+    }
+
+    /** Whether it is worked out from other measures rather than totalled from a column. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isCalculated() {
+      return expression != null && !expression.trim().isEmpty();
+    }
+
+    public String getDescription() {
+      return description;
+    }
+
+    public void setDescription( String description ) {
+      this.description = description;
+    }
+
+    public List<String> getSynonyms() {
+      return synonyms;
+    }
+
+    public void setSynonyms( List<String> synonyms ) {
+      this.synonyms = synonyms == null ? new ArrayList<>() : synonyms;
+    }
 
     public String getName() {
       return name;

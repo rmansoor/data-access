@@ -182,6 +182,12 @@
       <groupId>eigenbase</groupId>
       <artifactId>eigenbase-properties</artifactId>
     </dependency>
+    <!-- Mondrian's messages, for the tests that query a generated schema (CWBA-74); the server has it. -->
+    <dependency>
+      <groupId>eigenbase</groupId>
+      <artifactId>eigenbase-resgen</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>com.thoughtworks.xstream</groupId>
       <artifactId>xstream</artifactId>
