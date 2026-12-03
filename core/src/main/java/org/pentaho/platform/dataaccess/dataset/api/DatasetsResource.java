@@ -210,7 +210,7 @@ public class DatasetsResource {
     } );
   }
 
-  /** The original files (XMI, Mondrian schema) of the wizard source a dataset was upgraded from, as a zip. */
+  /** The original files (XMI, Mondrian schema) of the wizard source a dataset was upgraded from, as a zip; for those who may change the dataset. */
   @GET
   @Path( "{id}/wizard-original" )
   @Produces( "application/zip" )
