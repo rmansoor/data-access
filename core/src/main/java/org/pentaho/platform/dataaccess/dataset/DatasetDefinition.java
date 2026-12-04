@@ -851,14 +851,36 @@ public class DatasetDefinition {
     }
   }
 
-  /** Members of {@code role} (or the user {@code user}) see rows whose {@code column} is one of {@code values}. */
+  /**
+   * Who sees which rows (CWBA-75). Members of {@code role} (or the user {@code user}) see rows whose {@code column} is one
+   * of {@code values}, or equals their user attribute {@code attribute} (a session attribute, such as "region"); with
+   * {@code allRows}, every row. A rule naming an attribute may leave out role and user: it applies to everyone.
+   */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "role", "user", "column", "values" } )
+  @JsonPropertyOrder( { "role", "user", "column", "values", "attribute", "allRows" } )
   public static class RowRule {
     private String role;
     private String user;
     private String column;
     private List<String> values = new ArrayList<>();
+    private String attribute;
+    private boolean allRows;
+
+    public String getAttribute() {
+      return attribute;
+    }
+
+    public void setAttribute( String attribute ) {
+      this.attribute = attribute;
+    }
+
+    public boolean isAllRows() {
+      return allRows;
+    }
+
+    public void setAllRows( boolean allRows ) {
+      this.allRows = allRows;
+    }
 
     public String getRole() {
       return role;

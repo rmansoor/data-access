@@ -192,7 +192,56 @@ public final class PhysicalSource {
   public static PhysicalSource of( DatasetDefinition d, String connection, SqlDataSource dataSource ) {
     PhysicalSource ps = read( d, connection, dataSource );
     ps.calculated( d );
+    ps.secured( d );
     return ps;
+  }
+
+  /** The table and table column of each column a row rule reads (CWBA-75), hidden ones included. */
+  private final Map<String, Map.Entry<Table, String>> ruleColumns = new LinkedHashMap<>();
+
+  /** The table and table column a row rule's column reads, or null when no rule reads it. */
+  public Map.Entry<Table, String> ruleColumn( String column ) {
+    return ruleColumns.get( column );
+  }
+
+  /** Places each column the row rules read: a hidden one joins its table as a key (in the table, not offered). */
+  private void secured( DatasetDefinition d ) {
+    if ( d.getSecurity() == null ) {
+      return;
+    }
+    Map<String, Column> byName = new HashMap<>();
+    d.getColumns().forEach( c -> byName.put( c.getName(), c ) );
+    for ( DatasetDefinition.RowRule r : d.getSecurity().getRules() ) {
+      if ( r == null || r.isAllRows() || r.getColumn() == null || ruleColumns.containsKey( r.getColumn() ) ) {
+        continue;
+      }
+      Map.Entry<Table, String> at = place( r.getColumn(), byName );
+      if ( at == null ) {
+        throw problem( "security", "a rule reads \"" + r.getColumn() + "\", which isn't a column the source has" );
+      }
+      ruleColumns.put( r.getColumn(), at );
+    }
+  }
+
+  /** Where a source column is read: its table and table column; a hidden one is added to its table as a key. */
+  private Map.Entry<Table, String> place( String name, Map<String, Column> byName ) {
+    for ( Table x : tables ) {
+      if ( x.columns.containsKey( name ) && !x.formulas.containsKey( x.columns.get( name ) ) ) {
+        return Map.entry( x, x.columns.get( name ) );
+      }
+    }
+    Column hidden = byName.get( name );
+    if ( hidden == null || hidden.isCalculated() ) {
+      return null;
+    }
+    Table t = tables.size() == 1 ? tables.get( 0 )
+      : tables.stream().filter( x -> x.qualified().equals( hidden.getTable() ) ).findFirst().orElse( null );
+    if ( t == null ) {
+      return null;
+    }
+    String column = hiddenColumns.getOrDefault( name, sourceName( hidden ) );
+    t.keys.add( column );
+    return Map.entry( t, column );
   }
 
   /** The id of a calculated column in its table: it is worked out, not read, so its name can't clash with a table column. */

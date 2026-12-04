@@ -135,6 +135,28 @@ public class DatasetModelGenerator {
    * @throws DatasetApiException VALIDATION_FAILED when the model names a column the dataset doesn't keep
    */
   public Generated generate( DatasetDefinition d, PhysicalSource source, PublishedIds ids ) {
+    return generate( d, source, ids, null );
+  }
+
+  /** Report users' access to a published model when the dataset isn't shared with a list: every signed-in user may read it. */
+  public static org.pentaho.metadata.model.concept.security.Security everyone() {
+    org.pentaho.metadata.model.concept.security.Security s = new org.pentaho.metadata.model.concept.security.Security();
+    s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
+      org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE, "Authenticated" ), READ_RIGHTS );
+    return s;
+  }
+
+  /** Read, write, update, delete and manage: for those who may change the dataset. */
+  public static final int ALL_RIGHTS = 31;
+  /** Read: list and query the model in reports (the platform checks PERM_EXECUTE). */
+  public static final int READ_RIGHTS = 1;
+
+  /**
+   * As above, with who may use the published models in reports (the metadata "security" property the platform checks
+   * before listing or querying a model); null for {@link #everyone()}, as the Data Source Wizard did.
+   */
+  public Generated generate( DatasetDefinition d, PhysicalSource source, PublishedIds ids,
+                             org.pentaho.metadata.model.concept.security.Security access ) {
     ModelerWorkspace ws = workspace( d, source, ids );
     List<String> warnings = new ArrayList<>();
     Model model = d.getModel();
@@ -171,18 +193,38 @@ public class DatasetModelGenerator {
       analysis.setId( ids.getModelId() + BaseModelerWorkspaceHelper.OLAP_SUFFIX );
     }
     boolean olap = analysis != null && hasMeasures( ws );
+    if ( olap && RowSecurity.secured( d ) ) {
+      // Row rules are kept in the reporting model only: an Analyzer cube would show every row to everyone.
+      olap = false;
+      warnings.add( "Not offered to Analyzer: the dataset's row security applies to reports, and Analyzer would show every row" );
+    }
+    if ( RowSecurity.secured( d ) ) {
+      List<String> attributes = new ArrayList<>();
+      d.getSecurity().getRules().stream().filter( r -> r.getAttribute() != null && !r.getAttribute().trim().isEmpty() )
+        .forEach( r -> attributes.add( r.getAttribute().trim() ) );
+      if ( !attributes.isEmpty() ) {
+        // The platform makes the whole constraint FALSE() for a session missing an attribute it names.
+        warnings.add( "Everyone who uses this dataset needs the user attribute " + String.join( ", ", attributes )
+          + " in their session: without it they see no rows, whatever role rules grant them (and for a rule on a number "
+          + "column, the attribute must be a number)" );
+      }
+    }
     if ( olap ) {
       addSnowflakeDimensions( ws.getDomain(), analysis, snowflake, source, d, warnings );
     }
     for ( LogicalModel m : domain.getLogicalModels() ) {
       m.setProperty( "AGILE_BI_GENERATED_SCHEMA", "TRUE" );
       m.setProperty( "WIZARD_GENERATED_SCHEMA", "TRUE" );
+      // Without it, only administrators may list or query the model (the platform's hasAccess reads it).
+      m.setProperty( org.pentaho.metadata.model.concept.Concept.SECURITY_PROPERTY, access != null ? access : everyone() );
     }
     if ( reporting != null ) {
       dropKeys( reporting, source );
       keepLegacyIds( reporting, d, source );
       // Calculated measures as formula fields, so reports total them as Analyzer does (CWBA-74).
       Calculations.addToReporting( reporting, d, source, tableIds( source ) );
+      // Who sees which rows, as a metadata constraint every report query adds (CWBA-75).
+      RowSecurity.apply( reporting, d, source, tableIds( source ) );
     }
     if ( reporting != null && d.getDescription() != null && !d.getDescription().trim().isEmpty() ) {
       reporting.setDescription( new LocalizedString( LOCALE, d.getDescription().trim() ) );

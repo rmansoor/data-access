@@ -33,4 +33,9 @@ public interface DatasetPermissions {
   default boolean canCertify() {
     return false;
   }
+
+  /** Who is asking, as row rules read them (CWBA-75): their name, roles and session attributes. */
+  default Viewer viewer() {
+    return Viewer.nobody();
+  }
 }

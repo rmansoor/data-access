@@ -152,9 +152,9 @@ public class DatasetValidatorTest {
   public void checksSecurityRulesAndRefresh() {
     assertEquals( List.of(
         "security.rules[0]: needs either a role or a user, not both",
-        "security.rules[1]: needs either a role or a user, not both",
+        "security.rules[1]: needs a role or a user (a rule by user attribute may apply to everyone)",
         "security.rules[1].column: \"zone\" is not a column of this dataset",
-        "security.rules[1].values: needs at least one value",
+        "security.rules[1].values: needs at least one value (or a user attribute)",
         "refresh.cron: is required for a scheduled refresh",
         "refresh.timeZone: \"Mars/Olympus\" is not a known time zone" ),
       problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"SQL\",\"connection\":\"c\",\"sql\":\"q\"},"

@@ -73,6 +73,16 @@ public final class DatasetPreview {
     private List<String> fields;
     private List<String> measures;
     private Integer limit;
+    /** Administrators: the rows a member of this role would see (CWBA-75). */
+    private String asRole;
+
+    public String getAsRole() {
+      return asRole;
+    }
+
+    public void setAsRole( String asRole ) {
+      this.asRole = asRole;
+    }
 
     public List<String> getFields() {
       return fields;
@@ -212,6 +222,16 @@ public final class DatasetPreview {
    */
   public static Result run( DatasetDefinition d, PhysicalSource source, DatasetModelGenerator.Generated generated,
                             ConnectionProvider connections, Request request, long started, String caller ) {
+    return run( d, source, generated, connections, request, started, caller, null, List.of(), null );
+  }
+
+  /**
+   * As above, showing the rows the dataset's row rules grant {@code user} with {@code roles} and session
+   * {@code attributes} (CWBA-75), as reports would.
+   */
+  public static Result run( DatasetDefinition d, PhysicalSource source, DatasetModelGenerator.Generated generated,
+                            ConnectionProvider connections, Request request, long started, String caller,
+                            String user, List<String> roles, java.util.function.Function<String, Object> attributes ) {
     Request r = request == null ? new Request() : request;
     int limit = r.getLimit() == null ? DEFAULT_ROWS : r.getLimit();
     if ( limit < 1 || limit > MAX_ROWS ) {
@@ -222,10 +242,14 @@ public final class DatasetPreview {
     String sql;
     try {
       DatabaseMeta meta = databaseMeta( source.getConnection(), source.getDataSource() );
-      // No metadata domain repository: no row-level security constraints are added. Datasets have none yet, and
-      // sample shows the same users the raw rows. When they get row-level security (DS16, CWBA-75), pass the
-      // repository here so that the preview shows only what the caller's reports would.
-      MappedQuery mapped = new SqlGenerator().generateSql( q, DatasetModelGenerator.LOCALE, null, meta );
+      // The dataset's row rules (CWBA-75) for this person, as the platform's metadata repository adds them to reports.
+      org.pentaho.metadata.repository.InMemoryMetadataDomainRepository rules = new org.pentaho.metadata.repository.InMemoryMetadataDomainRepository() {
+        @Override
+        public String generateRowLevelSecurityConstraint( LogicalModel model ) {
+          return RowSecurity.constraint( model, user, roles, attributes );
+        }
+      };
+      MappedQuery mapped = new SqlGenerator().generateSql( q, DatasetModelGenerator.LOCALE, rules, meta );
       sql = mapped.getQuery();
     } catch ( Exception e ) {
       LOG.warn( "The preview query of dataset " + d.getId() + " could not be written", e );
