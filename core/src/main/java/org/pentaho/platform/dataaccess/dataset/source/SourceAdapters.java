@@ -72,6 +72,7 @@ public final class SourceAdapters {
     adapters.publisher = new org.pentaho.platform.dataaccess.dataset.model.PlatformModelPublisher( connections );
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
     adapters.versions = new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InRepository();
+    adapters.assistant = new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -157,6 +158,48 @@ public final class SourceAdapters {
   private org.pentaho.platform.dataaccess.dataset.model.ModelPublisher publisher;
   private org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history =
     new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InMemory();
+
+  private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant =
+    new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InMemory();
+  private java.util.function.Function<org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models = SourceAdapters::defaultModel;
+
+  /** The modeling assistant's settings (CWBA-79); in memory unless set (the platform keeps them in the repository). */
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant() {
+    return assistant;
+  }
+
+  public SourceAdapters withAssistant( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant ) {
+    this.assistant = assistant;
+    return this;
+  }
+
+  /** The language model the settings name, or null for none. */
+  public org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model(
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings ) {
+    return models.apply( settings );
+  }
+
+  /** Sets how a model is made from the settings; for tests. */
+  public SourceAdapters withModels( java.util.function.Function<org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models ) {
+    this.models = models;
+    return this;
+  }
+
+  private static org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel defaultModel(
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings s ) {
+    switch ( s.getProvider() ) {
+      case CLAUDE:
+        return s.getApiKey() == null || s.getApiKey().isBlank() ? null
+          : new org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel( s.getApiKey(), s.getModel() );
+      case ON_PREM:
+        return s.getEndpoint() == null || s.getEndpoint().isBlank() ? null
+          : new org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel( s.getEndpoint(), s.getModel(), s.getApiKey() );
+      default:
+        return null;
+    }
+  }
 
   private org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions =
     new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InMemory();

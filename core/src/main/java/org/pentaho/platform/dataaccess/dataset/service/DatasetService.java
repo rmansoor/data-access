@@ -353,6 +353,269 @@ public class DatasetService {
   }
 
   // ------------------------------------------------------------------------------------------------
+  // Modeling assistant (CWBA-79)
+
+  /** The assistant's settings as anyone who may see datasets sees them (the API key left out), so the console knows. */
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View assistantSettings() {
+    requireView();
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+  }
+
+  /**
+   * Administrators: turns the assistant on or off and chooses its language model. An API key left out keeps the saved
+   * one; an empty one removes it.
+   */
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View setAssistantSettings(
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may change the modeling assistant" );
+    }
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings saved = sources.assistant().get();
+    if ( incoming.getApiKey() == null ) {
+      incoming.setApiKey( saved.getApiKey() );
+    } else if ( incoming.getApiKey().isBlank() ) {
+      incoming.setApiKey( null );
+    }
+    if ( incoming.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM ) {
+      String e = incoming.getEndpoint() == null ? "" : incoming.getEndpoint().trim();
+      if ( !e.matches( "(?i)https?://.+" ) ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, "endpoint", "The endpoint must be an http(s) URL, such as "
+          + "http://llm.internal:11434/v1", List.of( new DatasetProblem( "endpoint", "must be an http(s) URL" ) ), null );
+      }
+    }
+    sources.assistant().set( incoming );
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+  }
+
+  /** What the assistant proposes for a dataset; nothing is applied. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "provider", "sentData", "explanation", "suggestions", "warnings" } )
+  public static final class Suggestions {
+    private final org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider provider;
+    private final boolean sentData;
+    private final String explanation;
+    private final List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> suggestions;
+    private final List<String> warnings;
+
+    Suggestions( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider provider, boolean sentData, String explanation,
+                 List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> suggestions, List<String> warnings ) {
+      this.provider = provider;
+      this.sentData = sentData;
+      this.explanation = explanation;
+      this.suggestions = suggestions;
+      this.warnings = warnings;
+    }
+
+    /** Which model described the dataset; NONE for the rules alone. */
+    public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider getProvider() {
+      return provider;
+    }
+
+    /** Whether anything about the dataset was sent outside the server (to Claude). */
+    public boolean isSentData() {
+      return sentData;
+    }
+
+    public String getExplanation() {
+      return explanation;
+    }
+
+    public List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> getSuggestions() {
+      return suggestions;
+    }
+
+    public List<String> getWarnings() {
+      return warnings;
+    }
+  }
+
+  /**
+   * The modeling assistant's suggestions for a dataset (or the editor's unsaved {@code draft}), CWBA-79: field types,
+   * measures, time and place hierarchies, categories and joins from rules on the server; and, when an administrator
+   * configured a language model, business descriptions and an explanation. The model gets only column names, labels,
+   * types, simple statistics and a few values the caller may see (row security applies). For those who may change the
+   * dataset; refused (404) when the assistant is turned off.
+   */
+  public Suggestions suggestions( String id, DatasetDefinition draft ) {
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings = sources.assistant().get();
+    if ( !settings.isEnabled() ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "The modeling assistant is turned off" );
+    }
+    requireManage();
+    requireValidId( id, "" );
+    DatasetDefinition stored = writable( id ).getDefinition();
+    DatasetDefinition d = draft == null ? json.read( json.write( stored ) ) : draft;
+    List<String> warnings = new ArrayList<>();
+
+    // What the values look like: each source column's profile (types, distinct values).
+    java.util.Map<String, org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile> profiles = new java.util.HashMap<>();
+    try {
+      if ( d.getSource() != null && validator.validate( d ).stream().noneMatch( p -> p.getPath().startsWith( "source" ) ) ) {
+        List<String> tables = d.getSource().getType() == SourceType.TABLES && d.getSource().getTables().size() > 1
+          ? d.getSource().getTables() : java.util.Collections.singletonList( null );
+        java.util.Map<String, DatasetDefinition.Column> bySource = new java.util.HashMap<>();
+        d.getColumns().forEach( c -> bySource.put( ( c.getTable() == null ? "" : c.getTable() ) + "\u0000"
+          + ( c.getSourceName() == null ? c.getName() : c.getSourceName() ), c ) );
+        for ( String table : tables ) {
+          for ( org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p
+            : sources.forSource( d.getSource() ).profile( d.getSource(), 1000, table ).getColumns() ) {
+            DatasetDefinition.Column c = bySource.get( ( table == null ? "" : table ) + "\u0000" + p.getName() );
+            if ( c == null && table == null ) {
+              c = bySource.get( ( p.getTable() == null ? "" : p.getTable() ) + "\u0000" + p.getName() );
+            }
+            if ( c != null ) {
+              profiles.put( c.getName(), p );
+            }
+          }
+        }
+      }
+    } catch ( RuntimeException e ) {
+      LOG.info( "Dataset " + id + " couldn't be profiled for suggestions: " + e.getMessage() );
+      warnings.add( "The source couldn't be read, so field types weren't checked" );
+    }
+    List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joins;
+    try {
+      joins = joinSuggestions( d );
+    } catch ( RuntimeException e ) {
+      joins = List.of();
+    }
+    List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> out =
+      new ArrayList<>( org.pentaho.platform.dataaccess.dataset.assistant.RuleSuggester.suggest( d, profiles, joins ) );
+
+    // Business words, from the language model an administrator chose.
+    String explanation = null;
+    boolean sent = false;
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( settings );
+    if ( model == null && settings.getProvider() != org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE ) {
+      warnings.add( "The language model isn't set up completely (" + ( settings.getProvider()
+        == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.CLAUDE ? "no API key" : "no endpoint" )
+        + "): descriptions weren't suggested" );
+    }
+    if ( model != null ) {
+      try {
+        sent = settings.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.CLAUDE;
+        org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Output described = model.describe( facts( d, profiles, out ) );
+        explanation = described.explanation();
+        out.addAll( descriptions( d, described ) );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "The modeling assistant's language model failed for dataset " + id, e );
+        warnings.add( "The language model couldn't describe the dataset: " + e.getMessage() );
+      }
+    }
+    return new Suggestions( model == null ? org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE
+      : settings.getProvider(), sent, explanation, out, warnings );
+  }
+
+  /**
+   * What the model is told: names, labels, types, the profile's statistics, and up to three values per column that the
+   * caller may see (from a preview under row security), never more.
+   */
+  private org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Input facts( DatasetDefinition d,
+    java.util.Map<String, org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile> profiles,
+    List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> suggested ) {
+    java.util.Map<String, List<String>> examples = examples( d );
+    List<org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.ColumnFacts> columns = new ArrayList<>();
+    for ( DatasetDefinition.Column c : d.getColumns() ) {
+      if ( c == null || c.isHidden() ) {
+        continue;
+      }
+      org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p = profiles.get( c.getName() );
+      // Only what row security lets the caller see: statistics come from the raw source, so they go only when unsecured.
+      boolean raw = !org.pentaho.platform.dataaccess.dataset.model.RowSecurity.secured( d );
+      columns.add( new org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.ColumnFacts( c.getName(), c.getLabel(),
+        c.getType() == null ? null : c.getType().name(), c.getTable(), p == null || !raw ? null : p.getDistinct(),
+        p == null || !raw ? null : p.getEmpty(), p == null || !raw ? null : p.getMin(), p == null || !raw ? null : p.getMax(),
+        examples.getOrDefault( c.getName(), List.of() ) ) );
+    }
+    List<String> measures = new ArrayList<>();
+    List<String> dimensions = new ArrayList<>();
+    if ( d.getModel() != null ) {
+      d.getModel().getMeasures().forEach( m -> measures.add( m.getName() ) );
+      d.getModel().getDimensions().forEach( m -> dimensions.add( m.getName() ) );
+    }
+    for ( org.pentaho.platform.dataaccess.dataset.assistant.Suggestion s : suggested ) {
+      if ( s.getKind() == org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.MEASURE ) {
+        measures.add( s.getChange().path( "measure" ).path( "name" ).asText() );
+      } else if ( s.getKind() == org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.HIERARCHY ) {
+        dimensions.add( s.getChange().path( "dimension" ).path( "name" ).asText() );
+      }
+    }
+    return new org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Input( d.getName(), d.getDescription(), columns, measures,
+      dimensions );
+  }
+
+  /** Up to three distinct values of each kept column, as a preview shows them to the caller (row security applies). */
+  private java.util.Map<String, List<String>> examples( DatasetDefinition d ) {
+    java.util.Map<String, List<String>> out = new java.util.HashMap<>();
+    try {
+      if ( !validator.validate( d ).isEmpty() || d.getSource().getConnection() == null || sources.connections() == null ) {
+        return out;
+      }
+      List<String> fields = new ArrayList<>();
+      for ( DatasetDefinition.Column c : d.getColumns() ) {
+        if ( c != null && !c.isHidden() && fields.size() < 20 ) {
+          fields.add( c.getName() );
+        }
+      }
+      org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request r = new org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request();
+      r.setFields( fields );
+      r.setMeasures( List.of() );
+      r.setLimit( 20 );
+      ModelPublisher publisher = sources.publisher();
+      PhysicalSource source = PhysicalSource.of( d, d.getSource().getConnection(), publisher.dataSource( d.getSource().getConnection() ) );
+      DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
+      Viewer viewer = permissions.viewer();
+      org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result rows = org.pentaho.platform.dataaccess.dataset.model.DatasetPreview
+        .run( d, source, g, sources.connections(), r, System.nanoTime(), null, viewer.getUser(), viewer.getRoles(), viewer.getAttributes() );
+      for ( int i = 0; i < rows.getColumns().size(); i++ ) {
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for ( List<Object> row : rows.getRows() ) {
+          if ( row.get( i ) != null && seen.size() < 3 ) {
+            String v = String.valueOf( row.get( i ) ).trim();
+            seen.add( v.length() > 60 ? v.substring( 0, 60 ) : v );
+          }
+        }
+        out.put( rows.getColumns().get( i ).getName(), new ArrayList<>( seen ) );
+      }
+    } catch ( RuntimeException e ) {
+      LOG.info( "No example values for dataset " + d.getId() + ": " + e.getMessage() );
+    }
+    return out;
+  }
+
+  /** The model's descriptions as suggestions, for columns and measures that have none yet. */
+  private static List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> descriptions( DatasetDefinition d,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Output described ) {
+    List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> out = new ArrayList<>();
+    com.fasterxml.jackson.databind.ObjectMapper m = new com.fasterxml.jackson.databind.ObjectMapper();
+    java.util.Map<String, DatasetDefinition.Column> columns = new java.util.HashMap<>();
+    d.getColumns().forEach( c -> columns.put( c.getName(), c ) );
+    for ( org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described x
+      : described.columns() == null ? List.<org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described>of() : described.columns() ) {
+      DatasetDefinition.Column c = x.name() == null ? null : columns.get( x.name() );
+      if ( c != null && ( c.getDescription() == null || c.getDescription().isBlank() ) && x.description() != null && !x.description().isBlank() ) {
+        out.add( new org.pentaho.platform.dataaccess.dataset.assistant.Suggestion( org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.DESCRIPTION,
+          org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Source.MODEL, "column:" + c.getName(), "Describe " + c.getName(),
+          x.description().trim(), m.createObjectNode().put( "column", c.getName() ).put( "description", x.description().trim() ) ) );
+      }
+    }
+    java.util.Set<String> measured = new java.util.HashSet<>();
+    if ( d.getModel() != null ) {
+      d.getModel().getMeasures().stream().filter( mm -> mm.getDescription() != null && !mm.getDescription().isBlank() )
+        .forEach( mm -> measured.add( mm.getName() ) );
+    }
+    for ( org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described x
+      : described.measures() == null ? List.<org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described>of() : described.measures() ) {
+      if ( x.name() != null && !measured.contains( x.name() ) && x.description() != null && !x.description().isBlank() ) {
+        out.add( new org.pentaho.platform.dataaccess.dataset.assistant.Suggestion( org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.DESCRIPTION,
+          org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Source.MODEL, "measure:" + x.name(), "Describe measure " + x.name(),
+          x.description().trim(), m.createObjectNode().put( "measure", x.name() ).put( "description", x.description().trim() ) ) );
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------
   // Model as code (CWBA-81)
 
   /**
@@ -679,7 +942,10 @@ public class DatasetService {
   public List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joinSuggestions( String id ) {
     requireManage();
     requireValidId( id, "" );
-    DatasetDefinition d = readable( id ).getDefinition();
+    return joinSuggestions( readable( id ).getDefinition() );
+  }
+
+  private List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joinSuggestions( DatasetDefinition d ) {
     if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getSource().getTables().size() < 2 ) {
       return List.of();
     }

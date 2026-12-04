@@ -580,6 +580,30 @@ public class DatasetsResource {
   }
 
   // ------------------------------------------------------------------------------------------------
+  // Modeling assistant (CWBA-79)
+
+  /**
+   * What the modeling assistant proposes: {@code {provider, sentData, explanation?, suggestions: [{id, kind, source,
+   * title, reason, change}], warnings}}. Optional body {@code {"definition": the editor's unsaved definition}}. Nothing is
+   * applied. 404 when the assistant is turned off.
+   */
+  @POST
+  @Path( "{id}/suggestions" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response suggestions( @PathParam( "id" ) String id, String body ) {
+    return handle( () -> {
+      DatasetDefinition draft = null;
+      if ( body != null && !body.trim().isEmpty() ) {
+        com.fasterxml.jackson.databind.JsonNode req = mapper.readTree( body );
+        if ( req.hasNonNull( "definition" ) ) {
+          draft = parse( mapper.writeValueAsString( req.get( "definition" ) ) );
+        }
+      }
+      return Response.ok( mapper.writeValueAsString( service.get().suggestions( id, draft ) ) ).build();
+    } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
   // Model as code (CWBA-81)
 
   /** The dataset as files to review and promote: a zip of dataset.json, versions.json, the generated XMI and Mondrian, a README. */

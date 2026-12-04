@@ -628,6 +628,57 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/suggestions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetModel",
+        "summary": "Ask the modeling assistant for suggestions",
+        "description": "CWBA-79. Field types the values contradict, measures for numbers that aren't identifiers (averaged for prices and rates), a time hierarchy from year, quarter and month columns, a geography from territory, country, state and city, one-level dimensions for the other categories, and joins: worked out on the server, nothing sent anywhere. When an administrator configured a language model, also business descriptions and a short explanation; the model is sent column names, labels, types, simple statistics (not for a dataset with row rules) and up to three values per column the caller may see. Nothing is applied: each suggestion's `change` says what accepting it does. Optional body `{definition}`: the editor's unsaved definition. For those who may change the dataset. 404 when the assistant is turned off.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "definition": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The suggestions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Suggestions" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/assistant": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getAssistantSettings",
+        "summary": "The modeling assistant's settings",
+        "description": "Whether the assistant is offered and which language model it uses. The API key is never returned, only whether one is saved. Anyone who may see datasets reads it.",
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setAssistantSettings",
+        "summary": "Change the modeling assistant's settings",
+        "description": "Administrators only. `apiKey` left out keeps the saved key; an empty one removes it. ON_PREM needs an http(s) `endpoint` serving OpenAI-compatible chat completions.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/settings/staging": {
       "get": {
         "tags": ["Datasets"],
@@ -1060,6 +1111,57 @@
           "rows": { "type": "array", "items": { "type": "array", "items": {} } },
           "truncated": { "type": "boolean", "description": "There were more rows than the limit" },
           "millis": { "type": "integer", "description": "How long the preview took on the server" }
+        }
+      },
+      "AssistantSettings": {
+        "type": "object",
+        "required": ["enabled", "provider", "apiKeySet", "sendsData"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"], "description": "NONE: rules on the server only. CLAUDE: Anthropic's API. ON_PREM: an OpenAI-compatible endpoint the customer runs." },
+          "model": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "apiKeySet": { "type": "boolean" },
+          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (Claude)." }
+        }
+      },
+      "AssistantSettingsChange": {
+        "type": "object",
+        "required": ["enabled", "provider"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"] },
+          "model": { "type": "string", "description": "For CLAUDE, default claude-opus-5-5." },
+          "endpoint": { "type": "string", "description": "For ON_PREM, such as http://llm.internal:11434/v1." },
+          "apiKey": { "type": "string", "description": "Left out keeps the saved key; empty removes it." }
+        }
+      },
+      "Suggestions": {
+        "type": "object",
+        "required": ["provider", "sentData", "suggestions", "warnings"],
+        "properties": {
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"], "description": "The model that described the dataset; NONE for the rules alone." },
+          "sentData": { "type": "boolean", "description": "Whether anything about the dataset left the server." },
+          "explanation": { "type": "string" },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "source", "title", "change"],
+              "properties": {
+                "id": { "type": "string", "description": "Stable for the same proposal." },
+                "kind": { "type": "string", "enum": ["TYPE", "MEASURE", "HIERARCHY", "DESCRIPTION", "JOIN"] },
+                "source": { "type": "string", "enum": ["RULES", "MODEL"] },
+                "title": { "type": "string" },
+                "reason": { "type": "string" },
+                "change": {
+                  "type": "object",
+                  "description": "TYPE {column, type}; MEASURE {measure: {name, column, aggregation, format?}}; HIERARCHY {dimension: {name, levels, time?}}; DESCRIPTION {column | measure, description}; JOIN {relationship}."
+                }
+              }
+            }
+          },
+          "warnings": { "type": "array", "items": { "type": "string" } }
         }
       },
       "JoinSuggestion": {

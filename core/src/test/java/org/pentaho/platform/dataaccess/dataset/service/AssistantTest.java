@@ -1,0 +1,320 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+
+package org.pentaho.platform.dataaccess.dataset.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.Test;
+import org.pentaho.di.core.plugins.DatabasePluginType;
+import org.pentaho.di.core.plugins.PluginRegistry;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
+import org.pentaho.platform.dataaccess.dataset.DatasetJson;
+import org.pentaho.platform.dataaccess.dataset.DatasetValidator;
+import org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings;
+import org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel;
+import org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel;
+import org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel;
+import org.pentaho.platform.dataaccess.dataset.assistant.Suggestion;
+import org.pentaho.platform.dataaccess.dataset.model.InMemoryModelPublisher;
+import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
+import org.pentaho.platform.dataaccess.dataset.source.SourceLimits;
+import org.pentaho.platform.dataaccess.dataset.source.TablesSourceAdapter;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/** CWBA-79: the modeling assistant. */
+public class AssistantTest {
+
+  private Connection db;
+  private DatasetService service;
+  private InMemoryModelPublisher published;
+  private final AssistantSettings.InMemory settings = new AssistantSettings.InMemory();
+  private final DatasetJson json = new DatasetJson();
+  private final ObjectMapper mapper = new ObjectMapper();
+  private boolean admin = true;
+  private Viewer viewer = new Viewer( "admin", List.of( "Administrator" ), a -> null );
+  /** What the stand-in model was told, and whether there is one. */
+  private final AtomicReference<DescriptionModel.Input> told = new AtomicReference<>();
+  private boolean withModel;
+
+  @BeforeClass
+  public static void databaseTypes() throws Exception {
+    PluginRegistry.addPluginType( DatabasePluginType.getInstance() );
+    PluginRegistry.init( true );
+  }
+
+  @Before
+  public void setUp() throws Exception {
+    db = DriverManager.getConnection( "jdbc:hsqldb:mem:assist" + UUID.randomUUID(), "SA", "" );
+    try ( Statement st = db.createStatement() ) {
+      // Steel Wheels' shape: orders with their time ids, customers with their places, products with their lines.
+      st.execute( "CREATE TABLE CUSTOMER_W_TER (CUSTOMERNUMBER INTEGER PRIMARY KEY, CUSTOMERNAME VARCHAR(40), CITY VARCHAR(30), "
+        + "STATE VARCHAR(30), COUNTRY VARCHAR(30), TERRITORY VARCHAR(10))" );
+      st.execute( "CREATE TABLE PRODUCTS (PRODUCTCODE VARCHAR(10) PRIMARY KEY, PRODUCTNAME VARCHAR(40), PRODUCTLINE VARCHAR(20))" );
+      st.execute( "CREATE TABLE ORDERFACT (ORDERNUMBER INTEGER, CUSTOMERNUMBER INTEGER, PRODUCTCODE VARCHAR(10), QUANTITYORDERED INTEGER, "
+        + "PRICEEACH DECIMAL(10,2), TOTALPRICE DECIMAL(10,2), STATUS VARCHAR(15), YEAR_ID INTEGER, QTR_ID INTEGER, MONTH_ID INTEGER, "
+        + "FOREIGN KEY (CUSTOMERNUMBER) REFERENCES CUSTOMER_W_TER (CUSTOMERNUMBER), FOREIGN KEY (PRODUCTCODE) REFERENCES PRODUCTS (PRODUCTCODE))" );
+      st.execute( "INSERT INTO CUSTOMER_W_TER VALUES (1, 'Atelier', 'Nantes', NULL, 'France', 'EMEA'), (2, 'Signal', 'NYC', 'NY', 'USA', 'NA')" );
+      st.execute( "INSERT INTO PRODUCTS VALUES ('S10', 'Mustang', 'Classic Cars'), ('S24', 'Spitfire', 'Planes')" );
+      st.execute( "INSERT INTO ORDERFACT VALUES (10, 1, 'S10', 30, 95.70, 2871.00, 'Shipped', 2004, 1, 2), "
+        + "(11, 2, 'S24', 34, 81.35, 2765.90, 'Shipped', 2004, 2, 5), (12, 2, 'S10', 41, 94.74, 3884.34, 'On Hold', 2005, 1, 1)" );
+    }
+    TablesSourceAdapter tables = new TablesSourceAdapter( TestConnections.pooled( db, "SampleData" ), SourceLimits.standard() );
+    published = new InMemoryModelPublisher();
+    service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
+      @Override
+      public boolean canView() {
+        return true;
+      }
+
+      @Override
+      public boolean canManage() {
+        return true;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return admin;
+      }
+
+      @Override
+      public Viewer viewer() {
+        return viewer;
+      }
+    }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ),
+      new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( published ).withConnections( TestConnections.pooled( db, "SampleData" ) )
+        .withAssistant( settings ).withModels( s -> !withModel ? null : input -> {
+          told.set( input );
+          return new DescriptionModel.Output( "Orders of model cars and planes, by customer, product and time.",
+            List.of( new DescriptionModel.Described( "status", "Where the order stands: shipped, on hold, cancelled." ),
+              new DescriptionModel.Described( "nope", "Not a column" ) ),
+            List.of( new DescriptionModel.Described( "Totalprice", "What customers paid, summed." ) ) );
+        } ) );
+  }
+
+  @After
+  public void tearDown() throws Exception {
+    try ( Statement st = db.createStatement() ) {
+      st.execute( "SHUTDOWN" );
+    }
+  }
+
+  private static String col( String name, String table, String source, String type ) {
+    return "{\"name\":\"" + name + "\",\"table\":\"" + table + "\",\"sourceName\":\"" + source + "\",\"type\":\"" + type + "\"}";
+  }
+
+  /** The three tables, every column kept, no joins and no model yet: what a new dataset looks like. */
+  private DatasetDefinition orders() {
+    return json.read( "{\"schemaVersion\":1,\"id\":\"orders\",\"name\":\"Orders\",\"source\":{\"type\":\"TABLES\",\"connection\":\"SampleData\","
+      + "\"tables\":[\"ORDERFACT\",\"CUSTOMER_W_TER\",\"PRODUCTS\"]},\"columns\":["
+      + String.join( ",", col( "ordernumber", "ORDERFACT", "ORDERNUMBER", "INTEGER" ), col( "quantity", "ORDERFACT", "QUANTITYORDERED", "INTEGER" ),
+      col( "priceeach", "ORDERFACT", "PRICEEACH", "DECIMAL" ), col( "totalprice", "ORDERFACT", "TOTALPRICE", "DECIMAL" ),
+      col( "status", "ORDERFACT", "STATUS", "STRING" ), col( "year", "ORDERFACT", "YEAR_ID", "INTEGER" ), col( "quarter", "ORDERFACT", "QTR_ID", "INTEGER" ),
+      col( "month", "ORDERFACT", "MONTH_ID", "INTEGER" ), col( "customer", "CUSTOMER_W_TER", "CUSTOMERNAME", "STRING" ),
+      col( "city", "CUSTOMER_W_TER", "CITY", "STRING" ), col( "state", "CUSTOMER_W_TER", "STATE", "STRING" ),
+      col( "country", "CUSTOMER_W_TER", "COUNTRY", "STRING" ), col( "territory", "CUSTOMER_W_TER", "TERRITORY", "STRING" ),
+      col( "productline", "PRODUCTS", "PRODUCTLINE", "STRING" ) ) + "]}" );
+  }
+
+  /** Accepts a suggestion, as the console does. */
+  private static void accept( DatasetDefinition d, Suggestion s ) {
+    JsonNode c = s.getChange();
+    DatasetJson j = new DatasetJson();
+    if ( d.getModel() == null ) {
+      d.setModel( new DatasetDefinition.Model() );
+    }
+    switch ( s.getKind() ) {
+      case MEASURE:
+        d.getModel().getMeasures().add( j.read( "{\"schemaVersion\":1,\"name\":\"x\",\"model\":{\"measures\":[" + c.get( "measure" ) + "]}}" )
+          .getModel().getMeasures().get( 0 ) );
+        break;
+      case HIERARCHY:
+        d.getModel().getDimensions().add( j.read( "{\"schemaVersion\":1,\"name\":\"x\",\"model\":{\"dimensions\":[" + c.get( "dimension" ) + "]}}" )
+          .getModel().getDimensions().get( 0 ) );
+        break;
+      case JOIN:
+        d.getRelationships().add( j.read( "{\"schemaVersion\":1,\"name\":\"x\",\"relationships\":[" + c.get( "relationship" ) + "]}" )
+          .getRelationships().get( 0 ) );
+        break;
+      default:
+        break;
+    }
+  }
+
+  @Test
+  public void onSteelWheelsAcceptingTheSuggestionsGivesAModelThatPublishes() {
+    service.create( orders() );
+    DatasetService.Suggestions s = service.suggestions( "orders", null );
+    assertEquals( AssistantSettings.Provider.NONE, s.getProvider() );
+    assertFalse( "nothing leaves the server without a model", s.isSentData() );
+    List<String> titles = s.getSuggestions().stream().map( Suggestion::getTitle ).collect( Collectors.toList() );
+    assertTrue( titles.toString(), titles.containsAll( List.of(
+      "Measure Quantityordered (sum of Quantityordered)", "Measure Priceeach (average of Priceeach)", "Measure Totalprice (sum of Totalprice)",
+      "Time dimension Time: Year › Quarter › Month", "Dimension Geography: Territory › Country › State › City",
+      "Dimension Status", "Dimension Customername", "Dimension Productline",
+      "Join ORDERFACT to CUSTOMER_W_TER on CUSTOMERNUMBER", "Join ORDERFACT to PRODUCTS on PRODUCTCODE" ) ) );
+    // Identifiers aren't totals.
+    assertTrue( titles.toString(), titles.stream().noneMatch( t -> t.contains( "Ordernumber" ) ) );
+
+    // Accept them all: a valid model, published as is.
+    DatasetDefinition d = service.get( "orders" ).getDefinition();
+    s.getSuggestions().forEach( x -> accept( d, x ) );
+    assertEquals( List.of(), new DatasetValidator().validate( d ) );
+    service.update( "orders", d, service.get( "orders" ).getVersion() );
+    DatasetService.Published p = service.publish( "orders", service.get( "orders" ).getVersion() );
+    assertTrue( p.isAnalysis() );
+    assertNotNull( published.catalogs.get( "Orders" ) );
+    assertTrue( published.catalogs.get( "Orders" ), published.catalogs.get( "Orders" ).contains( "type=\"TimeDimension\"" ) );
+
+    // With the model accepted, nothing more to suggest for it.
+    List<String> again = service.suggestions( "orders", null ).getSuggestions().stream().map( Suggestion::getTitle ).collect( Collectors.toList() );
+    assertEquals( List.of(), again );
+  }
+
+  @Test
+  public void turnedOffTheAssistantIsGoneFromTheApi() {
+    service.create( orders() );
+    AssistantSettings off = new AssistantSettings();
+    off.setEnabled( false );
+    service.setAssistantSettings( off );
+    assertFalse( service.assistantSettings().isEnabled() );
+    try {
+      service.suggestions( "orders", null );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.NOT_FOUND, e.getCode() );
+    }
+  }
+
+  @Test
+  public void onlyAdministratorsChangeItAndTheKeyIsNeverShown() throws Exception {
+    AssistantSettings claude = new AssistantSettings();
+    claude.setProvider( AssistantSettings.Provider.CLAUDE );
+    claude.setApiKey( "sk-ant-secret" );
+    AssistantSettings.View view = service.setAssistantSettings( claude );
+    assertTrue( view.isApiKeySet() );
+    assertTrue( view.isSendsData() );
+    assertEquals( AssistantSettings.DEFAULT_CLAUDE_MODEL, view.getModel() );
+    assertFalse( mapper.writeValueAsString( view ), mapper.writeValueAsString( view ).contains( "sk-ant-secret" ) );
+    // A key left out keeps the saved one; an empty one removes it.
+    AssistantSettings again = new AssistantSettings();
+    again.setProvider( AssistantSettings.Provider.CLAUDE );
+    assertTrue( service.setAssistantSettings( again ).isApiKeySet() );
+    again.setApiKey( "" );
+    assertFalse( service.setAssistantSettings( again ).isApiKeySet() );
+    AssistantSettings onPrem = new AssistantSettings();
+    onPrem.setProvider( AssistantSettings.Provider.ON_PREM );
+    onPrem.setEndpoint( "llm.internal" );
+    try {
+      service.setAssistantSettings( onPrem );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( "endpoint", e.getPath() );
+    }
+    admin = false;
+    try {
+      service.setAssistantSettings( new AssistantSettings() );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  @Test
+  public void aModelDescribesFromWhatTheCallerMaySee() {
+    DatasetDefinition d = orders();
+    // Only Atelier's rows for this person.
+    d.setRelationships( new ArrayList<>( json.read( "{\"schemaVersion\":1,\"name\":\"x\",\"relationships\":[{\"fromTable\":\"ORDERFACT\","
+      + "\"fromColumn\":\"CUSTOMERNUMBER\",\"toTable\":\"CUSTOMER_W_TER\",\"toColumn\":\"CUSTOMERNUMBER\",\"joinType\":\"INNER\","
+      + "\"cardinality\":\"MANY_TO_ONE\"},{\"fromTable\":\"ORDERFACT\",\"fromColumn\":\"PRODUCTCODE\",\"toTable\":\"PRODUCTS\","
+      + "\"toColumn\":\"PRODUCTCODE\",\"joinType\":\"INNER\",\"cardinality\":\"MANY_TO_ONE\"}]}" ).getRelationships() ) );
+    d.setSecurity( json.read( "{\"schemaVersion\":1,\"name\":\"x\",\"security\":{\"rules\":[{\"role\":\"France\",\"column\":\"country\","
+      + "\"values\":[\"France\"]}]}}" ).getSecurity() );
+    service.create( d );
+    viewer = new Viewer( "pat", List.of( "France" ), a -> null );
+    withModel = true;
+    AssistantSettings onPrem = new AssistantSettings();
+    onPrem.setProvider( AssistantSettings.Provider.ON_PREM );
+    onPrem.setEndpoint( "http://llm.internal/v1" );
+    service.setAssistantSettings( onPrem );
+
+    DatasetService.Suggestions s = service.suggestions( "orders", null );
+    assertEquals( AssistantSettings.Provider.ON_PREM, s.getProvider() );
+    assertFalse( "an endpoint on the customer's network", s.isSentData() );
+    assertEquals( "Orders of model cars and planes, by customer, product and time.", s.getExplanation() );
+    List<String> described = s.getSuggestions().stream().filter( x -> x.getKind() == Suggestion.Kind.DESCRIPTION )
+      .map( x -> x.getChange().toString() ).collect( Collectors.toList() );
+    // A name the model made up is dropped.
+    assertEquals( List.of( "{\"column\":\"status\",\"description\":\"Where the order stands: shipped, on hold, cancelled.\"}",
+      "{\"measure\":\"Totalprice\",\"description\":\"What customers paid, summed.\"}" ), described );
+
+    DescriptionModel.Input in = told.get();
+    DescriptionModel.ColumnFacts customer = in.columns().stream().filter( c -> c.name().equals( "customer" ) ).findFirst().get();
+    assertEquals( "only the rows the person may see", List.of( "Atelier" ), customer.examples() );
+    assertNull( "raw statistics aren't sent for a dataset with row rules", customer.distinct() );
+  }
+
+  @Test
+  public void theOnPremEndpointIsAnOpenAiCompatibleChat() throws Exception {
+    HttpServer server = HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
+    AtomicReference<String> asked = new AtomicReference<>();
+    server.createContext( "/v1/chat/completions", ex -> {
+      asked.set( new String( ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8 ) );
+      byte[] answer = ( "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+        + mapper.writeValueAsString( "{\"explanation\":\"Sales.\",\"columns\":[{\"name\":\"status\",\"description\":\"Order state\"}],"
+        + "\"measures\":[],\"extra\":1}" ) + "}}]}" ).getBytes( StandardCharsets.UTF_8 );
+      ex.sendResponseHeaders( 200, answer.length );
+      ex.getResponseBody().write( answer );
+      ex.close();
+    } );
+    server.start();
+    try {
+      DescriptionModel model = new OnPremDescriptionModel( "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/", "llama3", null );
+      DescriptionModel.Output out = model.describe( new DescriptionModel.Input( "Orders", null, List.of(), List.of(), List.of() ) );
+      assertEquals( "Sales.", out.explanation() );
+      assertEquals( "Order state", out.columns().get( 0 ).description() );
+      JsonNode request = mapper.readTree( asked.get() );
+      assertEquals( "llama3", request.get( "model" ).asText() );
+      assertEquals( "json_object", request.get( "response_format" ).get( "type" ).asText() );
+    } finally {
+      server.stop( 0 );
+    }
+  }
+
+  @Test
+  public void theClaudeClientBuildsOnThePlatformsJackson() {
+    // The SDK checks its Jackson at build time: the platform's 2.18 must do.
+    assertNotNull( new ClaudeDescriptionModel( "sk-ant-test", null ) );
+  }
+}
