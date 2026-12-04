@@ -243,6 +243,21 @@ public final class SourceAdapters {
     if ( f == null || f.isFolder() ) {
       throw new java.io.IOException( "No transformation you can open is at " + path );
     }
+    // A transformation is kept as repository nodes, not bytes: PDI's converter for its extension gives its XML back.
+    String name = f.getName();
+    String ext = name.contains( "." ) ? name.substring( name.lastIndexOf( '.' ) + 1 ).toLowerCase( java.util.Locale.ROOT ) : "";
+    org.pentaho.platform.api.repository2.unified.IRepositoryContentConverterHandler handler =
+      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.repository2.unified.IRepositoryContentConverterHandler.class );
+    org.pentaho.platform.api.repository2.unified.Converter converter = handler == null ? null : handler.getConverter( ext );
+    if ( converter != null ) {
+      try ( java.io.InputStream in = converter.convert( f.getId() ) ) {
+        if ( in != null ) {
+          return in.readAllBytes();
+        }
+      } catch ( RuntimeException e ) {
+        throw new java.io.IOException( "The transformation at " + path + " couldn't be read: " + e.getMessage(), e );
+      }
+    }
     try ( java.io.InputStream in = repo.getDataForRead( f.getId(),
       org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData.class ).getInputStream() ) {
       return in.readAllBytes();
