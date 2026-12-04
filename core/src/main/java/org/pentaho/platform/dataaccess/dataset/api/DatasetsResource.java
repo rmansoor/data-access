@@ -37,6 +37,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetFormatException;
 import org.pentaho.platform.dataaccess.dataset.DatasetJson;
 import org.pentaho.platform.dataaccess.dataset.DatasetProblem;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
+import org.pentaho.platform.dataaccess.dataset.service.RunLogs;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetRefresh;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
@@ -597,6 +598,19 @@ public class DatasetsResource {
       DatasetService.Pulled p = s.pull( id, expected( s, id, ifMatch ), onlyNew );
       return Response.ok( mapper.writeValueAsString( java.util.Map.of( "file", p.getFile(), "unchanged", p.isUnchanged() ) ) )
         .tag( etag( p.dataset ) ).build();
+    } );
+  }
+
+  /** A transformation dataset's run log (CWBA-78), as text: GET {id}/runlogs/{logId}, linked from its refreshes. */
+  @GET
+  @Path( "{id}/runlogs/{logId}" )
+  @Produces( { MediaType.TEXT_PLAIN, MediaType.APPLICATION_JSON } )
+  public Response runLog( @PathParam( "id" ) String id, @PathParam( "logId" ) String logId ) {
+    return handle( () -> {
+      RunLogs.RunLog log = service.get().runLog( id, logId );
+      String head = "Transformation " + log.transformation + ", run " + log.at + ": " + ( log.ok ? "succeeded" : "failed" ) + ", " + log.rows
+        + " rows\n\n";
+      return Response.ok( head + ( log.log == null ? "" : log.log ), MediaType.TEXT_PLAIN_TYPE.withCharset( "UTF-8" ) ).build();
     } );
   }
 

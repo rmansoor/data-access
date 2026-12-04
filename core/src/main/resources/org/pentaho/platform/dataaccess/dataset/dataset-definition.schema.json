@@ -70,12 +70,15 @@
             "pattern": { "type": "string", "description": "File names to consider, such as orders-*.csv; the newest is read" },
             "apiConnection": { "type": "string", "minLength": 1, "description": "A named API connection: base URL and headers" },
             "url": { "type": "string", "description": "Path and query under the API connection's base URL" },
+            "transformation": { "type": "string", "minLength": 1, "description": "A PDI transformation's repository path (CWBA-78); each load runs it" },
+            "step": { "type": "string", "description": "The transformation's step whose rows the dataset reads" },
+            "parameters": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values for the transformation's parameters" },
             "onlyNew": { "type": "boolean", "description": "Scheduled reloads load only when a newer file arrived" },
             "lastFile": {
               "type": "object",
               "additionalProperties": false,
               "description": "The file the last fetch read; set by the server",
-              "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" }, "fetchedAt": { "type": "string" } }
+              "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" }, "fetchedAt": { "type": "string" }, "rows": { "type": "integer" }, "runLog": { "type": "string" } }
             }
           }
         },

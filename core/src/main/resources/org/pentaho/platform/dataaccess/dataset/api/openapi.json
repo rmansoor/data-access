@@ -632,13 +632,42 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/runlogs/{logId}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "logId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetRunLog",
+        "summary": "A transformation dataset's run log",
+        "description": "CWBA-78. The PDI log of one run of the dataset's transformation, as text; each refresh of such a dataset names its run log (`runLog`). The last 20 are kept.",
+        "responses": {
+          "200": { "description": "The log", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/transformation": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "describeTransformation",
+        "summary": "A PDI transformation's steps and parameters",
+        "description": "CWBA-78. For a dataset fed by a transformation: its steps (one is the dataset's rows) and its parameters with their defaults. Read as the caller.",
+        "parameters": [{ "name": "path", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Such as /public/etl/orders.ktr" }],
+        "responses": {
+          "200": { "description": "The transformation", "content": { "application/json": { "schema": { "type": "object", "properties": { "steps": { "type": "array", "items": { "type": "string" } }, "parameters": { "type": "object", "additionalProperties": { "type": ["string", "null"] } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/pull": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
         "tags": ["Datasets"],
         "operationId": "pullDatasetFile",
         "summary": "Fetch a remote file dataset's file now",
-        "description": "CWBA-77. For a FILE dataset with `source.file.remote`: the newest file matching its pattern in its folder of a PDI VFS connection, or what its path answers on a named API connection. It is stored as an upload would be and becomes the dataset's file (the version changes); load it afterwards. Scheduled reloads fetch first; with `onlyNew`, a file no newer than the last is left alone.",
+        "description": "CWBA-77/78. For a FILE dataset with `source.file.remote`: the newest file matching its pattern in its folder of a PDI VFS connection, what its path answers on a named API connection, or the rows a PDI transformation's step writes (it is run now; its log is kept). It is stored as an upload would be and becomes the dataset's file (the version changes); load it afterwards. Scheduled reloads fetch first; with `onlyNew`, a file no newer than the last is left alone.",
         "parameters": [
           { "$ref": "#/components/parameters/IfMatch" },
           { "name": "onlyNew", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }
@@ -1001,6 +1030,7 @@
           "mode": { "type": "string", "enum": ["LOAD", "REPLACE", "APPEND"] },
           "trigger": { "type": "string", "enum": ["USER", "SCHEDULE"] },
           "user": { "type": "string" },
+          "runLog": { "type": "string", "description": "A transformation dataset (CWBA-78): its run's log, GET datasets/{id}/runlogs/{runLog}" },
           "file": { "type": "string", "description": "The new file's name (REPLACE, APPEND)" },
           "started": { "type": "string", "format": "date-time" },
           "finished": { "type": "string", "format": "date-time" },

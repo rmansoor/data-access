@@ -275,6 +275,11 @@ public class DatasetService {
     } catch ( RuntimeException e ) {
       LOG.warn( "Dataset " + id + " was deleted but its refresh history could not be", e );
     }
+    try {
+      sources.runLogs().deleteAll( id );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + id + " was deleted but its run logs could not be", e );
+    }
     if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
         sources.publisher().unpublish( PublishedIds.of( d ) );
@@ -398,6 +403,53 @@ public class DatasetService {
     public boolean isUnchanged() {
       return unchanged;
     }
+  }
+
+  /** A transformation that ran and failed: its run log's id. */
+  static final class RunFailed extends DatasetApiException {
+    final String runLog;
+
+    RunFailed( String message, String runLog ) {
+      super( Code.SOURCE_FAILED, "source.file.remote.transformation", message, null, null );
+      this.runLog = runLog;
+    }
+  }
+
+  /** The end of a run's log, to say why it failed. */
+  private static String lastLines( String log ) {
+    if ( log == null || log.isBlank() ) {
+      return "";
+    }
+    String[] lines = log.strip().split( "\\R" );
+    StringBuilder b = new StringBuilder( "\n" );
+    for ( int i = Math.max( 0, lines.length - 5 ); i < lines.length; i++ ) {
+      b.append( lines[ i ] ).append( '\n' );
+    }
+    return b.toString().stripTrailing();
+  }
+
+  /** A transformation's steps and parameters (with defaults), to choose the output step; as the caller reads it. */
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Described describeTransformation( String path ) {
+    requireManage();
+    if ( path == null || !path.trim().startsWith( "/" ) || !path.trim().toLowerCase( Locale.ROOT ).endsWith( ".ktr" ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "path", "Give a transformation's repository path, such as /public/etl/orders.ktr",
+        null, null );
+    }
+    try {
+      return sources.transformations().describe( sources.repositoryFiles().read( path.trim() ) );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "path", e.getMessage(), null, e );
+    }
+  }
+
+  /** One of a transformation dataset's run logs (CWBA-78). */
+  public RunLogs.RunLog runLog( String id, String logId ) {
+    requireView();
+    requireValidId( id, "" );
+    readable( id );
+    return sources.runLogs().get( id, logId )
+      .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No run log " + logId + " for this dataset (the last " + RunLogs.KEEP
+        + " are kept)" ) );
   }
 
   /** The VFS connections a remote file dataset may read from: names and types, no settings. */
@@ -543,7 +595,48 @@ public class DatasetService {
     DatasetDefinition.RemoteFile meta;
     String now = java.time.Instant.now().toString();
     try {
-      if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
+      if ( r.getTransformation() != null && !r.getTransformation().isBlank() ) {
+        // A PDI transformation (CWBA-78): run now, its step's rows written as CSV, its log kept.
+        String ktrPath = r.getTransformation().trim();
+        byte[] ktr = sources.repositoryFiles().read( ktrPath );
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile( "dataset-run-", ".csv" );
+        try {
+          org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Result res;
+          try ( java.io.OutputStream out = java.nio.file.Files.newOutputStream( tmp ) ) {
+            res = sources.transformations().run( ktr, r.getStep(), r.getParameters(), out );
+          }
+          RunLogs.RunLog log = new RunLogs.RunLog();
+          log.id = java.util.UUID.randomUUID().toString();
+          log.at = now;
+          log.transformation = ktrPath;
+          log.ok = res.ok;
+          log.rows = res.rows;
+          log.log = res.log;
+          try {
+            sources.runLogs().add( id, log );
+          } catch ( RuntimeException e ) {
+            LOG.warn( "The run log of dataset " + id + " couldn't be kept", e );
+          }
+          if ( !res.ok ) {
+            throw new RunFailed( "The transformation " + ktrPath + " failed: " + res.error + lastLines( res.log ), log.id );
+          }
+          String base = ktrPath.substring( ktrPath.lastIndexOf( '/' ) + 1 ).replaceAll( "(?i)\\.ktr$", "" );
+          name = base + ".csv";
+          meta = new DatasetDefinition.RemoteFile( ktrPath, now, java.nio.file.Files.size( tmp ), now );
+          meta.setRows( res.rows );
+          meta.setRunLog( log.id );
+          try ( java.io.InputStream in = java.nio.file.Files.newInputStream( tmp ) ) {
+            stored = files.store( id, name, in );
+          }
+          // Written by the runner: a header, commas, double quotes.
+          file.setHeaderRow( true );
+          file.setDelimiter( "," );
+          file.setEnclosure( "\"" );
+          file.setEncoding( "UTF-8" );
+        } finally {
+          java.nio.file.Files.deleteIfExists( tmp );
+        }
+      } else if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
         List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found =
           sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
         if ( found.isEmpty() ) {
@@ -1823,7 +1916,31 @@ public class DatasetService {
     FileSource f = current.getDefinition().getSource() == null ? null : current.getDefinition().getSource().getFile();
     if ( f != null && f.getRemote() != null ) {
       // A remote file is fetched first; with onlyNew, a reload with no newer file does nothing (reload on arrival).
-      Pulled pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
+      Pulled pulled;
+      String started = java.time.Instant.now().toString();
+      try {
+        pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
+      } catch ( RuntimeException e ) {
+        // A source that couldn't be fetched (a transformation that failed) is a failed refresh: the dataset warns of it.
+        DatasetRefresh failed = new DatasetRefresh();
+        failed.setId( java.util.UUID.randomUUID().toString() );
+        failed.setMode( DatasetRefresh.Mode.LOAD );
+        failed.setTrigger( trigger );
+        failed.setUser( currentUser.get() );
+        failed.setStarted( started );
+        failed.setFinished( java.time.Instant.now().toString() );
+        failed.setState( DatasetRefresh.State.FAILED );
+        failed.setError( e.getMessage() );
+        if ( e instanceof RunFailed ) {
+          failed.setRunLog( ( (RunFailed) e ).runLog );
+        }
+        try {
+          sources.history().add( id, failed );
+        } catch ( RuntimeException h ) {
+          LOG.warn( "Could not record the failed load of dataset " + id, h );
+        }
+        throw e;
+      }
       if ( pulled.unchanged ) {
         LOG.info( "Dataset " + id + ": no newer file than " + f.getRemote().getLastFile().getName() + ", so not reloaded" );
         return null;
@@ -2038,6 +2155,10 @@ public class DatasetService {
     record.setUser( currentUser.get() );
     record.setFile( load.newFile == null ? null : load.newFile.getOriginalName() );
     record.setStarted( java.time.Instant.now().toString() );
+    FileSource loaded = load.definition.getSource() == null ? null : load.definition.getSource().getFile();
+    if ( loaded != null && loaded.getRemote() != null && loaded.getRemote().getTransformation() != null && loaded.getRemote().getLastFile() != null ) {
+      record.setRunLog( loaded.getRemote().getLastFile().getRunLog() );
+    }
     try {
       DatasetDefinition d = load.definition;
       Source source = d.getSource();

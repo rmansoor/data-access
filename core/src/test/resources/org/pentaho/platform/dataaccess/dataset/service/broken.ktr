@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<transformation>
+  <info>
+    <name>broken</name>
+    <parameters>
+      <parameter><name>TAG</name><default_value>none</default_value><description/></parameter>
+    </parameters>
+  </info>
+  <order>
+    <hop><from>Rows</from><to>Param</to><enabled>Y</enabled></hop>
+    <hop><from>Param</from><to>Out</to><enabled>Y</enabled></hop>
+  </order>
+  <step>
+    <name>Rows</name>
+    <type>DataGrid</type>
+    <distribute>Y</distribute>
+    <copies>1</copies>
+    <fields>
+      <field><name>region</name><type>String</type><format/><currency/><decimal/><group/><length>-1</length><precision>-1</precision><set_empty_string>N</set_empty_string></field>
+      <field><name>amount</name><type>Number</type><format/><currency/><decimal>.</decimal><group/><length>-1</length><precision>-1</precision><set_empty_string>N</set_empty_string></field>
+      <field><name>day</name><type>Date</type><format>yyyy-MM-dd</format><currency/><decimal/><group/><length>-1</length><precision>-1</precision><set_empty_string>N</set_empty_string></field>
+    </fields>
+    <data>
+      <line><item>EMEA</item><item>10.5</item><item>2026-12-01</item></line>
+      <line><item>NA, East</item><item>20</item><item>2026-12-02</item></line>
+      <line><item>APAC</item><item>30.25</item><item>2026-12-03</item></line>
+    </data>
+  </step>
+  <step>
+    <name>Param</name>
+    <type>GetVariable</type>
+    <distribute>Y</distribute>
+    <copies>1</copies>
+    <fields>
+      <field><name>tag</name><variable>${TAG}</variable><type>String</type><format/><currency/><decimal/><group/><length>-1</length><precision>-1</precision><trim_type>none</trim_type></field>
+    </fields>
+  </step>
+  <step>
+    <name>Out</name>
+    <type>Abort</type><row_threshold>0</row_threshold><message>Bad data</message><always_log_rows>Y</always_log_rows>
+    <distribute>Y</distribute>
+    <copies>1</copies>
+  </step>
+</transformation>
