@@ -224,10 +224,34 @@ public class DatasetService {
   }
 
   public void delete( String id, String expectedVersion ) {
+    delete( id, expectedVersion, true );
+  }
+
+  /**
+   * Deletes the dataset. Unless {@code confirmed}, refused (409, IN_USE) when reports use what it published: the
+   * repository is scanned for changes first, and the refusal lists the reports in its problems.
+   */
+  public void delete( String id, String expectedVersion, boolean confirmed ) {
     requireManage();
     requireValidId( id, "" );
     requireVersion( expectedVersion );
     DatasetDefinition d = writable( id ).getDefinition();
+    if ( !confirmed && PublishedIds.published( d ) ) {
+      refreshLineageQuietly();
+      Downstream used = downstream( d );
+      if ( !used.reports.isEmpty() || used.hidden > 0 ) {
+        List<DatasetProblem> problems = new ArrayList<>();
+        used.reports.forEach( r -> problems.add( new DatasetProblem( r.getPath(), r.getVia() == null ? "uses this dataset"
+          : "shows " + r.getVia() + ", which uses this dataset" ) ) );
+        if ( used.hidden > 0 ) {
+          problems.add( new DatasetProblem( "", used.hidden + ( used.hidden == 1 ? " report you can't open uses" : " reports you can't open use" )
+            + " this dataset" ) );
+        }
+        int n = used.reports.size() + used.hidden;
+        throw new DatasetApiException( Code.IN_USE, "", n + ( n == 1 ? " report uses" : " reports use" ) + " this dataset; they stop "
+          + "working when it is deleted. Confirm to delete it anyway.", problems, null );
+      }
+    }
     store.delete( id, expectedVersion );
     String staged = stagedTable( d );
     if ( staged != null && sources.canStage() ) {
@@ -350,6 +374,243 @@ public class DatasetService {
     warnings.addAll( joinWarnings( d ) );
     recordVersion( stored.getDefinition(), note, restoredFrom, warnings );
     return new Published( stored, ids, g.getMondrianSchema() != null, warnings );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Lineage (CWBA-80)
+
+  /** What feeds a dataset. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY )
+  public static final class Upstream {
+    public SourceType type;
+    public String connection;
+    public List<String> tables;
+    public String sql;
+    /** A file dataset: the uploaded file's name, and the table it is loaded into. */
+    public String file;
+    public String stagingTable;
+    /** Its scheduled reload (cron), if any. */
+    public String schedule;
+    /** The Data Source Wizard source it was upgraded from. */
+    public String upgradedFrom;
+  }
+
+  /** A dataset's lineage: what feeds it, and the reports that use what it published. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "upstream", "published", "domainId", "catalogName", "downstream", "hidden",
+    "scannedAt", "scanned", "scanMillis" } )
+  public static final class LineageView {
+    public Upstream upstream;
+    public boolean published;
+    public String domainId;
+    public String catalogName;
+    public List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> downstream;
+    /** Reports the caller may not open that use it too: counted, not named. */
+    public int hidden;
+    public String scannedAt;
+    public Integer scanned;
+    public Long scanMillis;
+  }
+
+  private static final class Downstream {
+    final List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> reports;
+    final int hidden;
+
+    Downstream( List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> reports, int hidden ) {
+      this.reports = reports;
+      this.hidden = hidden;
+    }
+  }
+
+  /** The reports using what the dataset published that the caller may open, and how many others. */
+  private Downstream downstream( DatasetDefinition d ) {
+    if ( !PublishedIds.published( d ) ) {
+      return new Downstream( List.of(), 0 );
+    }
+    PublishedIds ids = PublishedIds.of( d );
+    org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage = sources.lineage();
+    List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> visible = new ArrayList<>();
+    int hidden = 0;
+    for ( org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report r : lineage.downstream( ids.getDomainId(), ids.getCatalogName() ) ) {
+      if ( lineage.visible( r.getPath() ) ) {
+        visible.add( r );
+      } else {
+        hidden++;
+      }
+    }
+    return new Downstream( visible, hidden );
+  }
+
+  private void refreshLineageQuietly() {
+    try {
+      sources.lineage().refresh();
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The lineage scan failed; what reports use is as of the last scan", e );
+    }
+  }
+
+  /**
+   * What feeds the dataset and which reports use it (CWBA-80). From the lineage index (scanned nightly); with
+   * {@code refresh}, the repository is scanned for changes first.
+   */
+  public LineageView lineage( String id, boolean refresh ) {
+    requireView();
+    requireValidId( id, "" );
+    DatasetDefinition d = readable( id ).getDefinition();
+    if ( refresh ) {
+      refreshLineageQuietly();
+    }
+    LineageView v = new LineageView();
+    Upstream u = new Upstream();
+    if ( d.getSource() != null ) {
+      u.type = d.getSource().getType();
+      u.connection = d.getSource().getConnection();
+      u.tables = d.getSource().getTables() == null || d.getSource().getTables().isEmpty() ? null : d.getSource().getTables();
+      u.sql = d.getSource().getSql();
+      if ( d.getSource().getFile() != null ) {
+        u.file = d.getSource().getFile().getOriginalName() != null ? d.getSource().getFile().getOriginalName() : d.getSource().getFile().getPath();
+        u.stagingTable = d.getSource().getFile().getStagingTable();
+      }
+    }
+    try {
+      sources.schedules().get( id ).ifPresent( sch -> u.schedule = sch.getCron() );
+    } catch ( RuntimeException e ) {
+      // No scheduler: no schedule shown.
+    }
+    if ( d.getLegacy() != null ) {
+      u.upgradedFrom = d.getLegacy().getUpgradedFrom();
+    }
+    v.upstream = u;
+    v.published = PublishedIds.published( d );
+    if ( v.published ) {
+      PublishedIds ids = PublishedIds.of( d );
+      v.domainId = ids.getDomainId();
+      v.catalogName = ids.getCatalogName();
+    }
+    Downstream used = downstream( d );
+    v.downstream = used.reports;
+    v.hidden = used.hidden;
+    org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex index = sources.lineage().index();
+    v.scannedAt = index.getScannedAt();
+    if ( index.getScannedAt() != null ) {
+      v.scanned = index.getScanned();
+      v.scanMillis = index.getScanMillis();
+    }
+    return v;
+  }
+
+  /** Scans the repository's reports for changes now; for those who manage datasets. */
+  public org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex scanLineage() {
+    requireManage();
+    org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex index = sources.lineage().refresh();
+    // The summary, not every file.
+    index.setFiles( java.util.Map.of() );
+    index.setSeen( java.util.Map.of() );
+    return index;
+  }
+
+  /** A report an edit breaks, and the names it reads that the edit removes. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "path", "title", "type", "via", "missing" } )
+  public static final class Affected {
+    public String path;
+    public String title;
+    public String type;
+    public String via;
+    public List<String> missing;
+  }
+
+  /** What publishing a changed definition would break. */
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "removed", "affected", "hidden" } )
+  public static final class Impact {
+    /** Names reports could use that publishing the change would remove. */
+    public List<String> removed = new ArrayList<>();
+    public List<Affected> affected = new ArrayList<>();
+    /** Reports the caller may not open that it breaks too. */
+    public int hidden;
+  }
+
+  /**
+   * Which reports publishing {@code draft} would break (CWBA-80): the names they read (logical columns, cube members)
+   * that the published version has and the draft doesn't. Empty for a dataset never published.
+   */
+  public Impact impact( String id, DatasetDefinition draft ) {
+    requireManage();
+    requireValidId( id, "" );
+    DatasetDefinition stored = writable( id ).getDefinition();
+    Impact impact = new Impact();
+    if ( !PublishedIds.published( stored ) ) {
+      return impact;
+    }
+    // What reports read now: the last published version (or the stored definition, published before versions were kept).
+    DatasetDefinition published = stored;
+    List<DatasetVersion> versions = sources.versions().list( id );
+    if ( !versions.isEmpty() && versions.get( versions.size() - 1 ).getDefinition() != null ) {
+      published = json.read( versions.get( versions.size() - 1 ).getDefinition().toString() );
+      published.setLegacy( stored.getLegacy() );
+    }
+    DatasetDefinition next = json.read( json.write( draft ) );
+    next.setLegacy( stored.getLegacy() );
+    List<DatasetProblem> problems = validator.validate( next );
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The change can't be checked: " + problems.get( 0 ),
+        problems, null );
+    }
+    java.util.Set<String> before = fields( published );
+    java.util.Set<String> after = fields( next );
+    java.util.Set<String> removed = new java.util.TreeSet<>( before );
+    removed.removeAll( after );
+    impact.removed.addAll( removed );
+    if ( removed.isEmpty() ) {
+      return impact;
+    }
+    Downstream used = downstream( stored );
+    java.util.Map<String, Affected> byPath = new java.util.LinkedHashMap<>();
+    for ( org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report r : used.reports ) {
+      if ( r.getVia() != null ) {
+        continue;
+      }
+      List<String> missing = new ArrayList<>();
+      for ( org.pentaho.platform.dataaccess.dataset.lineage.ReportReference ref : r.getReferences() ) {
+        ref.getFields().stream().filter( removed::contains ).forEach( missing::add );
+        // A cube the change no longer publishes: every Analyzer view on it breaks.
+        if ( ref.getKind() == org.pentaho.platform.dataaccess.dataset.lineage.ReportReference.Kind.CATALOG && ref.getFields().isEmpty()
+          && after.stream().noneMatch( f -> f.startsWith( "[" ) ) && before.stream().anyMatch( f -> f.startsWith( "[" ) ) ) {
+          missing.add( "the cube " + PublishedIds.of( stored ).getCatalogName() );
+        }
+      }
+      if ( !missing.isEmpty() ) {
+        Affected a = new Affected();
+        a.path = r.getPath();
+        a.title = r.getTitle();
+        a.type = r.getType();
+        a.missing = missing;
+        byPath.put( r.getPath(), a );
+      }
+    }
+    // Dashboards that show a broken report break with it.
+    for ( org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report r : used.reports ) {
+      if ( r.getVia() != null && byPath.containsKey( r.getVia() ) ) {
+        Affected a = new Affected();
+        a.path = r.getPath();
+        a.title = r.getTitle();
+        a.type = r.getType();
+        a.via = r.getVia();
+        a.missing = byPath.get( r.getVia() ).missing;
+        byPath.put( r.getPath(), a );
+      }
+    }
+    impact.affected.addAll( byPath.values() );
+    impact.hidden = used.hidden;
+    return impact;
+  }
+
+  /** The names a definition publishes for reports to read. */
+  private java.util.Set<String> fields( DatasetDefinition d ) {
+    ModelPublisher publisher = sources.publisher();
+    String connection = d.getSource().getConnection();
+    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    return org.pentaho.platform.dataaccess.dataset.lineage.PublishedFields.of( generator.generate( d, source, PublishedIds.of( d ) ) );
   }
 
   // ------------------------------------------------------------------------------------------------

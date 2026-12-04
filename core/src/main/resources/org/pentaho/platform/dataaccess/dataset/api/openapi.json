@@ -93,13 +93,17 @@
         "tags": ["Datasets"],
         "operationId": "deleteDataset",
         "summary": "Delete a dataset",
-        "description": "The dataset goes to the repository trash and can be restored from there.",
-        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "description": "The dataset goes to the repository trash and can be restored from there. When reports use what it published (CWBA-80), the repository is scanned for changes and the delete is refused with 409 `in-use`, each report in `problems`, unless `confirm=true`.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false }, "description": "Delete even though reports use it." }
+        ],
         "responses": {
           "204": { "description": "Deleted" },
           "400": { "$ref": "#/components/responses/InvalidDefinition" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Reports use the dataset: confirm to delete it", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "412": { "$ref": "#/components/responses/StaleVersion" },
           "428": { "$ref": "#/components/responses/VersionRequired" },
           "500": { "$ref": "#/components/responses/Internal" }
@@ -628,6 +632,56 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/lineage": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetLineage",
+        "summary": "What feeds the dataset and which reports use it",
+        "description": "CWBA-80. Upstream: the source (connection, tables or SQL, file and staging table), its scheduled reload and the wizard source it came from. Downstream: the .prpt, .prpti, .xanalyzer, .cda, .xdash and Studio (.xview, .xtable, .xboard) files that read the metadata domain or Mondrian catalog the dataset published, and dashboards showing one of those (`via`). From the lineage index, scanned nightly at 02:00 and before a delete; `refresh=true` scans for changed files first. Reports the caller can't open are counted in `hidden`, not named.",
+        "parameters": [{ "name": "refresh", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
+        "responses": {
+          "200": { "description": "The lineage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Lineage" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/impact": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetChangeImpact",
+        "summary": "Which reports a change would break",
+        "description": "CWBA-80. Compares the names the last published version offers reports (logical column ids, cube members such as `[Measures].[Sales]`) with those the changed definition would publish, and lists the reports that read a removed one, with dashboards showing them. Nothing is stored.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["definition"], "properties": { "definition": { "$ref": "#/components/schemas/DatasetDefinition" } } } } }
+        },
+        "responses": {
+          "200": { "description": "The impact", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Impact" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/lineage/scan": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "scanLineage",
+        "summary": "Scan the repository's reports now",
+        "description": "Reads the report files new or changed since the last scan. For those who manage datasets.",
+        "responses": {
+          "200": {
+            "description": "The scan",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "scannedAt": { "type": "string" }, "scanMillis": { "type": "integer" }, "scanned": { "type": "integer" }, "read": { "type": "integer" } } } } }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/suggestions": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
@@ -1113,6 +1167,76 @@
           "millis": { "type": "integer", "description": "How long the preview took on the server" }
         }
       },
+      "Lineage": {
+        "type": "object",
+        "required": ["upstream", "published", "downstream", "hidden"],
+        "properties": {
+          "upstream": {
+            "type": "object",
+            "properties": {
+              "type": { "type": "string", "enum": ["FILE", "SQL", "TABLES"] },
+              "connection": { "type": "string" },
+              "tables": { "type": "array", "items": { "type": "string" } },
+              "sql": { "type": "string" },
+              "file": { "type": "string" },
+              "stagingTable": { "type": "string" },
+              "schedule": { "type": "string", "description": "The reload's cron expression." },
+              "upgradedFrom": { "type": "string" }
+            }
+          },
+          "published": { "type": "boolean" },
+          "domainId": { "type": "string" },
+          "catalogName": { "type": "string" },
+          "downstream": { "type": "array", "items": { "$ref": "#/components/schemas/LineageReport" } },
+          "hidden": { "type": "integer", "description": "Reports the caller can't open that use it too." },
+          "scannedAt": { "type": "string" },
+          "scanned": { "type": "integer" },
+          "scanMillis": { "type": "integer" }
+        }
+      },
+      "LineageReport": {
+        "type": "object",
+        "required": ["path", "title", "type"],
+        "properties": {
+          "path": { "type": "string" },
+          "title": { "type": "string" },
+          "type": { "type": "string", "description": "The file's extension: prpt, prpti, xanalyzer, cda, xdash, xview, xtable, xboard." },
+          "via": { "type": "string", "description": "For a dashboard: the report on it that uses the dataset." },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["DOMAIN", "CATALOG"] },
+                "name": { "type": "string" },
+                "model": { "type": "string" },
+                "fields": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      },
+      "Impact": {
+        "type": "object",
+        "required": ["removed", "affected", "hidden"],
+        "properties": {
+          "removed": { "type": "array", "items": { "type": "string" } },
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" },
+                "title": { "type": "string" },
+                "type": { "type": "string" },
+                "via": { "type": "string" },
+                "missing": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "hidden": { "type": "integer" }
+        }
+      },
       "AssistantSettings": {
         "type": "object",
         "required": ["enabled", "provider", "apiKeySet", "sendsData"],
@@ -1209,7 +1333,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "stale-version", "version-required", "too-large", "unsupported-file", "not-implemented", "internal"]
+            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "in-use", "stale-version", "version-required", "too-large", "unsupported-file", "not-implemented", "internal"]
           },
           "message": { "type": "string" },
           "path": { "type": "string" },

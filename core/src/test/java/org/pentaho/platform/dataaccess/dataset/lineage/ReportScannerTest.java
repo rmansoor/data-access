@@ -1,0 +1,88 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+package org.pentaho.platform.dataaccess.dataset.lineage;
+
+import org.junit.Test;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+/** CWBA-80: what report files read, from the Steel Wheels samples and Studio's JSON. */
+public class ReportScannerTest {
+
+  private static byte[] sample( String name ) throws Exception {
+    try ( InputStream in = ReportScannerTest.class.getResourceAsStream( name ) ) {
+      return in.readAllBytes();
+    }
+  }
+
+  private static String describe( List<ReportReference> refs ) {
+    return refs.stream().map( r -> r.getKind() + " " + r.getName() + ( r.getModel() == null ? "" : "/" + r.getModel() ) + " " + r.getFields() )
+      .collect( Collectors.joining( "; " ) );
+  }
+
+  @Test
+  public void anInteractiveReportReadsItsDomainModelAndColumns() throws Exception {
+    ReportScanner.Found f = ReportScanner.scan( "/public/Product Line Sales.prpti", sample( "product-line-sales.prpti" ) );
+    assertEquals( 1, f.references.size() );
+    ReportReference r = f.references.get( 0 );
+    assertEquals( ReportReference.Kind.DOMAIN, r.getKind() );
+    assertEquals( "steel-wheels/metadata.xmi", r.getName() );
+    assertEquals( "BV_ORDERS", r.getModel() );
+    assertTrue( r.getFields().toString(), r.getFields().containsAll( Set.of( "BC_PRODUCTS_PRODUCTLINE", "BC_CUSTOMER_W_TER_TERRITORY",
+      "BC_ORDERS_ORDERNUMBER", "BC_ORDERDETAILS_TOTAL" ) ) );
+    assertTrue( r.reads( ReportReference.Kind.DOMAIN, "steel-wheels/metadata" ) );
+  }
+
+  @Test
+  public void reportsReadCatalogsAnalyzerItsCubeAndMembers() throws Exception {
+    assertEquals( "CATALOG SteelWheels []", describe( ReportScanner.scan( "/a/Top Customers.prpt", sample( "top-customers.prpt" ) ).references ) );
+    // SQL only: no dataset.
+    assertEquals( "", describe( ReportScanner.scan( "/a/Income.prpt", sample( "income-statement.prpt" ) ).references ) );
+    assertEquals( "CATALOG SteelWheels/SteelWheelsSales [[Measures].[Sales], [Product].[Product], [Time].[Years]]",
+      describe( ReportScanner.scan( "/a/x.xanalyzer", sample( "product-sales-by-year.xanalyzer" ) ).references ) );
+    assertEquals( "CATALOG SteelWheels []", describe( ReportScanner.scan( "/a/x.cda", sample( "ctools-dashboard.cda" ) ).references ) );
+  }
+
+  @Test
+  public void studioFilesAndDashboardsNameWhatTheyShow() {
+    String board = "{\"widgets\":[{\"source\":{\"type\":\"olap\",\"catalog\":\"Orders\",\"cube\":\"Orders\"}},"
+      + "{\"source\":{\"type\":\"meta\",\"domain\":\"orders.xmi\",\"model\":\"MODEL_1\"}},{\"report\":\"/public/Sales/by country.xview\"}]}";
+    ReportScanner.Found f = ReportScanner.scan( "/public/board.xboard", board.getBytes( StandardCharsets.UTF_8 ) );
+    assertEquals( "CATALOG Orders/Orders []; DOMAIN orders.xmi/MODEL_1 []", describe( f.references ) );
+    assertEquals( Set.of( "/public/Sales/by country.xview" ), f.uses );
+
+    String dash = "<dashboard><widget><path>/public/Steel Wheels/Sales.xanalyzer</path></widget>"
+      + "<mql>&lt;mql&gt;&lt;domain_id&gt;orders.xmi&lt;/domain_id&gt;&lt;model_id&gt;MODEL_1&lt;/model_id&gt;&lt;column&gt;LC_X&lt;/column&gt;&lt;/mql&gt;</mql></dashboard>";
+    f = ReportScanner.scan( "/public/d.xdash", dash.getBytes( StandardCharsets.UTF_8 ) );
+    assertEquals( "DOMAIN orders.xmi/MODEL_1 [LC_X]", describe( f.references ) );
+    assertEquals( Set.of( "/public/Steel Wheels/Sales.xanalyzer" ), f.uses );
+    // Not what its name says: nothing.
+    assertEquals( 0, ReportScanner.scan( "/x.prpt", "not a zip".getBytes( StandardCharsets.UTF_8 ) ).references.size() );
+  }
+
+  @Test
+  public void mdxNamesOfASchema() {
+    String schema = "<Schema name=\"S\"><Dimension name=\"Time\"><Hierarchy><Level name=\"Year\"/></Hierarchy></Dimension>"
+      + "<Cube name=\"C\"><DimensionUsage name=\"Ordered\" source=\"Time\"/><Dimension name=\"Place\"><Hierarchy name=\"Geo\">"
+      + "<Level name=\"Country\"/></Hierarchy></Dimension><Measure name=\"Sales\"/>"
+      + "<CalculatedMember name=\"Margin\" dimension=\"Measures\"/></Cube></Schema>";
+    assertEquals( Set.of( "[Ordered].[Year]", "[Place.Geo].[Country]", "[Measures].[Sales]", "[Measures].[Margin]" ),
+      PublishedFields.mdx( schema ) );
+  }
+}
