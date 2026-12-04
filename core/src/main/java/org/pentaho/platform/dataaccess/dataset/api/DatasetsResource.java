@@ -589,7 +589,6 @@ public class DatasetsResource {
    */
   @POST
   @Path( "{id}/suggestions" )
-  @Consumes( MediaType.APPLICATION_JSON )
   public Response suggestions( @PathParam( "id" ) String id, String body ) {
     return handle( () -> {
       DatasetDefinition draft = null;

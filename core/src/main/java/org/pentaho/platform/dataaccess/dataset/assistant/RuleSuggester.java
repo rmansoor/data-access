@@ -148,7 +148,7 @@ public final class RuleSuggester {
         .put( "toTable", j.getToTable() ).put( "toColumn", j.getToColumn() ).put( "joinType", "INNER" ).put( "cardinality", "MANY_TO_ONE" );
       out.add( new Suggestion( Suggestion.Kind.JOIN, Suggestion.Source.RULES, j.getFromTable() + "." + j.getFromColumn() + ">" + j.getToTable(),
         "Join " + j.getFromTable() + " to " + j.getToTable() + " on " + j.getFromColumn(),
-        "FOREIGN_KEY".equals( String.valueOf( j.getReason() ) ) ? "The database declares this key" : "Named like " + j.getToTable() + "'s key",
+        "FOREIGN_KEY".equals( String.valueOf( j.getReason() ) ) ? "The database declares this key" : "Both tables have a " + j.getFromColumn() + " column",
         MAPPER.createObjectNode().set( "relationship", r ) ) );
     }
     return out;

@@ -79,12 +79,13 @@ public class AssistantTest {
     db = DriverManager.getConnection( "jdbc:hsqldb:mem:assist" + UUID.randomUUID(), "SA", "" );
     try ( Statement st = db.createStatement() ) {
       // Steel Wheels' shape: orders with their time ids, customers with their places, products with their lines.
-      st.execute( "CREATE TABLE CUSTOMER_W_TER (CUSTOMERNUMBER INTEGER PRIMARY KEY, CUSTOMERNAME VARCHAR(40), CITY VARCHAR(30), "
+      // As in SampleData: customers declare no key, so only the column's name says how orders find them.
+      st.execute( "CREATE TABLE CUSTOMER_W_TER (CUSTOMERNUMBER INTEGER, CUSTOMERNAME VARCHAR(40), CITY VARCHAR(30), "
         + "STATE VARCHAR(30), COUNTRY VARCHAR(30), TERRITORY VARCHAR(10))" );
       st.execute( "CREATE TABLE PRODUCTS (PRODUCTCODE VARCHAR(10) PRIMARY KEY, PRODUCTNAME VARCHAR(40), PRODUCTLINE VARCHAR(20))" );
       st.execute( "CREATE TABLE ORDERFACT (ORDERNUMBER INTEGER, CUSTOMERNUMBER INTEGER, PRODUCTCODE VARCHAR(10), QUANTITYORDERED INTEGER, "
         + "PRICEEACH DECIMAL(10,2), TOTALPRICE DECIMAL(10,2), STATUS VARCHAR(15), YEAR_ID INTEGER, QTR_ID INTEGER, MONTH_ID INTEGER, "
-        + "FOREIGN KEY (CUSTOMERNUMBER) REFERENCES CUSTOMER_W_TER (CUSTOMERNUMBER), FOREIGN KEY (PRODUCTCODE) REFERENCES PRODUCTS (PRODUCTCODE))" );
+        + "FOREIGN KEY (PRODUCTCODE) REFERENCES PRODUCTS (PRODUCTCODE))" );
       st.execute( "INSERT INTO CUSTOMER_W_TER VALUES (1, 'Atelier', 'Nantes', NULL, 'France', 'EMEA'), (2, 'Signal', 'NYC', 'NY', 'USA', 'NA')" );
       st.execute( "INSERT INTO PRODUCTS VALUES ('S10', 'Mustang', 'Classic Cars'), ('S24', 'Spitfire', 'Planes')" );
       st.execute( "INSERT INTO ORDERFACT VALUES (10, 1, 'S10', 30, 95.70, 2871.00, 'Shipped', 2004, 1, 2), "
@@ -184,6 +185,8 @@ public class AssistantTest {
       "Time dimension Time: Year › Quarter › Month", "Dimension Geography: Territory › Country › State › City",
       "Dimension Status", "Dimension Customername", "Dimension Productline",
       "Join ORDERFACT to CUSTOMER_W_TER on CUSTOMERNUMBER", "Join ORDERFACT to PRODUCTS on PRODUCTCODE" ) ) );
+    assertEquals( List.of( "The database declares this key", "Both tables have a CUSTOMERNUMBER column" ), s.getSuggestions().stream()
+      .filter( x -> x.getKind() == Suggestion.Kind.JOIN ).map( Suggestion::getReason ).collect( Collectors.toList() ) );
     // Identifiers aren't totals.
     assertTrue( titles.toString(), titles.stream().noneMatch( t -> t.contains( "Ordernumber" ) ) );
 

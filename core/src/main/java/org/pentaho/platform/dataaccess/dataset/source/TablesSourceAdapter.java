@@ -226,9 +226,28 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
           }
         }
       }
+      // Neither keys nor a primary key (Steel Wheels' CUSTOMER_W_TER declares none, CWBA-79): a key-like column the first
+      // table, the fact table, shares with a table nothing looks up yet.
+      Set<String> lookedUp = new java.util.HashSet<>();
+      out.forEach( j -> lookedUp.add( j.getToTable().toLowerCase( java.util.Locale.ROOT ) ) );
+      for ( int to = 1; to < tables.size(); to++ ) {
+        if ( lookedUp.contains( names.get( to ).toLowerCase( java.util.Locale.ROOT ) ) ) {
+          continue;
+        }
+        for ( String col : columns.get( 0 ) ) {
+          String match = columns.get( to ).stream().filter( col::equalsIgnoreCase ).findFirst().orElse( null );
+          if ( match != null && KEYISH.matcher( col ).matches() ) {
+            add( out, seen, new JoinSuggestion( names.get( 0 ), col, names.get( to ), match, JoinSuggestion.Reason.NAME ) );
+            break;
+          }
+        }
+      }
       return out;
     } );
   }
+
+  /** Column names that read as keys: CUSTOMERNUMBER, PRODUCTCODE, OFFICE_ID. */
+  private static final java.util.regex.Pattern KEYISH = java.util.regex.Pattern.compile( "(?i).*(id|number|code|key|no)" );
 
   private static void add( List<JoinSuggestion> out, Set<String> seen, JoinSuggestion s ) {
     String key = ( s.getFromTable() + "." + s.getFromColumn() + ">" + s.getToTable() + "." + s.getToColumn() ).toLowerCase( Locale.ROOT );
