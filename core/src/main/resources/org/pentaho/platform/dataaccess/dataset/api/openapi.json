@@ -632,6 +632,90 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/pull": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "pullDatasetFile",
+        "summary": "Fetch a remote file dataset's file now",
+        "description": "CWBA-77. For a FILE dataset with `source.file.remote`: the newest file matching its pattern in its folder of a PDI VFS connection, or what its path answers on a named API connection. It is stored as an upload would be and becomes the dataset's file (the version changes); load it afterwards. Scheduled reloads fetch first; with `onlyNew`, a file no newer than the last is left alone.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "onlyNew", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fetched (or unchanged); the ETag is the dataset's new version",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "file": { "type": "object", "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" }, "fetchedAt": { "type": "string" } } }, "unchanged": { "type": "boolean" } } } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/files": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listFileConnections",
+        "summary": "PDI's VFS connections",
+        "description": "CWBA-77. The named connections (S3, Azure Blob, Google Cloud Storage, and others PDI has plugins for) a remote file dataset may read from: names and types only; their settings and credentials stay in PDI.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "object", "properties": { "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/files/{name}": {
+      "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listRemoteFiles",
+        "summary": "The files in a folder of a VFS connection",
+        "description": "Matching `pattern` (a glob such as orders-*.csv), newest first: the first is what a remote file dataset reads.",
+        "parameters": [
+          { "name": "folder", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "pattern", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "The files", "content": { "application/json": { "schema": { "type": "object", "properties": { "files": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getApiConnections",
+        "summary": "Named API connections for REST sources",
+        "description": "CWBA-77. Each connection's name, base URL and header names; header values (secrets) are never returned. For those who manage datasets.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "baseUrl": { "type": "string" }, "headers": { "type": "array", "items": { "type": "string" } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setApiConnections",
+        "summary": "Replace the named API connections",
+        "description": "Administrators only. A header whose value is null keeps the value saved for that connection and header. A dataset gives only a path under a connection's base URL; redirects aren't followed.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "required": ["name", "baseUrl"], "properties": { "name": { "type": "string" }, "baseUrl": { "type": "string" }, "headers": { "type": "object", "additionalProperties": { "type": ["string", "null"] } } } } } } }
+        },
+        "responses": {
+          "200": { "description": "Saved" },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/lineage": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": {

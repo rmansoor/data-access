@@ -77,6 +77,8 @@ public final class SourceAdapters {
       new org.pentaho.platform.dataaccess.dataset.lineage.LineageFiles.InRepository(),
       new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InRepository() );
     adapters.lineage.scanNightly( java.time.LocalTime.of( 2, 0 ) );
+    adapters.remote = new RemoteFiles.Vfs();
+    adapters.apiConnections = new ApiConnections.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -180,6 +182,44 @@ public final class SourceAdapters {
         return true;
       }
     }, new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InMemory() );
+
+  private RemoteFiles remote = new RemoteFiles() {
+    @Override
+    public java.util.List<Connection> connections() {
+      return java.util.List.of();
+    }
+
+    @Override
+    public java.util.List<Found> list( String connection, String folder, String pattern ) throws java.io.IOException {
+      throw new java.io.IOException( "No file connections on this server" );
+    }
+
+    @Override
+    public java.io.InputStream open( String connection, String folder, String name ) throws java.io.IOException {
+      throw new java.io.IOException( "No file connections on this server" );
+    }
+  };
+  private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
+
+  /** Cloud storage through PDI's VFS connections (CWBA-77); none unless set (the platform's are PDI's). */
+  public RemoteFiles remote() {
+    return remote;
+  }
+
+  public SourceAdapters withRemote( RemoteFiles remote ) {
+    this.remote = remote;
+    return this;
+  }
+
+  /** The administrators' named API connections, for REST sources (CWBA-77). */
+  public ApiConnections.Store apiConnections() {
+    return apiConnections;
+  }
+
+  public SourceAdapters withApiConnections( ApiConnections.Store apiConnections ) {
+    this.apiConnections = apiConnections;
+    return this;
+  }
 
   /** Which reports use what datasets publish (CWBA-80); none known unless set (the platform scans its repository). */
   public org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage() {
