@@ -162,6 +162,9 @@ public class LiveTransformationTest {
     service.publish( "orders", s.getVersion() );
     String schema = publisher.catalogs.values().iterator().next();
     assertTrue( schema, schema.contains( "name=\"" + SERVICE + "\"" ) );
+    // Mondrian can't count members through a data service (no subqueries): each level says roughly how many.
+    assertTrue( schema, schema.contains( "<Level approxRowCount=\"100\" " ) );
+    assertFalse( schema, schema.matches( "(?s).*<Level (?![^>]*approxRowCount).*" ) );
     assertEquals( DS, publisher.catalogConnections.values().iterator().next() );
     String xmi = publisher.domains.values().iterator().next();
     assertTrue( "the metadata model reads the data service too", xmi.contains( SERVICE ) );
