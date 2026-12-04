@@ -281,6 +281,41 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/export": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "exportDataset",
+        "summary": "Export the dataset as files",
+        "description": "A zip to review and promote (CWBA-81): `dataset.json` (the definition; connections by name, never their passwords; without the owner, certification, or a loaded file's location), `versions.json` (its published versions), the metadata domain (`<domain>.xmi`) and Mondrian schema (`<catalog>.mondrian.xml`) publishing generates now, and a README. The same dataset gives the same bytes.",
+        "responses": {
+          "200": { "description": "The zip", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/import": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "importDataset",
+        "summary": "Import an exported dataset",
+        "description": "The body is an exported zip, or a `dataset.json`. Without `apply`, the checks and what would change, nothing stored: the definition is valid, its connection exists here (by name), and the names it publishes under aren't another data source's. With `apply=true`, a new dataset is created (with its published versions) or the one with its id updated, keeping the names it was published with; with `publish=true` too, it is published as the next version and generates the same files as where it came from. A file dataset's data isn't exported: load its file after importing.",
+        "parameters": [
+          { "name": "apply", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+          { "name": "publish", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+          { "name": "note", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Why, for the version a publish records (default \"Imported\")" }
+        ],
+        "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } }, "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+        "responses": {
+          "200": { "description": "What the import would do, or did", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetImport" } } } },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "description": "The package is too large", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/versions": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": {
@@ -746,6 +781,20 @@
           "error": { "type": "string" },
           "warnings": { "type": "array", "items": { "type": "string" } },
           "republished": { "type": "boolean", "description": "Whether the published domain and catalog were brought up to date" }
+        }
+      },
+      "DatasetImport": {
+        "type": "object",
+        "required": ["datasetId", "exists", "applied", "problems"],
+        "properties": {
+          "datasetId": { "type": "string" },
+          "exists": { "type": "boolean", "description": "Whether this server has a dataset with the id (updated) or not (created)" },
+          "applied": { "type": "boolean" },
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
+          "changes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetChange" }, "description": "What would change, or changed, in the dataset here" },
+          "versions": { "type": "integer", "description": "For a new dataset, how many published versions came with it" },
+          "published": { "type": "object" },
+          "warnings": { "type": "array", "items": { "type": "string" } }
         }
       },
       "VersionNote": { "type": "object", "properties": { "note": { "type": "string", "maxLength": 1000, "description": "Why it was published" } } },

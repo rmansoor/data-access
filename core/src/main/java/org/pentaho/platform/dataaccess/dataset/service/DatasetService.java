@@ -353,6 +353,208 @@ public class DatasetService {
   }
 
   // ------------------------------------------------------------------------------------------------
+  // Model as code (CWBA-81)
+
+  /**
+   * The dataset as files to review and promote (a zip; see {@link DatasetPackage}): its definition without what
+   * belongs to this server, its versions, and the domain and Mondrian schema publishing generates now (left out when
+   * they can't be generated, such as for a file not loaded yet).
+   */
+  public byte[] export( String id ) {
+    requireView();
+    DatasetDefinition stored = readable( id ).getDefinition();
+    DatasetDefinition portable = DatasetPackage.portable( stored, json );
+    java.util.Map<String, String> generated = new java.util.LinkedHashMap<>();
+    try {
+      DatasetDefinition d = json.read( json.write( stored ) );
+      if ( validator.validate( d ).isEmpty() && d.getSource().getConnection() != null && sources.canPublish() ) {
+        ModelPublisher publisher = sources.publisher();
+        PhysicalSource source = PhysicalSource.of( d, d.getSource().getConnection(), publisher.dataSource( d.getSource().getConnection() ) );
+        PublishedIds ids = PublishedIds.of( d );
+        DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
+        generated.put( ids.getDomainId().endsWith( ".xmi" ) ? ids.getDomainId() : ids.getDomainId() + ".xmi", g.getXmi() );
+        if ( g.getMondrianSchema() != null ) {
+          generated.put( ids.getCatalogName() + ".mondrian.xml", g.getMondrianSchema() );
+        }
+      }
+    } catch ( RuntimeException e ) {
+      LOG.info( "Dataset " + id + " was exported without its generated files: " + e.getMessage() );
+    }
+    List<DatasetVersion> versions = sources.versions().list( id );
+    try {
+      return DatasetPackage.write( portable, versions, generated, json );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.INTERNAL, "", "The dataset could not be exported", null, e );
+    }
+  }
+
+  /** What importing a package would do, or did. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "datasetId", "exists", "applied", "problems", "changes", "versions", "published",
+    "warnings" } )
+  public static final class Import {
+    private final String datasetId;
+    private final boolean exists;
+    private final boolean applied;
+    private final List<DatasetProblem> problems;
+    private final List<DatasetDiff.Change> changes;
+    private final Integer versions;
+    private final java.util.Map<String, Object> published;
+    private final List<String> warnings;
+
+    Import( String datasetId, boolean exists, boolean applied, List<DatasetProblem> problems, List<DatasetDiff.Change> changes,
+            Integer versions, java.util.Map<String, Object> published, List<String> warnings ) {
+      this.datasetId = datasetId;
+      this.exists = exists;
+      this.applied = applied;
+      this.problems = problems;
+      this.changes = changes;
+      this.versions = versions;
+      this.published = published;
+      this.warnings = warnings;
+    }
+
+    public String getDatasetId() {
+      return datasetId;
+    }
+
+    /** Whether the server already has a dataset with this id (it is updated) or not (it is created). */
+    public boolean isExists() {
+      return exists;
+    }
+
+    public boolean isApplied() {
+      return applied;
+    }
+
+    /** What stops the import; empty when it can be applied. */
+    public List<DatasetProblem> getProblems() {
+      return problems;
+    }
+
+    /** What would change (or changed) in the dataset on this server; null for a new one. */
+    public List<DatasetDiff.Change> getChanges() {
+      return changes;
+    }
+
+    /** For a new dataset, how many published versions came with it. */
+    public Integer getVersions() {
+      return versions;
+    }
+
+    public java.util.Map<String, Object> getPublished() {
+      return published;
+    }
+
+    public List<String> getWarnings() {
+      return warnings;
+    }
+  }
+
+  /**
+   * Imports a package (or a {@code dataset.json}), CWBA-81. First the checks: the definition is valid, its connection
+   * exists on this server (by name: passwords are never exported), and the names it publishes under aren't another
+   * data source's; then what would change in the dataset here. With {@code apply}, a dataset with no problems is
+   * created (with its published versions) or updated, keeping the names it was published with, and, with
+   * {@code publish}, published as the next version, which generates the same files as on the server it came from.
+   */
+  public Import importPackage( byte[] body, boolean apply, boolean publish, String note ) {
+    requireManage();
+    DatasetPackage.Contents in = DatasetPackage.read( body, json );
+    DatasetDefinition d = in.definition;
+    if ( d.getId() == null || d.getId().trim().isEmpty() ) {
+      throw new DatasetApiException( Code.INVALID_DEFINITION, "id", DatasetPackage.DEFINITION + " has no id: export the dataset again", null,
+        null );
+    }
+    requireValidId( d.getId(), "id" );
+    java.util.Optional<StoredDataset> existing = store.load( d.getId() );
+    if ( existing.isPresent() ) {
+      writable( d.getId() );
+    }
+    DatasetDefinition current = existing.map( StoredDataset::getDefinition ).orElse( null );
+    boolean file = d.getSource() != null && d.getSource().getType() == SourceType.FILE;
+    if ( file && current != null ) {
+      // The loaded data stays: the file, its table and its connection are this server's.
+      DatasetDefinition here = current;
+      d.getSource().setConnection( here.getSource() == null ? null : here.getSource().getConnection() );
+      d.getSource().setFile( here.getSource() == null || here.getSource().getFile() == null ? d.getSource().getFile()
+        : json.read( json.write( here ) ).getSource().getFile() );
+    }
+    List<DatasetProblem> problems = new ArrayList<>( validator.validate( d ) );
+    problems.removeIf( p -> file && p.getPath().startsWith( "source.file.path" ) );
+    String connection = d.getSource() == null ? null : d.getSource().getConnection();
+    if ( !file && connection != null && !connection.trim().isEmpty() && !sources.connectionExists( connection ) ) {
+      problems.add( new DatasetProblem( "source.connection", "there is no connection named \"" + connection + "\" on this server; "
+        + "create it first (connections are exported by name, never with their passwords)" ) );
+    }
+    problems.addAll( publishedNames( d, current ) );
+    List<DatasetDiff.Change> changes = current == null ? null : DatasetDiff.between( json.tree( current ), json.tree( d ) );
+    List<String> warnings = new ArrayList<>();
+    if ( file && current == null ) {
+      warnings.add( "A file dataset's data isn't exported: upload and load its file here after importing" );
+    }
+    if ( !apply || !problems.isEmpty() ) {
+      return new Import( d.getId(), current != null, false, problems, changes, current == null ? in.versions.size() : null, null, warnings );
+    }
+
+    // Apply: the server's fields as import allows them (the published names, checked above), then the dataset.
+    DatasetDefinition.LegacyIds legacy = d.getLegacy();
+    StoredDataset saved;
+    if ( current == null ) {
+      d.setOwner( null );
+      saved = create( d );
+      for ( DatasetVersion v : in.versions ) {
+        sources.versions().add( d.getId(), v );
+      }
+    } else {
+      d.setOwner( current.getOwner() );
+      saved = update( d.getId(), d, existing.get().getVersion() );
+    }
+    if ( legacy != null ) {
+      DatasetDefinition withNames = json.read( json.write( saved.getDefinition() ) );
+      DatasetDefinition.LegacyIds keep = current != null && current.getLegacy() != null ? current.getLegacy() : legacy;
+      keep.setPublishedAt( current != null && current.getLegacy() != null ? current.getLegacy().getPublishedAt() : null );
+      withNames.setLegacy( keep );
+      saved = store.update( withNames, saved.getVersion() );
+    }
+    java.util.Map<String, Object> result = null;
+    if ( publish && !file ) {
+      Published p = publish( d.getId(), saved.getVersion(), note == null || note.trim().isEmpty() ? "Imported" : note, null );
+      result = new java.util.LinkedHashMap<>();
+      result.put( "domainId", p.getIds().getDomainId() );
+      result.put( "modelId", p.getIds().getModelId() );
+      result.put( "catalogName", p.getIds().getCatalogName() );
+      result.put( "analysis", p.isAnalysis() );
+      warnings.addAll( p.getWarnings() );
+    }
+    return new Import( d.getId(), current != null, true, List.of(), changes, current == null ? in.versions.size() : null, result, warnings );
+  }
+
+  /**
+   * The names an imported dataset publishes under (its domain and catalog) may be another data source's on this
+   * server: then it would replace that one. Its own (the same dataset, already here) are fine.
+   */
+  private List<DatasetProblem> publishedNames( DatasetDefinition d, DatasetDefinition current ) {
+    List<DatasetProblem> out = new ArrayList<>();
+    DatasetDefinition.LegacyIds l = d.getLegacy();
+    if ( l == null || !sources.canPublish() ) {
+      return out;
+    }
+    DatasetDefinition.LegacyIds mine = current == null ? null : current.getLegacy();
+    ModelPublisher publisher = sources.publisher();
+    if ( l.getDomainId() != null && publisher.domainExists( l.getDomainId() ) && ( mine == null || !l.getDomainId().equals( mine.getDomainId() ) ) ) {
+      out.add( new DatasetProblem( "legacy.domainId", "\"" + l.getDomainId() + "\" is another data source's on this server; importing "
+        + "would replace it" ) );
+    }
+    if ( l.getCatalogName() != null && publisher.catalogExists( l.getCatalogName() )
+      && ( mine == null || !l.getCatalogName().equals( mine.getCatalogName() ) ) ) {
+      out.add( new DatasetProblem( "legacy.catalogName", "the analysis catalog \"" + l.getCatalogName() + "\" is another data source's "
+        + "on this server; importing would replace it" ) );
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------
   // Versions (CWBA-76)
 
   private void recordVersion( DatasetDefinition published, String note, Integer restoredFrom, List<String> warnings ) {

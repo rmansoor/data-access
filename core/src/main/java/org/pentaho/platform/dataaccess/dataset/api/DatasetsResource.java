@@ -580,6 +580,39 @@ public class DatasetsResource {
   }
 
   // ------------------------------------------------------------------------------------------------
+  // Model as code (CWBA-81)
+
+  /** The dataset as files to review and promote: a zip of dataset.json, versions.json, the generated XMI and Mondrian, a README. */
+  @GET
+  @Path( "{id}/export" )
+  @Produces( "application/zip" )
+  public Response export( @PathParam( "id" ) String id ) {
+    return handle( () -> Response.ok( service.get().export( id ), "application/zip" )
+      .header( "Content-Disposition", "attachment; filename=\"" + id + "-dataset.zip\"" ).build() );
+  }
+
+  /**
+   * Imports an exported zip (or a dataset.json) as the body. Without {@code apply}: the checks and what would change,
+   * nothing stored. With {@code apply=true}: created or updated; with {@code publish=true} too, published as the next
+   * version ({@code note} says why). {@code {datasetId, exists, applied, problems, changes, versions, published,
+   * warnings}}; 422 with the problems when applying a package that has some.
+   */
+  @POST
+  @Path( "import" )
+  @Consumes( { "application/zip", "application/octet-stream", MediaType.APPLICATION_JSON } )
+  public Response importPackage( @QueryParam( "apply" ) boolean apply, @QueryParam( "publish" ) boolean publish,
+                                 @QueryParam( "note" ) String note, byte[] body ) {
+    return handle( () -> {
+      DatasetService.Import result = service.get().importPackage( body, apply, publish, note );
+      if ( apply && !result.isApplied() ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, result.getProblems().get( 0 ).getPath(),
+          "The dataset can't be imported: " + result.getProblems().get( 0 ), result.getProblems(), null );
+      }
+      return Response.ok( mapper.writeValueAsString( result ) ).type( MediaType.APPLICATION_JSON ).build();
+    } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
   // Versions (CWBA-76)
 
   /** {@code {"versions": [{number, author, at, note?, restoredFrom?}]}}: each publish of the dataset, newest first. */
