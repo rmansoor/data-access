@@ -47,6 +47,16 @@ public class DatasetRefresh {
   private List<String> warnings = new ArrayList<>();
   /** Whether the published domain and catalog were brought up to date. */
   private Boolean republished;
+  /** A transformation dataset (CWBA-78): the run's log, GET {id}/runlogs/{runLog}. */
+  private String runLog;
+
+  public String getRunLog() {
+    return runLog;
+  }
+
+  public void setRunLog( String runLog ) {
+    this.runLog = runLog;
+  }
 
   public String getId() {
     return id;

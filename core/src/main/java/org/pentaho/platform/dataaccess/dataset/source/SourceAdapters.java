@@ -79,6 +79,9 @@ public final class SourceAdapters {
     adapters.lineage.scanNightly( java.time.LocalTime.of( 2, 0 ) );
     adapters.remote = new RemoteFiles.Vfs();
     adapters.apiConnections = new ApiConnections.InRepository();
+    adapters.transformations = new TransformationRunner.Kettle();
+    adapters.runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InRepository();
+    adapters.repositoryFiles = SourceAdapters::readRepositoryFile;
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -200,6 +203,51 @@ public final class SourceAdapters {
     }
   };
   private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
+
+  private TransformationRunner transformations = new TransformationRunner.Kettle();
+  private org.pentaho.platform.dataaccess.dataset.service.RunLogs runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InMemory();
+  /** A repository file's bytes as the caller may read it; refused (IOException) otherwise. */
+  private RepositoryReader repositoryFiles = path -> {
+    throw new java.io.IOException( "No repository" );
+  };
+
+  /** Reads a repository file, as the caller. */
+  @FunctionalInterface
+  public interface RepositoryReader {
+    byte[] read( String path ) throws java.io.IOException;
+  }
+
+  /** Runs PDI transformations (CWBA-78). */
+  public TransformationRunner transformations() {
+    return transformations;
+  }
+
+  public org.pentaho.platform.dataaccess.dataset.service.RunLogs runLogs() {
+    return runLogs;
+  }
+
+  public RepositoryReader repositoryFiles() {
+    return repositoryFiles;
+  }
+
+  public SourceAdapters withTransformations( TransformationRunner transformations, RepositoryReader files ) {
+    this.transformations = transformations;
+    this.repositoryFiles = files;
+    return this;
+  }
+
+  private static byte[] readRepositoryFile( String path ) throws java.io.IOException {
+    org.pentaho.platform.api.repository2.unified.IUnifiedRepository repo =
+      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.repository2.unified.IUnifiedRepository.class );
+    org.pentaho.platform.api.repository2.unified.RepositoryFile f = repo.getFile( path );
+    if ( f == null || f.isFolder() ) {
+      throw new java.io.IOException( "No transformation you can open is at " + path );
+    }
+    try ( java.io.InputStream in = repo.getDataForRead( f.getId(),
+      org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData.class ).getInputStream() ) {
+      return in.readAllBytes();
+    }
+  }
 
   /** Cloud storage through PDI's VFS connections (CWBA-77); none unless set (the platform's are PDI's). */
   public RemoteFiles remote() {

@@ -189,8 +189,21 @@ public final class DatasetValidator {
   private static void remote( DatasetDefinition.RemoteSource r, Run run ) {
     boolean vfs = !blank( r.getConnection() );
     boolean api = !blank( r.getApiConnection() );
-    if ( vfs == api ) {
-      run.add( "source.file.remote", "needs either a file connection or an API connection" );
+    boolean ktr = !blank( r.getTransformation() );
+    if ( ( vfs ? 1 : 0 ) + ( api ? 1 : 0 ) + ( ktr ? 1 : 0 ) != 1 ) {
+      run.add( "source.file.remote", "needs one of a file connection, an API connection or a transformation" );
+      return;
+    }
+    if ( ktr ) {
+      if ( !r.getTransformation().trim().startsWith( "/" ) || !r.getTransformation().trim().toLowerCase( java.util.Locale.ROOT ).endsWith( ".ktr" ) ) {
+        run.add( "source.file.remote.transformation", "must be a transformation's path in the repository, such as /public/etl/orders.ktr" );
+      }
+      if ( blank( r.getStep() ) ) {
+        run.add( "source.file.remote.step", "is required: the step whose rows the dataset reads" );
+      }
+      if ( r.getFolder() != null || r.getPattern() != null || r.getUrl() != null ) {
+        run.add( "source.file.remote", "mixes a transformation with a folder or a path" );
+      }
       return;
     }
     if ( vfs && blank( r.getFolder() ) ) {
