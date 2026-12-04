@@ -82,6 +82,15 @@ public final class DatasetJson {
   }
 
   /** The definition as JSON text, ending with a newline. */
+  /** The definition as a JSON tree, as {@link #write} writes it. */
+  public com.fasterxml.jackson.databind.JsonNode tree( DatasetDefinition definition ) {
+    try {
+      return MAPPER.readTree( write( definition ) );
+    } catch ( JsonProcessingException e ) {
+      throw new IllegalStateException( "A definition could not be written", e );
+    }
+  }
+
   public String write( DatasetDefinition definition ) {
     try {
       return MAPPER.writeValueAsString( definition ) + "\n";

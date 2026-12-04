@@ -71,6 +71,7 @@ public final class SourceAdapters {
     adapters.connections = connections;
     adapters.publisher = new org.pentaho.platform.dataaccess.dataset.model.PlatformModelPublisher( connections );
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
+    adapters.versions = new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -156,6 +157,19 @@ public final class SourceAdapters {
   private org.pentaho.platform.dataaccess.dataset.model.ModelPublisher publisher;
   private org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history =
     new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InMemory();
+
+  private org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions =
+    new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InMemory();
+
+  /** Each dataset's published versions (CWBA-76); in memory unless set (the platform keeps them in the repository). */
+  public org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions() {
+    return versions;
+  }
+
+  public SourceAdapters withVersions( org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions ) {
+    this.versions = versions;
+    return this;
+  }
 
   /** Where each dataset's loads are recorded; in memory unless set (the platform keeps them in the repository). */
   public org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history() {
