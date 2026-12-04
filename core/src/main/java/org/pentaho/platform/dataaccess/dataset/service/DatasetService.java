@@ -411,6 +411,45 @@ public class DatasetService {
     }
   }
 
+  /** The VFS connection types this server can create (key and label). */
+  public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection> fileConnectionTypes() {
+    requireManage();
+    return sources.remote().types();
+  }
+
+  /**
+   * Administrators: creates or replaces a VFS connection through PDI (it is kept where PDI keeps connections, the
+   * repository's metastore), tested first unless {@code test} is false. Its settings are never returned.
+   */
+  public void saveFileConnection( String type, String name, java.util.Map<String, String> properties, boolean test ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may create file connections" );
+    }
+    if ( name == null || !name.trim().matches( "[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}" ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "name", "A connection's name is letters, digits, spaces, _ . or -", null, null );
+    }
+    if ( type == null || type.isBlank() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "type", "Say which kind of connection, such as s3", null, null );
+    }
+    try {
+      sources.remote().save( type.trim(), name.trim(), properties == null ? java.util.Map.of() : properties, test );
+    } catch ( java.io.IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "", e.getMessage(), null, e );
+    }
+  }
+
+  /** Administrators: deletes a VFS connection. */
+  public void deleteFileConnection( String name ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may delete file connections" );
+    }
+    try {
+      sources.remote().delete( name );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.NOT_FOUND, e.getMessage() );
+    }
+  }
+
   /** The files a remote dataset would choose from, newest first (the first is what a pull reads). */
   public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> remoteFiles( String connection, String folder, String pattern ) {
     requireManage();

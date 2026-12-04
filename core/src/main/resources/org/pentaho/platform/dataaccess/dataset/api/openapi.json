@@ -670,8 +670,47 @@
         }
       }
     },
+    "/data-access/api/v2/connections/file-types": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listFileConnectionTypes",
+        "summary": "The VFS connection types this server can create",
+        "description": "Each type's key (such as s3) and label, from PDI's connection providers.",
+        "responses": {
+          "200": { "description": "The types", "content": { "application/json": { "schema": { "type": "object", "properties": { "types": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
     "/data-access/api/v2/connections/files/{name}": {
       "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "saveFileConnection",
+        "summary": "Create or replace a VFS connection",
+        "description": "Administrators only. Through PDI's ConnectionManager, kept where PDI keeps connections (the repository's metastore). `properties` are the connection type's settings by PDI's names (for s3: endpoint, accessKey, secretKey, region, pathStyleAccess, authType…). Tested first unless test=false. Settings are never returned.",
+        "parameters": [{ "name": "test", "in": "query", "required": false, "schema": { "type": "boolean", "default": true } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["type"], "properties": { "type": { "type": "string" }, "properties": { "type": "object", "additionalProperties": { "type": ["string", "null"] } } } } } }
+        },
+        "responses": {
+          "204": { "description": "Saved" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "deleteFileConnection",
+        "summary": "Delete a VFS connection",
+        "description": "Administrators only.",
+        "responses": {
+          "204": { "description": "Deleted" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
       "get": {
         "tags": ["Datasets"],
         "operationId": "listRemoteFiles",

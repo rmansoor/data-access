@@ -103,7 +103,14 @@ public class RemoteSourcesTest {
     public InputStream open( String connection, String folder, String name ) throws IOException {
       return Files.newInputStream( lake.resolve( folder ).resolve( name ) );
     }
+
+    @Override
+    public void save( String type, String name, Map<String, String> properties, boolean test ) {
+      saved.put( name, type + " " + properties );
+    }
   }
+
+  private final Map<String, String> saved = new LinkedHashMap<>();
 
   @Before
   public void setUp() throws Exception {
@@ -272,6 +279,25 @@ public class RemoteSourcesTest {
     admin = false;
     try {
       service.setApiConnections( List.of() );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  @Test
+  public void administratorsCreateFileConnectionsThroughPdi() {
+    service.saveFileConnection( "s3", "lake 2", Map.of( "endpoint", "http://127.0.0.1:9900" ), true );
+    assertEquals( "s3 {endpoint=http://127.0.0.1:9900}", saved.get( "lake 2" ) );
+    try {
+      service.saveFileConnection( "s3", "../etc", Map.of(), true );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( "name", e.getPath() );
+    }
+    admin = false;
+    try {
+      service.saveFileConnection( "s3", "lake 3", Map.of(), true );
       fail();
     } catch ( DatasetApiException e ) {
       assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );

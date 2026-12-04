@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -67,6 +68,24 @@ public interface RemoteFiles {
 
   List<Connection> connections();
 
+  /** The connection types this server can create (key and label), such as s3 "Amazon S3". */
+  default List<Connection> types() {
+    return List.of();
+  }
+
+  /**
+   * Creates or replaces a connection of {@code type} named {@code name}, its settings by their PDI property names (for
+   * S3: endpoint, accessKey, secretKey, region, pathStyleAccess, authType…). With {@code test}, it is tested first and
+   * not saved when the test fails.
+   */
+  default void save( String type, String name, Map<String, String> properties, boolean test ) throws IOException {
+    throw new IOException( "This server can't create file connections" );
+  }
+
+  default void delete( String name ) throws IOException {
+    throw new IOException( "This server can't delete file connections" );
+  }
+
   /** The files of {@code folder} whose names match {@code pattern} (a glob; any when blank), newest first. */
   List<Found> list( String connection, String folder, String pattern ) throws IOException;
 
@@ -101,6 +120,58 @@ public interface RemoteFiles {
       out.sort( Comparator.comparing( c -> c.name.toLowerCase( Locale.ROOT ) ) );
       return out;
     }
+
+    @Override
+    public List<Connection> types() {
+      List<Connection> out = new ArrayList<>();
+      ConnectionManager.getInstance().getProviders().forEach( p -> out.add( new Connection( p.getKey(), p.getName() ) ) );
+      out.sort( Comparator.comparing( c -> c.name ) );
+      return out;
+    }
+
+    @Override
+    public void save( String type, String name, Map<String, String> properties, boolean test ) throws IOException {
+      ConnectionManager manager = ConnectionManager.getInstance();
+      ConnectionDetails details = manager.createConnectionDetails( type );
+      if ( details == null ) {
+        throw new IOException( "This server has no connection type \"" + type + "\"" );
+      }
+      try {
+        SETTER.updateValue( details, properties );
+      } catch ( com.fasterxml.jackson.databind.JsonMappingException e ) {
+        throw new IOException( "The settings don't fit a " + type + " connection: " + e.getOriginalMessage(), e );
+      }
+      details.setName( name );
+      if ( test ) {
+        boolean ok;
+        try {
+          ok = manager.test( details );
+        } catch ( Exception e ) {
+          throw new IOException( "The connection failed its test: " + e.getMessage(), e );
+        }
+        if ( !ok ) {
+          throw new IOException( "The connection failed its test" );
+        }
+      }
+      if ( !manager.save( details ) ) {
+        throw new IOException( "The connection couldn't be saved" );
+      }
+    }
+
+    @Override
+    public void delete( String name ) throws IOException {
+      ConnectionManager manager = ConnectionManager.getInstance();
+      if ( !manager.exists( name ) ) {
+        throw new IOException( "No connection is named \"" + name + "\"" );
+      }
+      manager.delete( name );
+    }
+
+    /** Sets a connection's settings through its setters only; unknown names are ignored. */
+    private static final com.fasterxml.jackson.databind.ObjectMapper SETTER = new com.fasterxml.jackson.databind.ObjectMapper()
+      .configure( com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false )
+      .setVisibility( com.fasterxml.jackson.annotation.PropertyAccessor.ALL, com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.NONE )
+      .setVisibility( com.fasterxml.jackson.annotation.PropertyAccessor.SETTER, com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.PUBLIC_ONLY );
 
     @Override
     public List<Found> list( String connection, String folder, String pattern ) throws IOException {
