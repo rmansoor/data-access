@@ -334,6 +334,16 @@ public final class PhysicalSource {
   }
 
   private static PhysicalSource ofFile( DatasetDefinition d, FileSource f, String connection, SqlDataSource dataSource ) {
+    if ( org.pentaho.platform.dataaccess.dataset.source.DataServices.isLive( d.getSource() ) ) {
+      // A transformation queried live (CWBA-197): one table, its step's data service, its columns by their step names.
+      Table t = new Table( null, org.pentaho.platform.dataaccess.dataset.source.DataServices.serviceName( d.getSource() ), null );
+      for ( Column c : kept( d ) ) {
+        if ( !c.isCalculated() ) {
+          t.columns.put( c.getName(), sourceName( c ) );
+        }
+      }
+      return new PhysicalSource( connection, dataSource, List.of( t ), List.of() );
+    }
     if ( f == null || f.getStagingTable() == null ) {
       throw problem( "source.file.stagingTable", "is not set: load the file before publishing" );
     }

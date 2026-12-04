@@ -667,7 +667,7 @@
         "tags": ["Datasets"],
         "operationId": "pullDatasetFile",
         "summary": "Fetch a remote file dataset's file now",
-        "description": "CWBA-77/78. For a FILE dataset with `source.file.remote`: the newest file matching its pattern in its folder of a PDI VFS connection, what its path answers on a named API connection, or the rows a PDI transformation's step writes (it is run now; its log is kept). It is stored as an upload would be and becomes the dataset's file (the version changes); load it afterwards. Scheduled reloads fetch first; with `onlyNew`, a file no newer than the last is left alone.",
+        "description": "CWBA-77/78. For a FILE dataset with `source.file.remote`: the newest file matching its pattern in its folder of a PDI VFS connection, what its path answers on a named API connection, or the rows a PDI transformation's step writes (it is run now; its log is kept). It is stored as an upload would be and becomes the dataset's file (the version changes); load it afterwards. Scheduled reloads fetch first; with `onlyNew`, a file no newer than the last is left alone. A transformation queried live (`dataServiceConnection`, CWBA-197) is never fetched: 400.",
         "parameters": [
           { "$ref": "#/components/parameters/IfMatch" },
           { "name": "onlyNew", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }

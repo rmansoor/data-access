@@ -73,6 +73,7 @@
             "transformation": { "type": "string", "minLength": 1, "description": "A PDI transformation's repository path (CWBA-78); each load runs it" },
             "step": { "type": "string", "description": "The transformation's step whose rows the dataset reads" },
             "parameters": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values for the transformation's parameters" },
+            "dataServiceConnection": { "type": "string", "description": "CWBA-197: for a transformation, a PDI Data Services connection to query it through live; nothing is fetched, loaded or scheduled, and parameters are not allowed" },
             "onlyNew": { "type": "boolean", "description": "Scheduled reloads load only when a newer file arrived" },
             "lastFile": {
               "type": "object",

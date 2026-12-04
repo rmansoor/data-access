@@ -39,6 +39,7 @@ import org.pentaho.platform.dataaccess.dataset.source.StagingConfig;
 import org.pentaho.platform.dataaccess.dataset.source.StagingSettings;
 import org.pentaho.platform.dataaccess.dataset.source.TableList;
 import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
+import org.pentaho.platform.dataaccess.dataset.source.DataServices;
 import org.pentaho.platform.dataaccess.dataset.source.SourceLimits;
 
 import org.pentaho.platform.api.engine.IPentahoSession;
@@ -214,7 +215,17 @@ public class DatasetService {
     // A certification vouches for what was reviewed: it goes when the data or model changes, not with a renaming.
     definition.setCertification( sameContent( definition, current ) ? current.getCertification() : null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
-    return store.update( definition, expectedVersion );
+    StoredDataset updated = store.update( definition, expectedVersion );
+    String staged = stagedTable( current );
+    if ( staged != null && DataServices.isLive( definition.getSource() ) && sources.canStage() ) {
+      // Gone live (CWBA-197): the table its last load filled is read no more.
+      try {
+        sources.stager().drop( id, current.getSource().getConnection(), staged );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Dataset " + id + " went live; its staging table " + staged + " couldn't be dropped", e );
+      }
+    }
+    return updated;
   }
 
   /** What still has to be fixed before the dataset can be published; empty when it is ready. */
@@ -589,6 +600,9 @@ public class DatasetService {
         problems, null );
     }
     DatasetDefinition.RemoteSource r = file.getRemote();
+    if ( r.isLive() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote.dataServiceConnection", LIVE_NOT_LOADED, null, null );
+    }
     DatasetFiles files = sources.files();
     String stored;
     String name;
@@ -1034,7 +1048,7 @@ public class DatasetService {
           + ( c.getSourceName() == null ? c.getName() : c.getSourceName() ), c ) );
         for ( String table : tables ) {
           for ( org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p
-            : sources.forSource( d.getSource() ).profile( d.getSource(), 1000, table ).getColumns() ) {
+            : sources.forSource( DataServices.readable( d.getSource() ) ).profile( DataServices.readable( d.getSource() ), 1000, table ).getColumns() ) {
             DatasetDefinition.Column c = bySource.get( ( table == null ? "" : table ) + "\u0000" + p.getName() );
             if ( c == null && table == null ) {
               c = bySource.get( ( p.getTable() == null ? "" : p.getTable() ) + "\u0000" + p.getName() );
@@ -1660,7 +1674,8 @@ public class DatasetService {
         null, null );
     }
     requireReadableSource( d );
-    return sources.forSource( d.getSource() ).sample( d.getSource(), n, table );
+    Source read = DataServices.readable( d.getSource() );
+    return sources.forSource( read ).sample( read, n, table );
   }
 
   /**
@@ -1738,7 +1753,8 @@ public class DatasetService {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + MAX_PROFILE_ROWS, null, null );
     }
     requireReadableSource( d );
-    return sources.forSource( d.getSource() ).profile( d.getSource(), n, table );
+    Source read = DataServices.readable( d.getSource() );
+    return sources.forSource( read ).profile( read, n, table );
   }
 
   /**
@@ -1913,6 +1929,9 @@ public class DatasetService {
    */
   public DatasetRefresh reload( String id, DatasetRefresh.Trigger trigger ) {
     StoredDataset current = writable( id );
+    if ( DataServices.isLive( current.getDefinition().getSource() ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote.dataServiceConnection", LIVE_NOT_LOADED, null, null );
+    }
     FileSource f = current.getDefinition().getSource() == null ? null : current.getDefinition().getSource().getFile();
     if ( f != null && f.getRemote() != null ) {
       // A remote file is fetched first; with onlyNew, a reload with no newer file does nothing (reload on arrival).
@@ -2040,6 +2059,9 @@ public class DatasetService {
     }
   }
 
+  private static final String LIVE_NOT_LOADED =
+    "This dataset reads its transformation live, through a data service: nothing is fetched or loaded, reports query it each time";
+
   private PreparedLoad prepareLoad( String id, String expectedVersion ) {
     requireManage();
     requireValidId( id, "" );
@@ -2055,6 +2077,9 @@ public class DatasetService {
         null, null );
     }
     requireReadableSource( d );
+    if ( DataServices.isLive( source ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote.dataServiceConnection", LIVE_NOT_LOADED, null, null );
+    }
     CsvStager stager = sources.stager();
     stager.connection(); // fails now, not on the worker, when no staging connection is configured
     // source.connection is where the server put the last load (clients can't set it): the previous table is dropped there.
@@ -2349,6 +2374,17 @@ public class DatasetService {
     }
     boolean sameFile = path != null && path.equals( stored );
     file.setOriginalName( sameFile ? wasFile.getOriginalName() : null );
+    if ( DataServices.isLive( in ) ) {
+      // Queried live through a data service (CWBA-197): read through its connection, nothing staged.
+      in.setConnection( file.getRemote().getDataServiceConnection().trim() );
+      file.setStagingTable( null );
+      file.setStagedColumns( null );
+      file.setAppended( null );
+      return;
+    }
+    if ( wasFile != null && DataServices.isLive( was ) ) {
+      in.setConnection( null ); // the data service's connection isn't a staging connection
+    }
     file.setStagingTable( wasFile == null ? null : wasFile.getStagingTable() );
     file.setStagedColumns( wasFile == null ? null : wasFile.getStagedColumns() );
     file.setAppended( wasFile == null ? null : wasFile.getAppended() );

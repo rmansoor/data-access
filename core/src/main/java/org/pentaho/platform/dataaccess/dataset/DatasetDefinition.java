@@ -402,8 +402,8 @@ public class DatasetDefinition {
    * API connection. Credentials stay in those connections, never here. Each load fetches it first.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "transformation", "step", "parameters", "onlyNew",
-    "lastFile" } )
+  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "transformation", "step", "parameters", "dataServiceConnection",
+    "onlyNew", "lastFile" } )
   public static class RemoteSource {
     /** A PDI VFS connection's name. */
     private String connection;
@@ -421,6 +421,11 @@ public class DatasetDefinition {
     private String step;
     /** Values for the transformation's parameters, by name. */
     private java.util.Map<String, String> parameters = new java.util.LinkedHashMap<>();
+    /**
+     * For a transformation (CWBA-197): a PDI Data Services connection to query it through, live. Set, nothing is
+     * staged or loaded: reports read the step's current rows through a data service on each query.
+     */
+    private String dataServiceConnection;
     /** Scheduled reloads load only when a newer file arrived since the last load (reload on arrival). */
     private boolean onlyNew;
     /** The file the last fetch read; set by the server. */
@@ -492,6 +497,20 @@ public class DatasetDefinition {
 
     public boolean isOnlyNew() {
       return onlyNew;
+    }
+
+    public String getDataServiceConnection() {
+      return dataServiceConnection;
+    }
+
+    public void setDataServiceConnection( String dataServiceConnection ) {
+      this.dataServiceConnection = dataServiceConnection;
+    }
+
+    /** Whether a transformation is queried live through a data service rather than run into staging. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isLive() {
+      return transformation != null && dataServiceConnection != null && !dataServiceConnection.isBlank();
     }
 
     public void setOnlyNew( boolean onlyNew ) {

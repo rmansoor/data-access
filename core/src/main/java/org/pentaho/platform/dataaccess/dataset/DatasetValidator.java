@@ -82,6 +82,9 @@ public final class DatasetValidator {
     relationships( d, tables, run );
     security( d, columns, run );
     refresh( d.getRefresh(), run );
+    if ( live( d ) && d.getRefresh() != null && d.getRefresh().getMode() == DatasetDefinition.RefreshMode.SCHEDULED ) {
+      run.add( "refresh.mode", "can't be SCHEDULED for a live transformation: reports query it each time, nothing is reloaded" );
+    }
     return problems;
   }
 
@@ -204,7 +207,14 @@ public final class DatasetValidator {
       if ( r.getFolder() != null || r.getPattern() != null || r.getUrl() != null ) {
         run.add( "source.file.remote", "mixes a transformation with a folder or a path" );
       }
+      if ( !blank( r.getDataServiceConnection() ) && !r.getParameters().isEmpty() ) {
+        run.add( "source.file.remote.parameters", "apply only when the transformation is staged: a live data service runs it with "
+          + "its parameters' defaults" );
+      }
       return;
+    }
+    if ( !blank( r.getDataServiceConnection() ) ) {
+      run.add( "source.file.remote.dataServiceConnection", "only goes with a transformation" );
     }
     if ( vfs && blank( r.getFolder() ) ) {
       run.add( "source.file.remote.folder", "is required: the bucket and prefix to look in" );
@@ -550,6 +560,13 @@ public final class DatasetValidator {
         }
       }
     }
+  }
+
+  /** A FILE source fed live by a transformation through a data service (CWBA-197). */
+  static boolean live( DatasetDefinition d ) {
+    Source s = d.getSource();
+    return s != null && s.getType() == SourceType.FILE && s.getFile() != null && s.getFile().getRemote() != null
+      && s.getFile().getRemote().isLive();
   }
 
   private static void refresh( Refresh r, Run run ) {
