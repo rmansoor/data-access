@@ -42,7 +42,7 @@ public class DatasetFiles implements FileLocator {
 
   private static final Log LOG = LogFactory.getLog( DatasetFiles.class );
   /** What {@code source.file.path} holds for an uploaded file. */
-  static final Pattern STORED = Pattern.compile( "([a-z0-9][a-z0-9-]{0,59})/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\.(csv|txt|xlsx|parquet)" );
+  static final Pattern STORED = Pattern.compile( "([a-z0-9][a-z0-9-]{0,59})/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\\.(csv|txt|xlsx|parquet|json)" );
   private static final int SNIFF_BYTES = 8192;
 
   private final Supplier<Path> root;
@@ -74,7 +74,7 @@ public class DatasetFiles implements FileLocator {
       boolean oldExcel = originalName != null && originalName.toLowerCase( java.util.Locale.ROOT ).trim().endsWith( ".xls" );
       throw new DatasetApiException( Code.UNSUPPORTED_FILE, "file", oldExcel
         ? "\"" + originalName + "\" is an old-style Excel file (.xls): save it as an Excel Workbook (.xlsx) and upload that"
-        : "Only CSV files (.csv or .txt), Excel workbooks (.xlsx) and Parquet files (.parquet) can be uploaded"
+        : "Only CSV files (.csv or .txt), Excel workbooks (.xlsx), Parquet files (.parquet) and JSON files (.json) can be uploaded"
           + ( originalName == null ? "" : ", not \"" + originalName + "\"" ), null, null );
     }
     String name = datasetId + "/" + UUID.randomUUID() + "." + ext;
@@ -217,6 +217,9 @@ public class DatasetFiles implements FileLocator {
     String n = originalName.toLowerCase( java.util.Locale.ROOT ).trim();
     if ( n.endsWith( ".csv" ) ) {
       return "csv";
+    }
+    if ( n.endsWith( ".json" ) ) {
+      return "json";
     }
     if ( n.endsWith( ".txt" ) || n.endsWith( ".tsv" ) ) {
       return "txt";

@@ -582,6 +582,25 @@ public class DatasetsResource {
   }
 
   // ------------------------------------------------------------------------------------------------
+  // Remote files (CWBA-77)
+
+  /**
+   * Fetches a remote file dataset's file now (If-Match): {@code {"file": {name, modified, size, fetchedAt},
+   * "unchanged": bool}} with the dataset's new ETag. With {@code onlyNew=true}, a file no newer than the last is left.
+   */
+  @POST
+  @Path( "{id}/pull" )
+  public Response pull( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch,
+                        @QueryParam( "onlyNew" ) boolean onlyNew ) {
+    return handle( () -> {
+      DatasetService s = service.get();
+      DatasetService.Pulled p = s.pull( id, expected( s, id, ifMatch ), onlyNew );
+      return Response.ok( mapper.writeValueAsString( java.util.Map.of( "file", p.getFile(), "unchanged", p.isUnchanged() ) ) )
+        .tag( etag( p.dataset ) ).build();
+    } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
   // Lineage (CWBA-80)
 
   /**
