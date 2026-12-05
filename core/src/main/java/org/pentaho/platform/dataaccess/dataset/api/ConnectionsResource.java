@@ -104,4 +104,15 @@ public class ConnectionsResource {
       return Response.noContent().build();
     } );
   }
+
+  /**
+   * A PDI transformation in the repository (CWBA-78): {@code {"steps": [names], "parameters": {name: default}}}, to choose
+   * the step a dataset reads and the parameters to pass.
+   */
+  @GET
+  @Path( "transformation" )
+  public Response transformation( @QueryParam( "path" ) String path ) {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().describeTransformation( path ) ) )
+      .build() );
+  }
 }

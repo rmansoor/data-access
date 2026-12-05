@@ -402,7 +402,8 @@ public class DatasetDefinition {
    * API connection. Credentials stay in those connections, never here. Each load fetches it first.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "onlyNew", "lastFile" } )
+  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "transformation", "step", "parameters", "transformationVersion", "onlyNew",
+    "lastFile" } )
   public static class RemoteSource {
     /** A PDI VFS connection's name. */
     private String connection;
@@ -414,6 +415,17 @@ public class DatasetDefinition {
     private String apiConnection;
     /** Under the API connection's base URL: the path and query to GET, such as {@code /v1/orders?status=open}. */
     private String url;
+    /** A PDI transformation in the repository (CWBA-78): its {@code step}'s rows, each load running it. */
+    private String transformation;
+    /** The transformation's step whose output rows are the dataset's rows. */
+    private String step;
+    /** Values for the transformation's parameters, by name. */
+    private java.util.Map<String, String> parameters = new java.util.LinkedHashMap<>();
+    /**
+     * The transformation's version when an administrator last saved the dataset; set by the server. A run is refused
+     * when the file has changed since, so editing the file can't change what the server runs.
+     */
+    private String transformationVersion;
     /** Scheduled reloads load only when a newer file arrived since the last load (reload on arrival). */
     private boolean onlyNew;
     /** The file the last fetch read; set by the server. */
@@ -459,6 +471,38 @@ public class DatasetDefinition {
       this.url = url;
     }
 
+    public String getTransformation() {
+      return transformation;
+    }
+
+    public void setTransformation( String transformation ) {
+      this.transformation = transformation;
+    }
+
+    public String getStep() {
+      return step;
+    }
+
+    public void setStep( String step ) {
+      this.step = step;
+    }
+
+    public String getTransformationVersion() {
+      return transformationVersion;
+    }
+
+    public void setTransformationVersion( String transformationVersion ) {
+      this.transformationVersion = transformationVersion;
+    }
+
+    public java.util.Map<String, String> getParameters() {
+      return parameters;
+    }
+
+    public void setParameters( java.util.Map<String, String> parameters ) {
+      this.parameters = parameters == null ? new java.util.LinkedHashMap<>() : new java.util.LinkedHashMap<>( parameters );
+    }
+
     public boolean isOnlyNew() {
       return onlyNew;
     }
@@ -478,12 +522,31 @@ public class DatasetDefinition {
 
   /** A remote file as last fetched: its name, when it last changed, its size. */
   @JsonInclude( JsonInclude.Include.NON_NULL )
-  @JsonPropertyOrder( { "name", "modified", "size", "fetchedAt" } )
+  @JsonPropertyOrder( { "name", "modified", "size", "fetchedAt", "rows", "runLog" } )
   public static class RemoteFile {
     private String name;
     private String modified;
     private Long size;
     private String fetchedAt;
+    /** A transformation: the rows its step wrote, and its run's log (GET {id}/runlogs/{runLog}). */
+    private Long rows;
+    private String runLog;
+
+    public Long getRows() {
+      return rows;
+    }
+
+    public void setRows( Long rows ) {
+      this.rows = rows;
+    }
+
+    public String getRunLog() {
+      return runLog;
+    }
+
+    public void setRunLog( String runLog ) {
+      this.runLog = runLog;
+    }
 
     public RemoteFile() {
     }

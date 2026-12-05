@@ -162,4 +162,33 @@ public class DatasetSettingsResource {
       return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setFileConnectionAccess( list ) ) ).build();
     } );
   }
+
+  /**
+   * Administrators: where datasets' transformations come from, and whether steps that run code are allowed:
+   * {@code {folder, allowCodeSteps}}.
+   */
+  @GET
+  @Path( "transformations" )
+  public Response getTransformationSettings() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().transformationSettings() ) )
+      .build() );
+  }
+
+  /** Administrators: {@code {folder, allowCodeSteps}}. The folder must be writable by administrators only; each run checks. */
+  @PUT
+  @Path( "transformations" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response setTransformationSettings( String body ) {
+    return DatasetsResource.respond( () -> {
+      org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings;
+      try {
+        settings = DatasetsResource.MAPPER.readValue( body == null || body.isBlank() ? "{}" : body,
+          org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.class );
+      } catch ( JsonProcessingException e ) {
+        DatasetFormatException f = DatasetJson.explain( e );
+        throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setTransformationSettings( settings ) ) ).build();
+    } );
+  }
 }

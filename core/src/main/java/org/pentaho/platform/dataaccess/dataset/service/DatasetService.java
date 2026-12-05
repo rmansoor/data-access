@@ -184,6 +184,7 @@ public class DatasetService {
       definition.setOwner( currentUser.get() );
     }
     keepServerFields( definition, null );
+    guardTransformation( definition, null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
     return store.create( definition );
   }
@@ -211,6 +212,7 @@ public class DatasetService {
         null, null );
     }
     keepServerFields( definition, current );
+    guardTransformation( definition, current );
     // A certification vouches for what was reviewed: it goes when the data or model changes, not with a renaming.
     definition.setCertification( sameContent( definition, current ) ? current.getCertification() : null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
@@ -280,6 +282,11 @@ public class DatasetService {
       sources.history().deleteAll( id );
     } catch ( RuntimeException e ) {
       LOG.warn( "Dataset " + id + " was deleted but its refresh history could not be", e );
+    }
+    try {
+      sources.runLogs().deleteAll( id );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + id + " was deleted but its run logs could not be", e );
     }
     if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
@@ -404,6 +411,166 @@ public class DatasetService {
     public boolean isUnchanged() {
       return unchanged;
     }
+  }
+
+  /** A transformation that ran and failed: its run log's id. */
+  static final class RunFailed extends DatasetApiException {
+    final String runLog;
+
+    RunFailed( String message, String runLog ) {
+      super( Code.SOURCE_FAILED, "source.file.remote.transformation", message, null, null );
+      this.runLog = runLog;
+    }
+  }
+
+  /** The end of a run's log, to say why it failed. */
+  private static String lastLines( String log ) {
+    if ( log == null || log.isBlank() ) {
+      return "";
+    }
+    String[] lines = log.strip().split( "\\R" );
+    StringBuilder b = new StringBuilder( "\n" );
+    for ( int i = Math.max( 0, lines.length - 5 ); i < lines.length; i++ ) {
+      b.append( lines[ i ] ).append( '\n' );
+    }
+    return b.toString().stripTrailing();
+  }
+
+  /** A transformation's steps and parameters (with defaults), to choose the output step; administrators, as they read it. */
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Described describeTransformation( String path ) {
+    requireManage();
+    requireAdministrator( "Only administrators choose the transformations datasets run" );
+    if ( path == null || !path.trim().startsWith( "/" ) || !path.trim().toLowerCase( Locale.ROOT ).endsWith( ".ktr" ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "path", "Give a transformation's repository path, such as /public/etl/orders.ktr",
+        null, null );
+    }
+    try {
+      return sources.transformations().describe( sources.repositoryFiles().read( path.trim() ) );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "path", e.getMessage(), null, e );
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Who may run which transformation (review of #31): running one is running code on the server.
+
+  private void requireAdministrator( String why ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, why );
+    }
+  }
+
+  private static DatasetDefinition.RemoteSource remoteOf( DatasetDefinition d ) {
+    Source s = d == null ? null : d.getSource();
+    return s == null || s.getType() != SourceType.FILE || s.getFile() == null ? null : s.getFile().getRemote();
+  }
+
+  private static boolean runsTransformation( DatasetDefinition.RemoteSource r ) {
+    return r != null && r.getTransformation() != null && !r.getTransformation().isBlank();
+  }
+
+  /** What decides what a transformation dataset runs: the file, the step and its parameters. */
+  static boolean sameRun( DatasetDefinition.RemoteSource a, DatasetDefinition.RemoteSource b ) {
+    return java.util.Objects.equals( a.getTransformation() == null ? null : a.getTransformation().trim(),
+      b.getTransformation() == null ? null : b.getTransformation().trim() )
+      && java.util.Objects.equals( a.getStep(), b.getStep() ) && java.util.Objects.equals( a.getParameters(), b.getParameters() );
+  }
+
+  /**
+   * Only administrators choose what a dataset runs: its transformation, step and parameters. Their save approves the
+   * file as it is now: its version is kept, and a run of any other version is refused. Others may change the rest of
+   * the dataset; the approved version stays.
+   */
+  private void guardTransformation( DatasetDefinition incoming, DatasetDefinition current ) {
+    DatasetDefinition.RemoteSource in = remoteOf( incoming );
+    if ( !runsTransformation( in ) ) {
+      if ( in != null ) {
+        in.setTransformationVersion( null );
+      }
+      return;
+    }
+    DatasetDefinition.RemoteSource was = remoteOf( current );
+    if ( !permissions.canAdminister() ) {
+      if ( !runsTransformation( was ) || !sameRun( in, was ) ) {
+        throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "Only administrators may choose the "
+          + "transformation a dataset runs, its step or its parameters: running one runs code on the server", null, null );
+      }
+      in.setTransformationVersion( was.getTransformationVersion() );
+      return;
+    }
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings = sources.transformationSettings().get();
+    String path = in.getTransformation().trim();
+    if ( !settings.holds( path ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.file.remote.transformation", "must be in " + settings.getFolder()
+        + ", the folder datasets' transformations come from (Settings)", List.of( new DatasetProblem( "source.file.remote.transformation",
+        "must be in " + settings.getFolder() ) ), null );
+    }
+    in.setTransformationVersion( sources.transformationFiles().stamp( path ) );
+  }
+
+  /** Before a run: the file is in the trusted folder, only administrators can change it, and it's the approved version. */
+  private void requireTrustedTransformation( DatasetDefinition.RemoteSource r ) {
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings = sources.transformationSettings().get();
+    String path = r.getTransformation().trim();
+    String refused = "The transformation " + path + " won't run: ";
+    if ( !settings.holds( path ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + "it isn't in " + settings.getFolder()
+        + ", the folder datasets' transformations come from", null, null );
+    }
+    String others = sources.transformationFiles().writableByOthers( path );
+    if ( others != null ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + others + ". Only administrators may "
+        + "be able to change what the server runs", null, null );
+    }
+    String now = sources.transformationFiles().stamp( path );
+    if ( now == null || !now.equals( r.getTransformationVersion() ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + "it changed since an administrator "
+        + "saved this dataset. An administrator reviews it and saves the dataset again", null, null );
+    }
+  }
+
+  /** Steps that run code are refused unless an administrator allowed them. */
+  private void requireNoCodeSteps( String path, byte[] ktr ) throws java.io.IOException {
+    if ( sources.transformationSettings().get().isAllowCodeSteps() ) {
+      return;
+    }
+    List<String> code = org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps( ktr );
+    if ( !code.isEmpty() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "The transformation " + path + " won't run: "
+        + "its steps " + String.join( ", ", code ) + " run code, which administrators haven't allowed (Settings)", null, null );
+    }
+  }
+
+  /** Administrators: where datasets' transformations come from, and whether code steps are allowed. */
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationSettings transformationSettings() {
+    requireAdministrator( "Only administrators see where datasets' transformations come from" );
+    return sources.transformationSettings().get();
+  }
+
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationSettings setTransformationSettings(
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings ) {
+    requireAdministrator( "Only administrators choose where datasets' transformations come from" );
+    String f = settings.getFolder() == null ? "" : settings.getFolder().trim().replaceAll( "/+$", "" );
+    if ( !f.startsWith( "/" ) || f.length() < 2 || org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( f ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "folder", "must be a repository folder such as "
+        + org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.DEFAULT_FOLDER, null, null );
+    }
+    settings.setFolder( f );
+    sources.transformationSettings().set( settings );
+    return sources.transformationSettings().get();
+  }
+
+  /**
+   * One of a transformation dataset's run logs (CWBA-78), for those who may change the dataset: a Kettle log can print
+   * parameter values and database URLs.
+   */
+  public RunLogs.RunLog runLog( String id, String logId ) {
+    requireManage();
+    requireValidId( id, "" );
+    writable( id );
+    return sources.runLogs().get( id, logId )
+      .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No run log " + logId + " for this dataset (the last " + RunLogs.KEEP
+        + " are kept)" ) );
   }
 
   /**
@@ -622,7 +789,50 @@ public class DatasetService {
     DatasetDefinition.RemoteFile meta;
     String now = java.time.Instant.now().toString();
     try {
-      if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
+      if ( r.getTransformation() != null && !r.getTransformation().isBlank() ) {
+        // A PDI transformation (CWBA-78): run now, its step's rows written as CSV, its log kept.
+        String ktrPath = r.getTransformation().trim();
+        requireTrustedTransformation( r );
+        byte[] ktr = sources.repositoryFiles().read( ktrPath );
+        requireNoCodeSteps( ktrPath, ktr );
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile( "dataset-run-", ".csv" );
+        try {
+          org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Result res;
+          try ( java.io.OutputStream out = java.nio.file.Files.newOutputStream( tmp ) ) {
+            res = sources.transformations().run( ktr, r.getStep(), r.getParameters(), out );
+          }
+          RunLogs.RunLog log = new RunLogs.RunLog();
+          log.id = java.util.UUID.randomUUID().toString();
+          log.at = now;
+          log.transformation = ktrPath;
+          log.ok = res.ok;
+          log.rows = res.rows;
+          log.log = res.log;
+          try {
+            sources.runLogs().add( id, log );
+          } catch ( RuntimeException e ) {
+            LOG.warn( "The run log of dataset " + id + " couldn't be kept", e );
+          }
+          if ( !res.ok ) {
+            throw new RunFailed( "The transformation " + ktrPath + " failed: " + res.error + lastLines( res.log ), log.id );
+          }
+          String base = ktrPath.substring( ktrPath.lastIndexOf( '/' ) + 1 ).replaceAll( "(?i)\\.ktr$", "" );
+          name = base + ".csv";
+          meta = new DatasetDefinition.RemoteFile( ktrPath, now, java.nio.file.Files.size( tmp ), now );
+          meta.setRows( res.rows );
+          meta.setRunLog( log.id );
+          try ( java.io.InputStream in = java.nio.file.Files.newInputStream( tmp ) ) {
+            stored = files.store( id, name, in );
+          }
+          // Written by the runner: a header, commas, double quotes.
+          file.setHeaderRow( true );
+          file.setDelimiter( "," );
+          file.setEnclosure( "\"" );
+          file.setEncoding( "UTF-8" );
+        } finally {
+          java.nio.file.Files.deleteIfExists( tmp );
+        }
+      } else if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
         requireFileAccess( r.getConnection(), r.getFolder() );
         List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found =
           sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
@@ -1915,7 +2125,31 @@ public class DatasetService {
     FileSource f = current.getDefinition().getSource() == null ? null : current.getDefinition().getSource().getFile();
     if ( f != null && f.getRemote() != null ) {
       // A remote file is fetched first; with onlyNew, a reload with no newer file does nothing (reload on arrival).
-      Pulled pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
+      Pulled pulled;
+      String started = java.time.Instant.now().toString();
+      try {
+        pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
+      } catch ( RuntimeException e ) {
+        // A source that couldn't be fetched (a transformation that failed) is a failed refresh: the dataset warns of it.
+        DatasetRefresh failed = new DatasetRefresh();
+        failed.setId( java.util.UUID.randomUUID().toString() );
+        failed.setMode( DatasetRefresh.Mode.LOAD );
+        failed.setTrigger( trigger );
+        failed.setUser( currentUser.get() );
+        failed.setStarted( started );
+        failed.setFinished( java.time.Instant.now().toString() );
+        failed.setState( DatasetRefresh.State.FAILED );
+        failed.setError( e.getMessage() );
+        if ( e instanceof RunFailed ) {
+          failed.setRunLog( ( (RunFailed) e ).runLog );
+        }
+        try {
+          sources.history().add( id, failed );
+        } catch ( RuntimeException h ) {
+          LOG.warn( "Could not record the failed load of dataset " + id, h );
+        }
+        throw e;
+      }
       if ( pulled.unchanged ) {
         LOG.info( "Dataset " + id + ": no newer file than " + f.getRemote().getLastFile().getName() + ", so not reloaded" );
         return null;
@@ -2130,6 +2364,10 @@ public class DatasetService {
     record.setUser( currentUser.get() );
     record.setFile( load.newFile == null ? null : load.newFile.getOriginalName() );
     record.setStarted( java.time.Instant.now().toString() );
+    FileSource loaded = load.definition.getSource() == null ? null : load.definition.getSource().getFile();
+    if ( loaded != null && loaded.getRemote() != null && loaded.getRemote().getTransformation() != null && loaded.getRemote().getLastFile() != null ) {
+      record.setRunLog( loaded.getRemote().getLastFile().getRunLog() );
+    }
     try {
       DatasetDefinition d = load.definition;
       Source source = d.getSource();
