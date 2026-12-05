@@ -184,6 +184,7 @@ public class DatasetService {
       definition.setOwner( currentUser.get() );
     }
     keepServerFields( definition, null );
+    guardTransformation( definition, null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
     return store.create( definition );
   }
@@ -211,6 +212,7 @@ public class DatasetService {
         null, null );
     }
     keepServerFields( definition, current );
+    guardTransformation( definition, current );
     // A certification vouches for what was reviewed: it goes when the data or model changes, not with a renaming.
     definition.setCertification( sameContent( definition, current ) ? current.getCertification() : null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
@@ -434,9 +436,10 @@ public class DatasetService {
     return b.toString().stripTrailing();
   }
 
-  /** A transformation's steps and parameters (with defaults), to choose the output step; as the caller reads it. */
+  /** A transformation's steps and parameters (with defaults), to choose the output step; administrators, as they read it. */
   public org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Described describeTransformation( String path ) {
     requireManage();
+    requireAdministrator( "Only administrators choose the transformations datasets run" );
     if ( path == null || !path.trim().startsWith( "/" ) || !path.trim().toLowerCase( Locale.ROOT ).endsWith( ".ktr" ) ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "path", "Give a transformation's repository path, such as /public/etl/orders.ktr",
         null, null );
@@ -448,11 +451,123 @@ public class DatasetService {
     }
   }
 
-  /** One of a transformation dataset's run logs (CWBA-78). */
+  // ------------------------------------------------------------------------------------------------
+  // Who may run which transformation (review of #31): running one is running code on the server.
+
+  private void requireAdministrator( String why ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, why );
+    }
+  }
+
+  private static DatasetDefinition.RemoteSource remoteOf( DatasetDefinition d ) {
+    Source s = d == null ? null : d.getSource();
+    return s == null || s.getType() != SourceType.FILE || s.getFile() == null ? null : s.getFile().getRemote();
+  }
+
+  private static boolean runsTransformation( DatasetDefinition.RemoteSource r ) {
+    return r != null && r.getTransformation() != null && !r.getTransformation().isBlank();
+  }
+
+  /** What decides what a transformation dataset runs: the file, the step and its parameters. */
+  static boolean sameRun( DatasetDefinition.RemoteSource a, DatasetDefinition.RemoteSource b ) {
+    return java.util.Objects.equals( a.getTransformation() == null ? null : a.getTransformation().trim(),
+      b.getTransformation() == null ? null : b.getTransformation().trim() )
+      && java.util.Objects.equals( a.getStep(), b.getStep() ) && java.util.Objects.equals( a.getParameters(), b.getParameters() );
+  }
+
+  /**
+   * Only administrators choose what a dataset runs: its transformation, step and parameters. Their save approves the
+   * file as it is now: its version is kept, and a run of any other version is refused. Others may change the rest of
+   * the dataset; the approved version stays.
+   */
+  private void guardTransformation( DatasetDefinition incoming, DatasetDefinition current ) {
+    DatasetDefinition.RemoteSource in = remoteOf( incoming );
+    if ( !runsTransformation( in ) ) {
+      if ( in != null ) {
+        in.setTransformationVersion( null );
+      }
+      return;
+    }
+    DatasetDefinition.RemoteSource was = remoteOf( current );
+    if ( !permissions.canAdminister() ) {
+      if ( !runsTransformation( was ) || !sameRun( in, was ) ) {
+        throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "Only administrators may choose the "
+          + "transformation a dataset runs, its step or its parameters: running one runs code on the server", null, null );
+      }
+      in.setTransformationVersion( was.getTransformationVersion() );
+      return;
+    }
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings = sources.transformationSettings().get();
+    String path = in.getTransformation().trim();
+    if ( !settings.holds( path ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.file.remote.transformation", "must be in " + settings.getFolder()
+        + ", the folder datasets' transformations come from (Settings)", List.of( new DatasetProblem( "source.file.remote.transformation",
+        "must be in " + settings.getFolder() ) ), null );
+    }
+    in.setTransformationVersion( sources.transformationFiles().stamp( path ) );
+  }
+
+  /** Before a run: the file is in the trusted folder, only administrators can change it, and it's the approved version. */
+  private void requireTrustedTransformation( DatasetDefinition.RemoteSource r ) {
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings = sources.transformationSettings().get();
+    String path = r.getTransformation().trim();
+    String refused = "The transformation " + path + " won't run: ";
+    if ( !settings.holds( path ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + "it isn't in " + settings.getFolder()
+        + ", the folder datasets' transformations come from", null, null );
+    }
+    String others = sources.transformationFiles().writableByOthers( path );
+    if ( others != null ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + others + ". Only administrators may "
+        + "be able to change what the server runs", null, null );
+    }
+    String now = sources.transformationFiles().stamp( path );
+    if ( now == null || !now.equals( r.getTransformationVersion() ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + "it changed since an administrator "
+        + "saved this dataset. An administrator reviews it and saves the dataset again", null, null );
+    }
+  }
+
+  /** Steps that run code are refused unless an administrator allowed them. */
+  private void requireNoCodeSteps( String path, byte[] ktr ) throws java.io.IOException {
+    if ( sources.transformationSettings().get().isAllowCodeSteps() ) {
+      return;
+    }
+    List<String> code = org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps( ktr );
+    if ( !code.isEmpty() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "The transformation " + path + " won't run: "
+        + "its steps " + String.join( ", ", code ) + " run code, which administrators haven't allowed (Settings)", null, null );
+    }
+  }
+
+  /** Administrators: where datasets' transformations come from, and whether code steps are allowed. */
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationSettings transformationSettings() {
+    requireAdministrator( "Only administrators see where datasets' transformations come from" );
+    return sources.transformationSettings().get();
+  }
+
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationSettings setTransformationSettings(
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings ) {
+    requireAdministrator( "Only administrators choose where datasets' transformations come from" );
+    String f = settings.getFolder() == null ? "" : settings.getFolder().trim().replaceAll( "/+$", "" );
+    if ( !f.startsWith( "/" ) || f.length() < 2 || org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( f ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "folder", "must be a repository folder such as "
+        + org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.DEFAULT_FOLDER, null, null );
+    }
+    settings.setFolder( f );
+    sources.transformationSettings().set( settings );
+    return sources.transformationSettings().get();
+  }
+
+  /**
+   * One of a transformation dataset's run logs (CWBA-78), for those who may change the dataset: a Kettle log can print
+   * parameter values and database URLs.
+   */
   public RunLogs.RunLog runLog( String id, String logId ) {
-    requireView();
+    requireManage();
     requireValidId( id, "" );
-    readable( id );
+    writable( id );
     return sources.runLogs().get( id, logId )
       .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No run log " + logId + " for this dataset (the last " + RunLogs.KEEP
         + " are kept)" ) );
@@ -677,7 +792,9 @@ public class DatasetService {
       if ( r.getTransformation() != null && !r.getTransformation().isBlank() ) {
         // A PDI transformation (CWBA-78): run now, its step's rows written as CSV, its log kept.
         String ktrPath = r.getTransformation().trim();
+        requireTrustedTransformation( r );
         byte[] ktr = sources.repositoryFiles().read( ktrPath );
+        requireNoCodeSteps( ktrPath, ktr );
         java.nio.file.Path tmp = java.nio.file.Files.createTempFile( "dataset-run-", ".csv" );
         try {
           org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Result res;

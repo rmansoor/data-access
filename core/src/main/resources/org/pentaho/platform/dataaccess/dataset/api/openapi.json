@@ -638,7 +638,7 @@
         "tags": ["Datasets"],
         "operationId": "getDatasetRunLog",
         "summary": "A transformation dataset's run log",
-        "description": "CWBA-78. The PDI log of one run of the dataset's transformation, as text; each refresh of such a dataset names its run log (`runLog`). The last 20 are kept.",
+        "description": "CWBA-78. The PDI log of one run of the dataset's transformation, as text; each refresh of such a dataset names its run log (`runLog`). The last 20 are kept. Only those who may change the dataset: a Kettle log can print parameter values and database URLs.",
         "responses": {
           "200": { "description": "The log", "content": { "text/plain": { "schema": { "type": "string" } } } },
           "403": { "$ref": "#/components/responses/Forbidden" },
@@ -769,6 +769,21 @@
         "description": "Administrators. `[{name, root?}]` replaces the list; `root` limits a connection to folders under it (no `..`). Kept in /etc/datasets/secure, administrator-only.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "root": { "type": "string" } }, "required": ["name"] } } } } },
         "responses": { "200": { "description": "The connections, as GET answers" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
+    "/data-access/api/v2/settings/transformations": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "Where datasets' transformations come from",
+        "description": "Administrators. `{folder, allowCodeSteps}`. Only administrators choose a dataset's transformation, step and parameters; their save records the file's version. Each run checks that the file is in `folder`, that only administrators can write it (its permissions and the folders it inherits from), that it is the version saved, and, unless `allowCodeSteps`, that it has no step that runs code (Execute a process, User Defined Java Class or Expression, JavaScript, Script, SSH, XSLT, rules, or steps running other transformations or jobs). A refused run answers 403, and a refused scheduled reload is a failed refresh.",
+        "responses": { "200": { "description": "The settings" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["Settings"],
+        "summary": "Choose where datasets' transformations come from",
+        "description": "Administrators. `{folder, allowCodeSteps}`; the folder (default /public/datasets/transformations) must be writable by administrators only. Kept in /etc/datasets/secure.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "folder": { "type": "string" }, "allowCodeSteps": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "The settings" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
       }
     },
     "/data-access/api/v2/settings/api-connections": {

@@ -82,6 +82,8 @@ public final class SourceAdapters {
     adapters.transformations = new TransformationRunner.Kettle();
     adapters.runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InRepository();
     adapters.repositoryFiles = SourceAdapters::readRepositoryFile;
+    adapters.transformationSettings = new TransformationSettings.InRepository();
+    adapters.transformationFiles = new TransformationFiles.InRepository();
     adapters.fileAccess = new FileConnectionAccess.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
@@ -245,6 +247,36 @@ public final class SourceAdapters {
   public SourceAdapters withTransformations( TransformationRunner transformations, RepositoryReader files ) {
     this.transformations = transformations;
     this.repositoryFiles = files;
+    return this;
+  }
+
+  private TransformationSettings.Store transformationSettings = new TransformationSettings.InMemory();
+  /** Without a repository nothing is trusted: a run is refused. */
+  private TransformationFiles transformationFiles = new TransformationFiles() {
+    @Override
+    public String stamp( String path ) {
+      return null;
+    }
+
+    @Override
+    public String writableByOthers( String path ) {
+      return "no repository to check " + path + " in";
+    }
+  };
+
+  /** Where datasets' transformations may come from, and whether code steps are allowed (administrators). */
+  public TransformationSettings.Store transformationSettings() {
+    return transformationSettings;
+  }
+
+  /** Transformation files' versions and who may write them, as the system sees them. */
+  public TransformationFiles transformationFiles() {
+    return transformationFiles;
+  }
+
+  public SourceAdapters withTransformationPolicy( TransformationSettings.Store settings, TransformationFiles files ) {
+    this.transformationSettings = settings;
+    this.transformationFiles = files;
     return this;
   }
 
