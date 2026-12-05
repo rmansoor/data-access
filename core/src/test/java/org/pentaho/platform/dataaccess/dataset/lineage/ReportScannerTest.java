@@ -85,4 +85,49 @@ public class ReportScannerTest {
     assertEquals( Set.of( "[Ordered].[Year]", "[Place.Geo].[Country]", "[Measures].[Sales]", "[Measures].[Margin]" ),
       PublishedFields.mdx( schema ) );
   }
+
+  private static byte[] prpt( String datasourceXml, int extraEntries ) throws Exception {
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    try ( java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream( out ) ) {
+      for ( int i = 0; i < extraEntries; i++ ) {
+        z.putNextEntry( new java.util.zip.ZipEntry( "filler/" + i + ".txt" ) );
+        z.closeEntry();
+      }
+      z.putNextEntry( new java.util.zip.ZipEntry( "datasources/pmd-ds.xml" ) );
+      z.write( datasourceXml.getBytes( StandardCharsets.UTF_8 ) );
+      z.closeEntry();
+    }
+    return out.toByteArray();
+  }
+
+  @Test
+  public void escapedValuesAreDecodedSoADeleteIsStillGuarded() throws Exception {
+    // MQL escaped inside the datasource XML: "A&B" is written &amp;amp; there.
+    String mql = "&lt;mql&gt;&lt;domain_id&gt;Steel&amp;amp;Wheels/metadata.xmi&lt;/domain_id&gt;&lt;model_id&gt;BV&amp;amp;1&lt;/model_id&gt;"
+      + "&lt;column&gt;BC_A&amp;amp;B&lt;/column&gt;&lt;/mql&gt;";
+    assertEquals( "DOMAIN Steel&Wheels/metadata.xmi/BV&1 [BC_A&B]",
+      describe( ReportScanner.scan( "/a/x.prpti", prpt( "<data><query>" + mql + "</query></data>", 0 ) ).references ) );
+    // The same query in CDATA, its value escaped once.
+    String cdata = "<data><query><![CDATA[<mql><domain_id>Steel&amp;Wheels/metadata.xmi</domain_id></mql>]]></query></data>";
+    assertEquals( "DOMAIN Steel&Wheels/metadata.xmi []", describe( ReportScanner.scan( "/a/y.prpti", prpt( cdata, 0 ) ).references ) );
+    // Single quotes, a numeric entity.
+    assertEquals( "CATALOG Steel&Wheels/Sales []",
+      describe( ReportScanner.scan( "/a/x.xanalyzer", "<report catalog='Steel&#38;Wheels' cube='Sales'/>".getBytes( StandardCharsets.UTF_8 ) )
+        .references ) );
+    assertEquals( "DOMAIN A&B []", describe( ReportScanner.scan( "/a/z.prpti", prpt( "<x domain='A&amp;amp;B'/>", 0 ) ).references ) );
+    // A Mondrian URL in a CDA file, then in an olap4j connection string (';' separates).
+    assertEquals( "CATALOG Steel&Wheels []", describe( ReportScanner.scan( "/a/x.cda",
+      "<CDADescriptor><Catalog>mondrian:/Steel&amp;Wheels</Catalog></CDADescriptor>".getBytes( StandardCharsets.UTF_8 ) ).references ) );
+    assertEquals( "CATALOG Steel&Wheels []", describe( ReportScanner.scan( "/a/w.prpt",
+      prpt( "<c url=\"jdbc:mondrian:Catalog=mondrian:/Steel&amp;amp;Wheels;JdbcDrivers=x\"/>", 0 ) ).references ) );
+  }
+
+  @Test
+  public void aZipWithTooManyEntriesIsReadNoFurther() throws Exception {
+    byte[] crafted = prpt( "<x domain='Late'/>", ReportScanner.MAX_ENTRIES + 5 );
+    long start = System.nanoTime();
+    assertEquals( "", describe( ReportScanner.scan( "/a/crafted.prpt", crafted ).references ) );
+    assertTrue( System.nanoTime() - start < 10_000_000_000L );
+    assertEquals( "DOMAIN Late []", describe( ReportScanner.scan( "/a/fine.prpt", prpt( "<x domain='Late'/>", 10 ) ).references ) );
+  }
 }

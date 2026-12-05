@@ -82,6 +82,7 @@ public final class SourceAdapters {
     adapters.transformations = new TransformationRunner.Kettle();
     adapters.runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InRepository();
     adapters.repositoryFiles = SourceAdapters::readRepositoryFile;
+    adapters.fileAccess = new FileConnectionAccess.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -203,6 +204,17 @@ public final class SourceAdapters {
     }
   };
   private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
+  private FileConnectionAccess.Store fileAccess = new FileConnectionAccess.InMemory();
+
+  /** Which VFS connections datasets may use, and under which folders (chosen by administrators). */
+  public FileConnectionAccess.Store fileAccess() {
+    return fileAccess;
+  }
+
+  public SourceAdapters withFileAccess( FileConnectionAccess.Store fileAccess ) {
+    this.fileAccess = fileAccess;
+    return this;
+  }
 
   private TransformationRunner transformations = new TransformationRunner.Kettle();
   private org.pentaho.platform.dataaccess.dataset.service.RunLogs runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InMemory();

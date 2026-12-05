@@ -237,7 +237,13 @@ public class DatasetService {
     requireVersion( expectedVersion );
     DatasetDefinition d = writable( id ).getDefinition();
     if ( !confirmed && PublishedIds.published( d ) ) {
-      refreshLineageQuietly();
+      // Time-boxed: after a long downtime a big repository could make the delete time out. Unread files mean "not known
+      // yet", never "unused", so the delete waits for them (or is confirmed).
+      org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex scanned = refreshLineageQuietly( DELETE_SCAN_BUDGET );
+      if ( scanned != null && scanned.getPending() > 0 ) {
+        throw new DatasetApiException( Code.IN_USE, "", "Which reports use this dataset is still being worked out (" + scanned.getPending()
+          + " report files left to read). Try again in a minute, or confirm to delete it anyway.", List.of(), null );
+      }
       Downstream used = downstream( d );
       if ( !used.reports.isEmpty() || used.hidden > 0 ) {
         List<DatasetProblem> problems = new ArrayList<>();
@@ -452,15 +458,87 @@ public class DatasetService {
         + " are kept)" ) );
   }
 
-  /** The VFS connections a remote file dataset may read from: names and types, no settings. */
+  /**
+   * The VFS connections a remote file dataset may read from (those an administrator allowed): names and types, no
+   * settings.
+   */
   public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection> fileConnections() {
     requireManage();
     try {
-      return sources.remote().connections();
+      List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed = sources.fileAccess().get();
+      return sources.remote().connections().stream()
+        .filter( c -> org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.find( allowed, c.name ).isPresent() )
+        .collect( Collectors.toList() );
     } catch ( RuntimeException e ) {
       LOG.warn( "The file connections couldn't be listed", e );
       throw new DatasetApiException( Code.SOURCE_FAILED, "", "The file connections couldn't be listed: " + e.getMessage(), null, e );
     }
+  }
+
+  /**
+   * Refuses a VFS connection an administrator hasn't allowed for datasets, or a folder outside the root they gave it
+   * (or one that climbs with {@code ..}).
+   */
+  private void requireFileAccess( String connection, String folder ) {
+    org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = org.pentaho.platform.dataaccess.dataset.source
+      .FileConnectionAccess.find( sources.fileAccess().get(), connection )
+      .orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "Datasets may not use the file "
+        + "connection \"" + connection + "\": an administrator chooses which ones they may (Settings, file connections)", null, null ) );
+    if ( !org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.within( a.getRoot(), folder ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.folder", "Datasets may read only "
+        + ( a.getRoot() == null || a.getRoot().isBlank() ? "folders of" : "folders under " + a.getRoot() + " in" ) + " \"" + connection
+        + "\", without ..", null, null );
+    }
+  }
+
+  /** Administrators: every VFS connection, whether datasets may use it, and under which folder. */
+  public List<java.util.Map<String, Object>> fileConnectionAccess() {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may see which file connections datasets may use" );
+    }
+    List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed = sources.fileAccess().get();
+    List<java.util.Map<String, Object>> out = new ArrayList<>();
+    for ( org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection c : sources.remote().connections() ) {
+      java.util.Optional<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> a =
+        org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.find( allowed, c.name );
+      java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+      row.put( "name", c.name );
+      row.put( "type", c.type );
+      row.put( "allowed", a.isPresent() );
+      a.map( org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed::getRoot ).filter( r -> !r.isBlank() )
+        .ifPresent( r -> row.put( "root", r ) );
+      out.add( row );
+    }
+    return out;
+  }
+
+  /** Administrators: the VFS connections datasets may use, each with an optional root folder; the rest are refused. */
+  public List<java.util.Map<String, Object>> setFileConnectionAccess(
+    List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may choose which file connections datasets may use" );
+    }
+    List<DatasetProblem> problems = new ArrayList<>();
+    List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> clean = new ArrayList<>();
+    for ( int i = 0; i < allowed.size(); i++ ) {
+      org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = allowed.get( i );
+      if ( a.getName() == null || a.getName().isBlank() ) {
+        problems.add( new DatasetProblem( "[" + i + "].name", "is required" ) );
+        continue;
+      }
+      if ( org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( a.getRoot() ) ) {
+        problems.add( new DatasetProblem( "[" + i + "].root", "may not contain .." ) );
+        continue;
+      }
+      String root = org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.normalise( a.getRoot() );
+      clean.add( new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed( a.getName().trim(), root.isEmpty() ? null : root ) );
+    }
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The file connections can't be saved: "
+        + problems.get( 0 ), problems, null );
+    }
+    sources.fileAccess().set( clean );
+    return fileConnectionAccess();
   }
 
   /** The VFS connection types this server can create (key and label). */
@@ -505,6 +583,7 @@ public class DatasetService {
   /** The files a remote dataset would choose from, newest first (the first is what a pull reads). */
   public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> remoteFiles( String connection, String folder, String pattern ) {
     requireManage();
+    requireFileAccess( connection, folder );
     try {
       return sources.remote().list( connection, folder, pattern );
     } catch ( java.io.IOException | RuntimeException e ) {
@@ -637,6 +716,7 @@ public class DatasetService {
           java.nio.file.Files.deleteIfExists( tmp );
         }
       } else if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
+        requireFileAccess( r.getConnection(), r.getFolder() );
         List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found =
           sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
         if ( found.isEmpty() ) {
@@ -651,6 +731,10 @@ public class DatasetService {
           return new Pulled( current, last, true );
         }
         name = newest.name;
+        if ( newest.size > files.getMaxBytes() ) {
+          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", newest.name + " is larger than "
+            + files.getMaxBytes() / ( 1024 * 1024 ) + " MB, the most this server accepts", null, null );
+        }
         try ( java.io.InputStream in = sources.remote().open( r.getConnection(), r.getFolder(), newest.name ) ) {
           stored = files.store( id, name, in );
         }
@@ -756,11 +840,19 @@ public class DatasetService {
     return new Downstream( visible, hidden );
   }
 
+  /** How long a delete waits for the lineage scan of changed reports. */
+  static final java.time.Duration DELETE_SCAN_BUDGET = java.time.Duration.ofSeconds( 5 );
+
   private void refreshLineageQuietly() {
+    refreshLineageQuietly( null );
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex refreshLineageQuietly( java.time.Duration budget ) {
     try {
-      sources.lineage().refresh();
+      return sources.lineage().refresh( budget );
     } catch ( RuntimeException e ) {
       LOG.warn( "The lineage scan failed; what reports use is as of the last scan", e );
+      return null;
     }
   }
 

@@ -112,6 +112,10 @@ public final class LineageIndex {
   private long scanMillis;
   private int scanned;
   private int read;
+  /** Changed report files a time-boxed scan left for the next one. */
+  private int pending;
+  /** Report files too large to read ({@link Lineage#MAX_FILE_BYTES}): what they use isn't known. */
+  private List<String> skipped = new ArrayList<>();
 
   public Map<String, Entry> getFiles() {
     return files;
@@ -130,6 +134,22 @@ public final class LineageIndex {
   }
 
   /** When the last scan finished (ISO-8601), or null before the first. */
+  public int getPending() {
+    return pending;
+  }
+
+  public void setPending( int pending ) {
+    this.pending = pending;
+  }
+
+  public List<String> getSkipped() {
+    return skipped;
+  }
+
+  public void setSkipped( List<String> skipped ) {
+    this.skipped = skipped == null ? new ArrayList<>() : skipped;
+  }
+
   public String getScannedAt() {
     return scannedAt;
   }

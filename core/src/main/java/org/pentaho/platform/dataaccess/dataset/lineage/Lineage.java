@@ -99,9 +99,23 @@ public final class Lineage {
     return store.get();
   }
 
+  /** Report files larger than this aren't read (a 2 GB .prpt, or a crafted one, would take the heap); they're logged. */
+  public static final long MAX_FILE_BYTES = 50L * 1024 * 1024;
+
   /** Reads the report files changed since the last scan, drops those gone, and keeps the index. */
-  public synchronized LineageIndex refresh() {
+  public LineageIndex refresh() {
+    return refresh( null );
+  }
+
+  /**
+   * As {@link #refresh()}, but reads changed files only for {@code budget} (null: no limit). Files left are kept as
+   * they were and counted in {@link LineageIndex#getPending()}, so the next scan reads them.
+   */
+  public synchronized LineageIndex refresh( Duration budget ) {
     long start = System.nanoTime();
+    long deadline = budget == null ? Long.MAX_VALUE : start + budget.toNanos();
+    int pending = 0;
+    List<String> skipped = new ArrayList<>();
     LineageIndex before = store.get();
     LineageIndex after = new LineageIndex();
     Map<String, LineageIndex.Entry> files = new TreeMap<>();
@@ -112,10 +126,32 @@ public final class Lineage {
       seen.put( f.path, f.lastModified );
       Long was = before.getSeen().get( f.path );
       if ( was != null && was == f.lastModified ) {
+        if ( before.getSkipped().contains( f.path ) ) {
+          skipped.add( f.path );
+        }
         LineageIndex.Entry kept = before.getFiles().get( f.path );
         if ( kept != null ) {
           files.put( f.path, kept );
         }
+        continue;
+      }
+      if ( System.nanoTime() > deadline ) {
+        // Out of time: as it was, to be read next time.
+        pending++;
+        if ( was != null ) {
+          seen.put( f.path, was );
+        } else {
+          seen.remove( f.path );
+        }
+        LineageIndex.Entry kept = before.getFiles().get( f.path );
+        if ( kept != null ) {
+          files.put( f.path, kept );
+        }
+        continue;
+      }
+      if ( f.size > MAX_FILE_BYTES ) {
+        skipped.add( f.path );
+        LOG.warn( "Lineage skipped " + f.path + ": " + f.size + " bytes, more than " + MAX_FILE_BYTES + "; what it uses isn't known" );
         continue;
       }
       read++;
@@ -132,6 +168,8 @@ public final class Lineage {
     after.setSeen( seen );
     after.setScanned( listed.size() );
     after.setRead( read );
+    after.setPending( pending );
+    after.setSkipped( skipped );
     after.setScannedAt( Instant.now().toString() );
     after.setScanMillis( Duration.ofNanos( System.nanoTime() - start ).toMillis() );
     store.set( after );
