@@ -84,7 +84,7 @@ public class DatasetsResourceTest {
     String v2 = etag( updated );
     assertEquals( "Orders by month", body( updated ).get( "name" ).asText() );
 
-    assertEquals( 204, resource.delete( "monthly-orders", v2 ).getStatus() );
+    assertEquals( 204, resource.delete( "monthly-orders", v2, false ).getStatus() );
     assertEquals( 404, resource.get( "monthly-orders", null ).getStatus() );
   }
 
@@ -107,7 +107,7 @@ public class DatasetsResourceTest {
     Response update = resource.update( "monthly-orders", null, CSV );
     assertEquals( 428, update.getStatus() );
     assertEquals( "version-required", body( update ).get( "code" ).asText() );
-    assertEquals( 428, resource.delete( "monthly-orders", " " ).getStatus() );
+    assertEquals( 428, resource.delete( "monthly-orders", " ", false ).getStatus() );
   }
 
   @Test

@@ -73,6 +73,10 @@ public final class SourceAdapters {
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
     adapters.versions = new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InRepository();
     adapters.assistant = new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InRepository();
+    adapters.lineage = new org.pentaho.platform.dataaccess.dataset.lineage.Lineage(
+      new org.pentaho.platform.dataaccess.dataset.lineage.LineageFiles.InRepository(),
+      new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InRepository() );
+    adapters.lineage.scanNightly( java.time.LocalTime.of( 2, 0 ) );
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -158,6 +162,34 @@ public final class SourceAdapters {
   private org.pentaho.platform.dataaccess.dataset.model.ModelPublisher publisher;
   private org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history =
     new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InMemory();
+
+  private org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage = new org.pentaho.platform.dataaccess.dataset.lineage.Lineage(
+    new org.pentaho.platform.dataaccess.dataset.lineage.LineageFiles() {
+      @Override
+      public java.util.List<File> list() {
+        return java.util.List.of();
+      }
+
+      @Override
+      public byte[] read( String path ) {
+        return new byte[ 0 ];
+      }
+
+      @Override
+      public boolean visible( String path ) {
+        return true;
+      }
+    }, new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InMemory() );
+
+  /** Which reports use what datasets publish (CWBA-80); none known unless set (the platform scans its repository). */
+  public org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage() {
+    return lineage;
+  }
+
+  public SourceAdapters withLineage( org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage ) {
+    this.lineage = lineage;
+    return this;
+  }
 
   private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant =
     new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InMemory();
