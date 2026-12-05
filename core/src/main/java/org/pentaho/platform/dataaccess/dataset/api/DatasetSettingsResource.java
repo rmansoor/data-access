@@ -66,4 +66,34 @@ public class DatasetSettingsResource {
       return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setStaging( settings ) ) ).build();
     } );
   }
+
+  /**
+   * The modeling assistant (CWBA-79): {@code {enabled, provider: NONE|CLAUDE|ON_PREM, model, endpoint, apiKeySet,
+   * sendsData}}. Anyone who may see datasets reads it (the console shows or hides the assistant); the key is never returned.
+   */
+  @GET
+  @Path( "assistant" )
+  public Response getAssistant() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().assistantSettings() ) ).build() );
+  }
+
+  /** Administrators only. {@code {enabled, provider, model, endpoint, apiKey}}: apiKey left out keeps the saved one, "" removes it. */
+  @PUT
+  @Path( "assistant" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response setAssistant( String body ) {
+    return DatasetsResource.respond( () -> {
+      if ( body == null || body.trim().isEmpty() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "Send the assistant's settings as JSON in the request body" );
+      }
+      org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings;
+      try {
+        settings = DatasetsResource.MAPPER.readValue( body, org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.class );
+      } catch ( JsonProcessingException e ) {
+        DatasetFormatException f = DatasetJson.explain( e );
+        throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setAssistantSettings( settings ) ) ).build();
+    } );
+  }
 }

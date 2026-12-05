@@ -38,6 +38,12 @@
         "type": { "enum": ["TABLES", "SQL", "FILE"] },
         "connection": { "type": "string", "minLength": 1 },
         "tables": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "aliases": {
+          "type": "object",
+          "description": "TABLES: a table used more than once under other names, alias to table (\"schema.table\" or \"table\"), such as ORDER_DATE and SHIP_DATE for DIM_TIME. Each alias is listed in tables; columns, relationships and the model name the alias.",
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
         "sql": { "type": "string", "minLength": 1 },
         "file": { "$ref": "#/$defs/file" }
       },
@@ -95,7 +101,9 @@
         "label": { "type": "string" },
         "description": { "type": "string" },
         "format": { "type": "string" },
-        "hidden": { "type": "boolean" }
+        "hidden": { "type": "boolean" },
+        "expression": { "type": "string", "minLength": 1, "description": "A calculated column (CWBA-74): worked out on each row from other columns of one table, such as [Quantity] * [Price]. It has no sourceName." },
+        "synonyms": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Other names people use for the column" }
       }
     },
     "certification": {
@@ -137,12 +145,17 @@
     "measure": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "column", "aggregation"],
+      "required": ["name"],
+      "description": "A column totalled with an aggregation, or a calculated measure (CWBA-74): an expression over other measures' totals, such as [Profit] / [Sales].",
+      "oneOf": [{ "required": ["column", "aggregation"] }, { "required": ["expression"] }],
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "column": { "type": "string", "minLength": 1 },
         "aggregation": { "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVERAGE", "MINIMUM", "MAXIMUM"] },
-        "format": { "type": "string" }
+        "expression": { "type": "string", "minLength": 1 },
+        "format": { "type": "string" },
+        "description": { "type": "string" },
+        "synonyms": { "type": "array", "items": { "type": "string", "minLength": 1 } }
       }
     },
     "relationship": {
@@ -168,14 +181,21 @@
     "rowRule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["column", "values"],
+      "description": "Who sees which rows (reports only: a dataset with rules isn't offered to Analyzer). A role or a user sees rows whose column is one of values, or equals their user attribute; with allRows, every row. A rule with an attribute may name no role or user: it applies to everyone. Anyone no rule grants sees no rows.",
       "properties": {
         "role": { "type": "string", "minLength": 1 },
         "user": { "type": "string", "minLength": 1 },
         "column": { "type": "string", "minLength": 1 },
-        "values": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "attribute": { "type": "string", "minLength": 1, "description": "A session attribute of the user (such as region) the column must equal" },
+        "allRows": { "type": "boolean" }
       },
-      "oneOf": [{ "required": ["role"] }, { "required": ["user"] }]
+      "not": { "required": ["role", "user"] },
+      "oneOf": [
+        { "required": ["column", "values"], "anyOf": [{ "required": ["role"] }, { "required": ["user"] }] },
+        { "required": ["column", "attribute"] },
+        { "required": ["allRows"], "anyOf": [{ "required": ["role"] }, { "required": ["user"] }] }
+      ]
     },
     "refresh": {
       "type": "object",
@@ -190,12 +210,38 @@
       "then": { "required": ["cron"] }
     },
     "legacy": {
+      "description": "Server-managed. Ids reports use to find the published dataset, kept across republishing; for a dataset upgraded from a Data Source Wizard source also what it was, when, and the wizard's category and field ids, which publishing keeps.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "domainId": { "type": "string" },
         "modelId": { "type": "string" },
-        "catalogName": { "type": "string" }
+        "catalogName": { "type": "string" },
+        "cubeName": { "type": "string" },
+        "upgradedFrom": { "enum": [ "CSV", "SQL", "MULTI_TABLE" ] },
+        "upgradedAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "categoryIds": { "type": "array", "items": { "$ref": "#/$defs/legacyCategoryId" } },
+        "columnIds": { "type": "array", "items": { "$ref": "#/$defs/legacyColumnId" } }
+      }
+    },
+    "legacyCategoryId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "id" ],
+      "properties": {
+        "table": { "type": "string" },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "legacyColumnId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "sourceName", "id" ],
+      "properties": {
+        "table": { "type": "string" },
+        "sourceName": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
       }
     }
   }

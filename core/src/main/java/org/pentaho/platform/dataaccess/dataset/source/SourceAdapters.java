@@ -71,7 +71,10 @@ public final class SourceAdapters {
     adapters.connections = connections;
     adapters.publisher = new org.pentaho.platform.dataaccess.dataset.model.PlatformModelPublisher( connections );
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
+    adapters.versions = new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InRepository();
+    adapters.assistant = new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
+    adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
   }
 
@@ -134,6 +137,17 @@ public final class SourceAdapters {
 
   private ConnectionProvider connections;
 
+  /** The connections datasets read, for queries on a generated model (previews); null when not set. */
+  public ConnectionProvider connections() {
+    return connections;
+  }
+
+  /** Sets the connections previews query; for tests. */
+  public SourceAdapters withConnections( ConnectionProvider connections ) {
+    this.connections = connections;
+    return this;
+  }
+
   /** Sets where files are loaded and the connections to check a new choice against; for tests. */
   public SourceAdapters withStaging( StagingConfig staging, ConnectionProvider connections ) {
     this.staging = staging;
@@ -144,6 +158,61 @@ public final class SourceAdapters {
   private org.pentaho.platform.dataaccess.dataset.model.ModelPublisher publisher;
   private org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history =
     new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InMemory();
+
+  private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant =
+    new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InMemory();
+  private java.util.function.Function<org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models = SourceAdapters::defaultModel;
+
+  /** The modeling assistant's settings (CWBA-79); in memory unless set (the platform keeps them in the repository). */
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant() {
+    return assistant;
+  }
+
+  public SourceAdapters withAssistant( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant ) {
+    this.assistant = assistant;
+    return this;
+  }
+
+  /** The language model the settings name, or null for none. */
+  public org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model(
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings ) {
+    return models.apply( settings );
+  }
+
+  /** Sets how a model is made from the settings; for tests. */
+  public SourceAdapters withModels( java.util.function.Function<org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models ) {
+    this.models = models;
+    return this;
+  }
+
+  private static org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel defaultModel(
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings s ) {
+    switch ( s.getProvider() ) {
+      case CLAUDE:
+        return s.getApiKey() == null || s.getApiKey().isBlank() ? null
+          : new org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel( s.getApiKey(), s.getModel() );
+      case ON_PREM:
+        return s.getEndpoint() == null || s.getEndpoint().isBlank() ? null
+          : new org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel( s.getEndpoint(), s.getModel(), s.getApiKey() );
+      default:
+        return null;
+    }
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions =
+    new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InMemory();
+
+  /** Each dataset's published versions (CWBA-76); in memory unless set (the platform keeps them in the repository). */
+  public org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions() {
+    return versions;
+  }
+
+  public SourceAdapters withVersions( org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions ) {
+    this.versions = versions;
+    return this;
+  }
 
   /** Where each dataset's loads are recorded; in memory unless set (the platform keeps them in the repository). */
   public org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history() {
@@ -168,6 +237,22 @@ public final class SourceAdapters {
   public SourceAdapters withHistory( org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history ) {
     this.history = history;
     return this;
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.migration.WizardSources wizard;
+
+  /** Sets where Data Source Wizard sources are read from (CWBA-64); for tests. */
+  public SourceAdapters withWizardSources( org.pentaho.platform.dataaccess.dataset.migration.WizardSources wizard ) {
+    this.wizard = wizard;
+    return this;
+  }
+
+  /** The server's Data Source Wizard sources, for upgrading them to datasets (CWBA-64). */
+  public org.pentaho.platform.dataaccess.dataset.migration.WizardSources wizardSources() {
+    if ( wizard == null ) {
+      throw new DatasetApiException( Code.NOT_IMPLEMENTED, "This server can't read Data Source Wizard sources" );
+    }
+    return wizard;
   }
 
   /** Sets where published datasets go; for tests. */

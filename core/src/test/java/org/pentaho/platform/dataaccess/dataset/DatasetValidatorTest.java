@@ -92,9 +92,22 @@ public class DatasetValidatorTest {
   @Test
   public void requiresATableForEachColumnWhenThereAreSeveralTables() {
     assertEquals( List.of( "columns[0].table: is required when the source has more than one table",
-        "columns[1].table: \"Z\" is not one of the source's tables" ),
+        "columns[1].table: \"Z\" is not one of the source's tables",
+        "relationships: must join the tables: the source has 2 tables and no relationships" ),
       problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\",\"tables\":[\"A\",\"B\"]},"
         + "\"columns\":[{\"name\":\"x\",\"type\":\"STRING\"},{\"name\":\"y\",\"table\":\"Z\",\"type\":\"STRING\"}]}" ) );
+  }
+
+  /** As in Mondrian: a dimension and a measure may share a name (the wizard named them alike); two measures may not. */
+  @Test
+  public void namesAreUniqueAmongDimensionsAndAmongMeasures() {
+    assertEquals( List.of( "model.dimensions[1].name: \"amount\" is used by another dimension",
+        "model.measures[1].name: \"Amount\" is used by another measure" ),
+      problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"SQL\",\"connection\":\"c\",\"sql\":\"q\"},"
+        + "\"columns\":[{\"name\":\"amount\",\"type\":\"DECIMAL\"}],"
+        + "\"model\":{\"dimensions\":[{\"name\":\"Amount\",\"levels\":[\"amount\"]},{\"name\":\"amount\",\"levels\":[\"amount\"]}],"
+        + "\"measures\":[{\"name\":\"amount\",\"column\":\"amount\",\"aggregation\":\"SUM\"},"
+        + "{\"name\":\"Amount\",\"column\":\"amount\",\"aggregation\":\"MAXIMUM\"}]}}" ) );
   }
 
   @Test
@@ -102,7 +115,6 @@ public class DatasetValidatorTest {
     assertEquals( List.of(
         "model.dimensions[0].levels[1]: \"city\" is not a column of this dataset",
         "model.dimensions[1].levels: needs at least one level",
-        "model.measures[0].name: \"region\" is used by another dimension or measure",
         "model.measures[0].aggregation: SUM needs a number column; \"region\" is STRING (use COUNT or COUNT_DISTINCT)",
         "model.measures[1].column: is required",
         "model.measures[1].aggregation: is required" ),
@@ -140,14 +152,59 @@ public class DatasetValidatorTest {
   public void checksSecurityRulesAndRefresh() {
     assertEquals( List.of(
         "security.rules[0]: needs either a role or a user, not both",
-        "security.rules[1]: needs either a role or a user, not both",
+        "security.rules[1]: needs a role or a user (a rule by user attribute may apply to everyone)",
         "security.rules[1].column: \"zone\" is not a column of this dataset",
-        "security.rules[1].values: needs at least one value",
+        "security.rules[1].values: needs at least one value (or a user attribute)",
         "refresh.cron: is required for a scheduled refresh",
         "refresh.timeZone: \"Mars/Olympus\" is not a known time zone" ),
       problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"SQL\",\"connection\":\"c\",\"sql\":\"q\"},"
         + "\"columns\":[{\"name\":\"region\",\"type\":\"STRING\"}],"
         + "\"security\":{\"rules\":[{\"role\":\"R\",\"user\":\"u\",\"column\":\"region\",\"values\":[\"EU\"]},{\"column\":\"zone\"}]},"
         + "\"refresh\":{\"mode\":\"SCHEDULED\",\"timeZone\":\"Mars/Olympus\"}}" ) );
+  }
+
+  /** CWBA-73: a circular join is reported before publishing, naming the tables. */
+  @Test
+  public void reportsACircularJoinNamingItsTables() {
+    String rel = "{\"fromTable\":\"%s\",\"fromColumn\":\"k\",\"toTable\":\"%s\",\"toColumn\":\"k\",\"joinType\":\"INNER\","
+      + "\"cardinality\":\"MANY_TO_ONE\"}";
+    List<String> found = problems( "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\","
+      + "\"tables\":[\"F\",\"A\",\"B\"]},\"columns\":[{\"name\":\"x\",\"table\":\"F\",\"type\":\"STRING\"}],\"relationships\":["
+      + String.format( rel, "F", "A" ) + "," + String.format( rel, "A", "B" ) + "," + String.format( rel, "B", "A" ) + "]}" );
+    assertEquals( List.of( "relationships[2]: makes a circular join: A \u2192 B \u2192 A" ), found );
+  }
+
+  /** CWBA-187: an alias is a plain name listed in the tables, for a table that isn't another alias. */
+  @Test
+  public void checksTableAliases() {
+    String base = "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\","
+      + "\"tables\":[\"F\",\"ORDER_DATE\"],\"aliases\":%s},\"columns\":[{\"name\":\"x\",\"table\":\"F\",\"type\":\"STRING\"}],"
+      + "\"relationships\":[{\"fromTable\":\"F\",\"fromColumn\":\"k\",\"toTable\":\"ORDER_DATE\",\"toColumn\":\"k\",\"joinType\":\"INNER\"}]}";
+    assertEquals( List.of(), problems( String.format( base, "{\"ORDER_DATE\":\"DIM_TIME\"}" ) ) );
+    assertEquals( List.of( "source.aliases.SHIP_DATE: isn't listed in source.tables" ),
+      problems( String.format( base, "{\"ORDER_DATE\":\"DIM_TIME\",\"SHIP_DATE\":\"DIM_TIME\"}" ) ) );
+    assertEquals( List.of( "source.aliases.ORDER_DATE: names \"F2\", which is another alias, not a table",
+        "source.aliases.F2: isn't listed in source.tables" ),
+      problems( String.format( base, "{\"ORDER_DATE\":\"F2\",\"F2\":\"DIM_TIME\"}" ) ) );
+  }
+
+  /** Review of #21 (CWBA-193): an alias goes into the SQL Mondrian and the metadata layer write. */
+  @Test
+  public void anAliasIsNeitherAReservedWordNorATablesName() {
+    String base = "{\"schemaVersion\":1,\"id\":\"d\",\"name\":\"n\",\"source\":{\"type\":\"TABLES\",\"connection\":\"c\","
+      + "\"tables\":[\"sales.F\",\"%1$s\"],\"aliases\":{\"%1$s\":\"%2$s\"}},\"columns\":[{\"name\":\"x\",\"table\":\"sales.F\","
+      + "\"type\":\"STRING\"}],\"relationships\":[{\"fromTable\":\"sales.F\",\"fromColumn\":\"k\",\"toTable\":\"%1$s\",\"toColumn\":\"k\","
+      + "\"joinType\":\"INNER\"}]}";
+    assertEquals( List.of( "source.aliases.ORDER: is a word SQL reserves; choose another name, such as ORDER_1" ),
+      problems( String.format( base, "ORDER", "DIM_TIME" ) ) );
+    assertEquals( List.of( "source.aliases.date: is a word SQL reserves; choose another name, such as DATE_1" ),
+      problems( String.format( base, "date", "DIM_TIME" ) ) );
+    // The name of a table the source reads, with or without its schema, in any case.
+    assertEquals( List.of( "source.aliases.f: is also the name of the table \"sales.F\"; choose a name no table has" ),
+      problems( String.format( base, "f", "DIM_TIME" ) ) );
+    assertEquals( List.of( "source.aliases.DIM_TIME: is also the name of the table \"DIM_TIME\"; choose a name no table has",
+        "source.aliases.DIM_TIME: names \"DIM_TIME\", which is another alias, not a table" ),
+      problems( String.format( base, "DIM_TIME", "DIM_TIME" ) ) );
+    assertEquals( List.of(), problems( String.format( base, "ORDER_DATE", "DIM_TIME" ) ) );
   }
 }

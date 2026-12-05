@@ -1,0 +1,214 @@
+<Schema name="Sample_CSV">
+  <Dimension name="ADDRESSLINE1">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="ADDRESSLINE1" uniqueMembers="false" column="ADDRESSLINE1" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="ADDRESSLINE2">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="ADDRESSLINE2" uniqueMembers="false" column="ADDRESSLINE2" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="CITY">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="CITY" uniqueMembers="false" column="CITY" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="CONTACTFIRSTNAME">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="CONTACTFIRSTNAME" uniqueMembers="false" column="CONTACTFIRSTNAME" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="CONTACTLASTNAME">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="CONTACTLASTNAME" uniqueMembers="false" column="CONTACTLASTNAME" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="COUNTRY">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="COUNTRY" uniqueMembers="false" column="COUNTRY" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="CUSTOMERNAME">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="CUSTOMERNAME" uniqueMembers="false" column="CUSTOMERNAME" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="DEALSIZE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="DEALSIZE" uniqueMembers="false" column="DEALSIZE" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="MONTH ID">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="MONTH ID" uniqueMembers="false" column="MONTH_ID" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="MSRP">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="MSRP" uniqueMembers="false" column="MSRP" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="ORDERDATE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="ORDERDATE" uniqueMembers="false" column="ORDERDATE" type="Date">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="ORDERLINENUMBER">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="ORDERLINENUMBER" uniqueMembers="false" column="ORDERLINENUMBER" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="ORDERNUMBER">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="ORDERNUMBER" uniqueMembers="false" column="ORDERNUMBER" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="PHONE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="PHONE" uniqueMembers="false" column="PHONE" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="POSTALCODE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="POSTALCODE" uniqueMembers="false" column="POSTALCODE" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="PRICEEACH">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="PRICEEACH" uniqueMembers="false" column="PRICEEACH" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="PRODUCTCODE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="PRODUCTCODE" uniqueMembers="false" column="PRODUCTCODE" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="PRODUCTLINE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="PRODUCTLINE" uniqueMembers="false" column="PRODUCTLINE" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="QTR ID">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="QTR ID" uniqueMembers="false" column="QTR_ID" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="QUANTITYORDERED">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="QUANTITYORDERED" uniqueMembers="false" column="QUANTITYORDERED" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="SALES">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="SALES" uniqueMembers="false" column="SALES" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="STATE">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="STATE" uniqueMembers="false" column="STATE" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="STATUS">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="STATUS" uniqueMembers="false" column="STATUS" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="TERRITORY">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="TERRITORY" uniqueMembers="false" column="TERRITORY" type="String">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="YEAR ID">
+    <Hierarchy hasAll="true">
+      <Table name="sample_csv"/>
+      <Level name="YEAR ID" uniqueMembers="false" column="YEAR_ID" type="Numeric">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Cube name="Sample CSV">
+    <Table name="sample_csv"/>
+    <DimensionUsage name="ADDRESSLINE1" source="ADDRESSLINE1"/>
+    <DimensionUsage name="ADDRESSLINE2" source="ADDRESSLINE2"/>
+    <DimensionUsage name="CITY" source="CITY"/>
+    <DimensionUsage name="CONTACTFIRSTNAME" source="CONTACTFIRSTNAME"/>
+    <DimensionUsage name="CONTACTLASTNAME" source="CONTACTLASTNAME"/>
+    <DimensionUsage name="COUNTRY" source="COUNTRY"/>
+    <DimensionUsage name="CUSTOMERNAME" source="CUSTOMERNAME"/>
+    <DimensionUsage name="DEALSIZE" source="DEALSIZE"/>
+    <DimensionUsage name="MONTH ID" source="MONTH ID"/>
+    <DimensionUsage name="MSRP" source="MSRP"/>
+    <DimensionUsage name="ORDERDATE" source="ORDERDATE"/>
+    <DimensionUsage name="ORDERLINENUMBER" source="ORDERLINENUMBER"/>
+    <DimensionUsage name="ORDERNUMBER" source="ORDERNUMBER"/>
+    <DimensionUsage name="PHONE" source="PHONE"/>
+    <DimensionUsage name="POSTALCODE" source="POSTALCODE"/>
+    <DimensionUsage name="PRICEEACH" source="PRICEEACH"/>
+    <DimensionUsage name="PRODUCTCODE" source="PRODUCTCODE"/>
+    <DimensionUsage name="PRODUCTLINE" source="PRODUCTLINE"/>
+    <DimensionUsage name="QTR ID" source="QTR ID"/>
+    <DimensionUsage name="QUANTITYORDERED" source="QUANTITYORDERED"/>
+    <DimensionUsage name="SALES" source="SALES"/>
+    <DimensionUsage name="STATE" source="STATE"/>
+    <DimensionUsage name="STATUS" source="STATUS"/>
+    <DimensionUsage name="TERRITORY" source="TERRITORY"/>
+    <DimensionUsage name="YEAR ID" source="YEAR ID"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_MONTH_ID" column="MONTH_ID" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_MSRP" column="MSRP" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_ORDERLINENUMBER" column="ORDERLINENUMBER" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_ORDERNUMBER" column="ORDERNUMBER" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_PRICEEACH" column="PRICEEACH" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_QTR_ID" column="QTR_ID" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_QUANTITYORDERED" column="QUANTITYORDERED" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_SALES" column="SALES" aggregator="sum"/>
+    <Measure name="LC_SAMPLE_CSV_SAMPLE_CSV_OLAP_YEAR_ID" column="YEAR_ID" aggregator="sum"/>
+  </Cube>
+</Schema>

@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A dataset: where its data comes from, its columns, its model, how it relates tables, who may see
@@ -183,8 +184,15 @@ public class DatasetDefinition {
     private SourceType type;
     /** Name of the JDBC connection (TABLES and SQL); for FILE, the staging connection, if not the default. */
     private String connection;
-    /** Fully qualified table names ("schema.table" or "table") for TABLES. */
+    /** Fully qualified table names ("schema.table" or "table") for TABLES; an alias in {@link #aliases} names its table. */
     private List<String> tables = new ArrayList<>();
+    /**
+     * TABLES: a table used more than once, under other names (CWBA-187): alias -> the table ("schema.table" or "table"),
+     * such as ORDER_DATE and SHIP_DATE -> DIM_TIME. Each alias is listed in {@code tables}; columns, relationships and
+     * the model name the alias.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY )
+    private Map<String, String> aliases = new java.util.LinkedHashMap<>();
     private String sql;
     private FileSource file;
 
@@ -210,6 +218,20 @@ public class DatasetDefinition {
 
     public void setTables( List<String> tables ) {
       this.tables = tables == null ? new ArrayList<>() : tables;
+    }
+
+    public Map<String, String> getAliases() {
+      return aliases;
+    }
+
+    public void setAliases( Map<String, String> aliases ) {
+      this.aliases = aliases == null ? new java.util.LinkedHashMap<>() : aliases;
+    }
+
+    /** The table a name in {@code tables} reads: an alias's table, else the name itself. */
+    public String tableOf( String name ) {
+      String t = name == null ? null : aliases.get( name );
+      return t == null ? name : t;
     }
 
     public String getSql() {
@@ -424,7 +446,7 @@ public class DatasetDefinition {
 
   /** A column as people see it: its business name, type, format and description. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "name", "table", "sourceName", "type", "label", "description", "format", "hidden" } )
+  @JsonPropertyOrder( { "name", "table", "sourceName", "expression", "type", "label", "description", "synonyms", "format", "hidden" } )
   public static class Column {
     /** Unique within the dataset; what the model refers to. */
     private String name;
@@ -438,6 +460,32 @@ public class DatasetDefinition {
     /** A display format, for example "#,##0.00" or "yyyy-MM-dd". */
     private String format;
     private boolean hidden;
+    /** A calculated column (CWBA-74): worked out on each row from columns of one table; it has no source name. */
+    private String expression;
+    /** Other names people use for the column. */
+    private List<String> synonyms = new ArrayList<>();
+
+    public String getExpression() {
+      return expression;
+    }
+
+    public void setExpression( String expression ) {
+      this.expression = expression;
+    }
+
+    /** Whether it is worked out from other columns rather than read from the source. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isCalculated() {
+      return expression != null && !expression.trim().isEmpty();
+    }
+
+    public List<String> getSynonyms() {
+      return synonyms;
+    }
+
+    public void setSynonyms( List<String> synonyms ) {
+      this.synonyms = synonyms == null ? new ArrayList<>() : synonyms;
+    }
 
     public String getName() {
       return name;
@@ -643,12 +691,47 @@ public class DatasetDefinition {
 
   /** An aggregated column. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "name", "column", "aggregation", "format" } )
+  @JsonPropertyOrder( { "name", "column", "aggregation", "expression", "format", "description", "synonyms" } )
   public static class Measure {
     private String name;
     private String column;
     private Aggregation aggregation;
     private String format;
+    /** A calculated measure (CWBA-74): an expression over other measures' totals; it has no column. */
+    private String expression;
+    private String description;
+    /** Other names people use for the measure. */
+    private List<String> synonyms = new ArrayList<>();
+
+    public String getExpression() {
+      return expression;
+    }
+
+    public void setExpression( String expression ) {
+      this.expression = expression;
+    }
+
+    /** Whether it is worked out from other measures rather than totalled from a column. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isCalculated() {
+      return expression != null && !expression.trim().isEmpty();
+    }
+
+    public String getDescription() {
+      return description;
+    }
+
+    public void setDescription( String description ) {
+      this.description = description;
+    }
+
+    public List<String> getSynonyms() {
+      return synonyms;
+    }
+
+    public void setSynonyms( List<String> synonyms ) {
+      this.synonyms = synonyms == null ? new ArrayList<>() : synonyms;
+    }
 
     public String getName() {
       return name;
@@ -768,14 +851,36 @@ public class DatasetDefinition {
     }
   }
 
-  /** Members of {@code role} (or the user {@code user}) see rows whose {@code column} is one of {@code values}. */
+  /**
+   * Who sees which rows (CWBA-75). Members of {@code role} (or the user {@code user}) see rows whose {@code column} is one
+   * of {@code values}, or equals their user attribute {@code attribute} (a session attribute, such as "region"); with
+   * {@code allRows}, every row. A rule naming an attribute may leave out role and user: it applies to everyone.
+   */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "role", "user", "column", "values" } )
+  @JsonPropertyOrder( { "role", "user", "column", "values", "attribute", "allRows" } )
   public static class RowRule {
     private String role;
     private String user;
     private String column;
     private List<String> values = new ArrayList<>();
+    private String attribute;
+    private boolean allRows;
+
+    public String getAttribute() {
+      return attribute;
+    }
+
+    public void setAttribute( String attribute ) {
+      this.attribute = attribute;
+    }
+
+    public boolean isAllRows() {
+      return allRows;
+    }
+
+    public void setAllRows( boolean allRows ) {
+      this.allRows = allRows;
+    }
 
     public String getRole() {
       return role;
@@ -849,13 +954,27 @@ public class DatasetDefinition {
   /**
    * Ids of the generated metadata domain, logical model and Mondrian catalog. Kept stable across
    * republishing and across migration from Data Source Wizard sources, so reports keep working.
+   * <p>
+   * A dataset upgraded from a Data Source Wizard source (CWBA-64) also records what it was
+   * ({@code upgradedFrom}: CSV, SQL or MULTI_TABLE), when ({@code upgradedAt}), when it was first published
+   * over the source ({@code publishedAt}; until then the ids still belong to the wizard source), the name
+   * of its Mondrian cube ({@code cubeName}, which Analyzer reports name; a new dataset's cube is named after
+   * its catalog), and the
+   * wizard's ids of the reporting model's fields ({@code columnIds}) and categories ({@code categoryIds}),
+   * which saved reports name; publishing keeps them.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "domainId", "modelId", "catalogName" } )
+  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "cubeName", "upgradedFrom", "upgradedAt", "publishedAt", "categoryIds", "columnIds" } )
   public static class LegacyIds {
     private String domainId;
     private String modelId;
     private String catalogName;
+    private String upgradedFrom;
+    private String cubeName;
+    private String upgradedAt;
+    private String publishedAt;
+    private List<LegacyCategoryId> categoryIds = new ArrayList<>();
+    private List<LegacyColumnId> columnIds = new ArrayList<>();
 
     public String getDomainId() {
       return domainId;
@@ -879,6 +998,133 @@ public class DatasetDefinition {
 
     public void setCatalogName( String catalogName ) {
       this.catalogName = catalogName;
+    }
+
+    /** CSV, SQL or MULTI_TABLE: the kind of Data Source Wizard source this dataset was upgraded from. */
+    public String getUpgradedFrom() {
+      return upgradedFrom;
+    }
+
+    public void setUpgradedFrom( String upgradedFrom ) {
+      this.upgradedFrom = upgradedFrom;
+    }
+
+    /** When it was upgraded (ISO-8601 instant). */
+    public String getUpgradedAt() {
+      return upgradedAt;
+    }
+
+    public void setUpgradedAt( String upgradedAt ) {
+      this.upgradedAt = upgradedAt;
+    }
+
+    public String getCubeName() {
+      return cubeName;
+    }
+
+    public void setCubeName( String cubeName ) {
+      this.cubeName = cubeName;
+    }
+
+    public String getPublishedAt() {
+      return publishedAt;
+    }
+
+    public void setPublishedAt( String publishedAt ) {
+      this.publishedAt = publishedAt;
+    }
+
+    public List<LegacyCategoryId> getCategoryIds() {
+      return categoryIds;
+    }
+
+    public void setCategoryIds( List<LegacyCategoryId> categoryIds ) {
+      this.categoryIds = categoryIds == null ? new ArrayList<>() : categoryIds;
+    }
+
+    public List<LegacyColumnId> getColumnIds() {
+      return columnIds;
+    }
+
+    public void setColumnIds( List<LegacyColumnId> columnIds ) {
+      this.columnIds = columnIds == null ? new ArrayList<>() : columnIds;
+    }
+  }
+
+  /** The wizard's id of the reporting category of a table ({@code table} null for a single-table source). */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "table", "id" } )
+  public static class LegacyCategoryId {
+    private String table;
+    private String id;
+
+    public LegacyCategoryId() {
+    }
+
+    public LegacyCategoryId( String table, String id ) {
+      this.table = table;
+      this.id = id;
+    }
+
+    public String getTable() {
+      return table;
+    }
+
+    public void setTable( String table ) {
+      this.table = table;
+    }
+
+    public String getId() {
+      return id;
+    }
+
+    public void setId( String id ) {
+      this.id = id;
+    }
+  }
+
+  /**
+   * The wizard's id of the reporting field reading a source column: by the column's table and source
+   * name, which don't change when the dataset's column is renamed.
+   */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "table", "sourceName", "id" } )
+  public static class LegacyColumnId {
+    private String table;
+    private String sourceName;
+    private String id;
+
+    public LegacyColumnId() {
+    }
+
+    public LegacyColumnId( String table, String sourceName, String id ) {
+      this.table = table;
+      this.sourceName = sourceName;
+      this.id = id;
+    }
+
+    public String getTable() {
+      return table;
+    }
+
+    public void setTable( String table ) {
+      this.table = table;
+    }
+
+    public String getSourceName() {
+      return sourceName;
+    }
+
+    public void setSourceName( String sourceName ) {
+      this.sourceName = sourceName;
+    }
+
+    public String getId() {
+      return id;
+    }
+
+    public void setId( String id ) {
+      this.id = id;
     }
   }
 }

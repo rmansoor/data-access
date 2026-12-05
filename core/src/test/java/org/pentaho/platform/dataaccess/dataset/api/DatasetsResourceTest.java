@@ -204,6 +204,27 @@ public class DatasetsResourceTest {
   }
 
   @Test
+  public void previewRequestsAreChecked() throws Exception {
+    resource.create( CSV );
+    Response notJson = resource.preview( "monthly-orders", "{fields" );
+    assertEquals( 400, notJson.getStatus() );
+    Response notAList = resource.preview( "monthly-orders", "{\"fields\":\"region\"}" );
+    assertEquals( 400, notAList.getStatus() );
+    assertEquals( "fields", body( notAList ).get( "path" ).asText() );
+    Response badLimit = resource.preview( "monthly-orders", "{\"limit\":\"many\"}" );
+    assertEquals( "limit", body( badLimit ).get( "path" ).asText() );
+    Response other = resource.preview( "monthly-orders", "{\"definition\":" + CSV.replace( "\"name\":\"Monthly orders\"",
+      "\"id\":\"other\",\"name\":\"Other\"" ) + "}" );
+    assertEquals( 400, other.getStatus() );
+    assertEquals( "definition.id", body( other ).get( "path" ).asText() );
+    // A file must be loaded before there is anything to preview.
+    Response unloaded = resource.preview( "monthly-orders", "" );
+    assertEquals( 422, unloaded.getStatus() );
+    assertEquals( "source.connection", body( unloaded ).get( "path" ).asText() );
+    assertEquals( 404, resource.preview( "nope", "{}" ).getStatus() );
+  }
+
+  @Test
   public void saysWhatIsNotBuiltYet() throws Exception {
     resource.create( CSV );
     // No source adapters are configured in this test.
@@ -215,11 +236,11 @@ public class DatasetsResourceTest {
     java.io.InputStream body = new java.io.ByteArrayInputStream( "a\n1\n".getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
     assertEquals( "uploading needs the version", 428, resource.uploadFile( "monthly-orders", null, "a.csv", body ).getStatus() );
     assertEquals( 501, resource.uploadFile( "monthly-orders", "*", "a.csv", body ).getStatus() );
-    assertEquals( "publishing needs the version", 428, resource.publish( "monthly-orders", null ).getStatus() );
-    Response publish = resource.publish( "monthly-orders", "*" );
+    assertEquals( "publishing needs the version", 428, resource.publish( "monthly-orders", null, null ).getStatus() );
+    Response publish = resource.publish( "monthly-orders", "*", null );
     assertEquals( 501, publish.getStatus() );
     assertTrue( body( publish ).get( "message" ).asText().contains( "can't publish" ) );
-    assertEquals( 404, resource.publish( "missing", "*" ).getStatus() );
+    assertEquals( 404, resource.publish( "missing", "*", null ).getStatus() );
     assertEquals( "a file must be loaded first", 422, resource.suggestModel( "monthly-orders" ).getStatus() );
   }
 

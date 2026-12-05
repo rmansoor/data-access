@@ -23,6 +23,10 @@ import org.apache.commons.logging.LogFactory;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.FileSource;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
+import org.pentaho.metadata.model.Domain;
+import org.pentaho.platform.dataaccess.dataset.migration.RepublishCheck;
+import org.pentaho.platform.dataaccess.dataset.migration.WizardSourceConverter;
+import org.pentaho.platform.dataaccess.dataset.migration.WizardSources;
 import org.pentaho.platform.dataaccess.dataset.model.DatasetModelGenerator;
 import org.pentaho.platform.dataaccess.dataset.model.ModelPublisher;
 import org.pentaho.platform.dataaccess.dataset.model.PhysicalSource;
@@ -238,11 +242,16 @@ public class DatasetService {
       LOG.warn( "Dataset " + id + " was deleted but its schedule could not be removed", e );
     }
     try {
+      sources.versions().deleteAll( id );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + id + " was deleted but its versions could not be", e );
+    }
+    try {
       sources.history().deleteAll( id );
     } catch ( RuntimeException e ) {
       LOG.warn( "Dataset " + id + " was deleted but its refresh history could not be", e );
     }
-    if ( PublishedIds.assigned( d ) && sources.canPublish() ) {
+    if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
         sources.publisher().unpublish( PublishedIds.of( d ) );
       } catch ( RuntimeException e ) {
@@ -293,6 +302,14 @@ public class DatasetService {
    * and catalog. A file must be loaded first.
    */
   public Published publish( String id, String expectedVersion ) {
+    return publish( id, expectedVersion, null, null );
+  }
+
+  /**
+   * As {@link #publish(String, String)}, recording the published definition as the dataset's next version (CWBA-76),
+   * with {@code note} saying why; {@code restoredFrom} is the version a restore published again.
+   */
+  public Published publish( String id, String expectedVersion, String note, Integer restoredFrom ) {
     requireManage();
     requireValidId( id, "" );
     requireVersion( expectedVersion );
@@ -316,14 +333,634 @@ public class DatasetService {
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
     boolean fixedNow = !PublishedIds.assigned( d );
     PublishedIds ids = fixedNow ? unique( PublishedIds.of( d ), publisher ) : PublishedIds.of( d );
-    DatasetModelGenerator.Generated g = generator.generate( d, source, ids );
+    DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
     publisher.publish( connection, g );
     StoredDataset stored = current;
+    boolean firstOverWizardSource = !fixedNow && !PublishedIds.published( d );
     if ( fixedNow ) {
       ids.keepIn( d );
+    }
+    if ( firstOverWizardSource ) {
+      d.getLegacy().setPublishedAt( java.time.Instant.now().toString() );
+    }
+    if ( fixedNow || firstOverWizardSource ) {
       stored = store.update( d, expectedVersion );
     }
-    return new Published( stored, ids, g.getMondrianSchema() != null, g.getWarnings() );
+    List<String> warnings = new ArrayList<>( g.getWarnings() );
+    warnings.addAll( joinWarnings( d ) );
+    recordVersion( stored.getDefinition(), note, restoredFrom, warnings );
+    return new Published( stored, ids, g.getMondrianSchema() != null, warnings );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Modeling assistant (CWBA-79)
+
+  /** The assistant's settings as anyone who may see datasets sees them (the API key left out), so the console knows. */
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View assistantSettings() {
+    requireView();
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+  }
+
+  /**
+   * Administrators: turns the assistant on or off and chooses its language model. An API key left out keeps the saved
+   * one; an empty one removes it.
+   */
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View setAssistantSettings(
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may change the modeling assistant" );
+    }
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings saved = sources.assistant().get();
+    if ( incoming.getApiKey() == null ) {
+      incoming.setApiKey( saved.getApiKey() );
+    } else if ( incoming.getApiKey().isBlank() ) {
+      incoming.setApiKey( null );
+    }
+    if ( incoming.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM ) {
+      String e = incoming.getEndpoint() == null ? "" : incoming.getEndpoint().trim();
+      if ( !e.matches( "(?i)https?://.+" ) ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, "endpoint", "The endpoint must be an http(s) URL, such as "
+          + "http://llm.internal:11434/v1", List.of( new DatasetProblem( "endpoint", "must be an http(s) URL" ) ), null );
+      }
+    }
+    sources.assistant().set( incoming );
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+  }
+
+  /** What the assistant proposes for a dataset; nothing is applied. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "provider", "sentData", "explanation", "suggestions", "warnings" } )
+  public static final class Suggestions {
+    private final org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider provider;
+    private final boolean sentData;
+    private final String explanation;
+    private final List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> suggestions;
+    private final List<String> warnings;
+
+    Suggestions( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider provider, boolean sentData, String explanation,
+                 List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> suggestions, List<String> warnings ) {
+      this.provider = provider;
+      this.sentData = sentData;
+      this.explanation = explanation;
+      this.suggestions = suggestions;
+      this.warnings = warnings;
+    }
+
+    /** Which model described the dataset; NONE for the rules alone. */
+    public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider getProvider() {
+      return provider;
+    }
+
+    /** Whether anything about the dataset was sent outside the server (to Claude). */
+    public boolean isSentData() {
+      return sentData;
+    }
+
+    public String getExplanation() {
+      return explanation;
+    }
+
+    public List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> getSuggestions() {
+      return suggestions;
+    }
+
+    public List<String> getWarnings() {
+      return warnings;
+    }
+  }
+
+  /**
+   * The modeling assistant's suggestions for a dataset (or the editor's unsaved {@code draft}), CWBA-79: field types,
+   * measures, time and place hierarchies, categories and joins from rules on the server; and, when an administrator
+   * configured a language model, business descriptions and an explanation. The model gets only column names, labels,
+   * types, simple statistics and a few values the caller may see (row security applies). For those who may change the
+   * dataset; refused (404) when the assistant is turned off.
+   */
+  public Suggestions suggestions( String id, DatasetDefinition draft ) {
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings = sources.assistant().get();
+    if ( !settings.isEnabled() ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "The modeling assistant is turned off" );
+    }
+    requireManage();
+    requireValidId( id, "" );
+    DatasetDefinition stored = writable( id ).getDefinition();
+    DatasetDefinition d = draft == null ? json.read( json.write( stored ) ) : draft;
+    List<String> warnings = new ArrayList<>();
+
+    // What the values look like: each source column's profile (types, distinct values).
+    java.util.Map<String, org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile> profiles = new java.util.HashMap<>();
+    try {
+      if ( d.getSource() != null && validator.validate( d ).stream().noneMatch( p -> p.getPath().startsWith( "source" ) ) ) {
+        List<String> tables = d.getSource().getType() == SourceType.TABLES && d.getSource().getTables().size() > 1
+          ? d.getSource().getTables() : java.util.Collections.singletonList( null );
+        java.util.Map<String, DatasetDefinition.Column> bySource = new java.util.HashMap<>();
+        d.getColumns().forEach( c -> bySource.put( ( c.getTable() == null ? "" : c.getTable() ) + "\u0000"
+          + ( c.getSourceName() == null ? c.getName() : c.getSourceName() ), c ) );
+        for ( String table : tables ) {
+          for ( org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p
+            : sources.forSource( d.getSource() ).profile( d.getSource(), 1000, table ).getColumns() ) {
+            DatasetDefinition.Column c = bySource.get( ( table == null ? "" : table ) + "\u0000" + p.getName() );
+            if ( c == null && table == null ) {
+              c = bySource.get( ( p.getTable() == null ? "" : p.getTable() ) + "\u0000" + p.getName() );
+            }
+            if ( c != null ) {
+              profiles.put( c.getName(), p );
+            }
+          }
+        }
+      }
+    } catch ( RuntimeException e ) {
+      LOG.info( "Dataset " + id + " couldn't be profiled for suggestions: " + e.getMessage() );
+      warnings.add( "The source couldn't be read, so field types weren't checked" );
+    }
+    List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joins;
+    try {
+      joins = joinSuggestions( d );
+    } catch ( RuntimeException e ) {
+      joins = List.of();
+    }
+    List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> out =
+      new ArrayList<>( org.pentaho.platform.dataaccess.dataset.assistant.RuleSuggester.suggest( d, profiles, joins ) );
+
+    // Business words, from the language model an administrator chose.
+    String explanation = null;
+    boolean sent = false;
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( settings );
+    if ( model == null && settings.getProvider() != org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE ) {
+      warnings.add( "The language model isn't set up completely (" + ( settings.getProvider()
+        == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.CLAUDE ? "no API key" : "no endpoint" )
+        + "): descriptions weren't suggested" );
+    }
+    if ( model != null ) {
+      try {
+        sent = settings.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.CLAUDE;
+        org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Output described = model.describe( facts( d, profiles, out ) );
+        explanation = described.explanation();
+        out.addAll( descriptions( d, described ) );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "The modeling assistant's language model failed for dataset " + id, e );
+        warnings.add( "The language model couldn't describe the dataset: " + e.getMessage() );
+      }
+    }
+    return new Suggestions( model == null ? org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE
+      : settings.getProvider(), sent, explanation, out, warnings );
+  }
+
+  /**
+   * What the model is told: names, labels, types, the profile's statistics, and up to three values per column that the
+   * caller may see (from a preview under row security), never more.
+   */
+  private org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Input facts( DatasetDefinition d,
+    java.util.Map<String, org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile> profiles,
+    List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> suggested ) {
+    java.util.Map<String, List<String>> examples = examples( d );
+    List<org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.ColumnFacts> columns = new ArrayList<>();
+    for ( DatasetDefinition.Column c : d.getColumns() ) {
+      if ( c == null || c.isHidden() ) {
+        continue;
+      }
+      org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p = profiles.get( c.getName() );
+      // Only what row security lets the caller see: statistics come from the raw source, so they go only when unsecured.
+      boolean raw = !org.pentaho.platform.dataaccess.dataset.model.RowSecurity.secured( d );
+      columns.add( new org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.ColumnFacts( c.getName(), c.getLabel(),
+        c.getType() == null ? null : c.getType().name(), c.getTable(), p == null || !raw ? null : p.getDistinct(),
+        p == null || !raw ? null : p.getEmpty(), p == null || !raw ? null : p.getMin(), p == null || !raw ? null : p.getMax(),
+        examples.getOrDefault( c.getName(), List.of() ) ) );
+    }
+    List<String> measures = new ArrayList<>();
+    List<String> dimensions = new ArrayList<>();
+    if ( d.getModel() != null ) {
+      d.getModel().getMeasures().forEach( m -> measures.add( m.getName() ) );
+      d.getModel().getDimensions().forEach( m -> dimensions.add( m.getName() ) );
+    }
+    for ( org.pentaho.platform.dataaccess.dataset.assistant.Suggestion s : suggested ) {
+      if ( s.getKind() == org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.MEASURE ) {
+        measures.add( s.getChange().path( "measure" ).path( "name" ).asText() );
+      } else if ( s.getKind() == org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.HIERARCHY ) {
+        dimensions.add( s.getChange().path( "dimension" ).path( "name" ).asText() );
+      }
+    }
+    return new org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Input( d.getName(), d.getDescription(), columns, measures,
+      dimensions );
+  }
+
+  /** Up to three distinct values of each kept column, as a preview shows them to the caller (row security applies). */
+  private java.util.Map<String, List<String>> examples( DatasetDefinition d ) {
+    java.util.Map<String, List<String>> out = new java.util.HashMap<>();
+    try {
+      if ( !validator.validate( d ).isEmpty() || d.getSource().getConnection() == null || sources.connections() == null ) {
+        return out;
+      }
+      List<String> fields = new ArrayList<>();
+      for ( DatasetDefinition.Column c : d.getColumns() ) {
+        if ( c != null && !c.isHidden() && fields.size() < 20 ) {
+          fields.add( c.getName() );
+        }
+      }
+      org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request r = new org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request();
+      r.setFields( fields );
+      r.setMeasures( List.of() );
+      r.setLimit( 20 );
+      ModelPublisher publisher = sources.publisher();
+      PhysicalSource source = PhysicalSource.of( d, d.getSource().getConnection(), publisher.dataSource( d.getSource().getConnection() ) );
+      DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
+      Viewer viewer = permissions.viewer();
+      org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result rows = org.pentaho.platform.dataaccess.dataset.model.DatasetPreview
+        .run( d, source, g, sources.connections(), r, System.nanoTime(), null, viewer.getUser(), viewer.getRoles(), viewer.getAttributes() );
+      for ( int i = 0; i < rows.getColumns().size(); i++ ) {
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for ( List<Object> row : rows.getRows() ) {
+          if ( row.get( i ) != null && seen.size() < 3 ) {
+            String v = String.valueOf( row.get( i ) ).trim();
+            seen.add( v.length() > 60 ? v.substring( 0, 60 ) : v );
+          }
+        }
+        out.put( rows.getColumns().get( i ).getName(), new ArrayList<>( seen ) );
+      }
+    } catch ( RuntimeException e ) {
+      LOG.info( "No example values for dataset " + d.getId() + ": " + e.getMessage() );
+    }
+    return out;
+  }
+
+  /** The model's descriptions as suggestions, for columns and measures that have none yet. */
+  private static List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> descriptions( DatasetDefinition d,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Output described ) {
+    List<org.pentaho.platform.dataaccess.dataset.assistant.Suggestion> out = new ArrayList<>();
+    com.fasterxml.jackson.databind.ObjectMapper m = new com.fasterxml.jackson.databind.ObjectMapper();
+    java.util.Map<String, DatasetDefinition.Column> columns = new java.util.HashMap<>();
+    d.getColumns().forEach( c -> columns.put( c.getName(), c ) );
+    for ( org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described x
+      : described.columns() == null ? List.<org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described>of() : described.columns() ) {
+      DatasetDefinition.Column c = x.name() == null ? null : columns.get( x.name() );
+      if ( c != null && ( c.getDescription() == null || c.getDescription().isBlank() ) && x.description() != null && !x.description().isBlank() ) {
+        out.add( new org.pentaho.platform.dataaccess.dataset.assistant.Suggestion( org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.DESCRIPTION,
+          org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Source.MODEL, "column:" + c.getName(), "Describe " + c.getName(),
+          x.description().trim(), m.createObjectNode().put( "column", c.getName() ).put( "description", x.description().trim() ) ) );
+      }
+    }
+    java.util.Set<String> measured = new java.util.HashSet<>();
+    if ( d.getModel() != null ) {
+      d.getModel().getMeasures().stream().filter( mm -> mm.getDescription() != null && !mm.getDescription().isBlank() )
+        .forEach( mm -> measured.add( mm.getName() ) );
+    }
+    for ( org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described x
+      : described.measures() == null ? List.<org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Described>of() : described.measures() ) {
+      if ( x.name() != null && !measured.contains( x.name() ) && x.description() != null && !x.description().isBlank() ) {
+        out.add( new org.pentaho.platform.dataaccess.dataset.assistant.Suggestion( org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Kind.DESCRIPTION,
+          org.pentaho.platform.dataaccess.dataset.assistant.Suggestion.Source.MODEL, "measure:" + x.name(), "Describe measure " + x.name(),
+          x.description().trim(), m.createObjectNode().put( "measure", x.name() ).put( "description", x.description().trim() ) ) );
+      }
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Model as code (CWBA-81)
+
+  /**
+   * The dataset as files to review and promote (a zip; see {@link DatasetPackage}): its definition without what
+   * belongs to this server, its versions, and the domain and Mondrian schema publishing generates now (left out when
+   * they can't be generated, such as for a file not loaded yet).
+   */
+  public byte[] export( String id ) {
+    requireView();
+    DatasetDefinition stored = readable( id ).getDefinition();
+    DatasetDefinition portable = DatasetPackage.portable( stored, json );
+    java.util.Map<String, String> generated = new java.util.LinkedHashMap<>();
+    try {
+      DatasetDefinition d = json.read( json.write( stored ) );
+      if ( validator.validate( d ).isEmpty() && d.getSource().getConnection() != null && sources.canPublish() ) {
+        ModelPublisher publisher = sources.publisher();
+        PhysicalSource source = PhysicalSource.of( d, d.getSource().getConnection(), publisher.dataSource( d.getSource().getConnection() ) );
+        PublishedIds ids = PublishedIds.of( d );
+        DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
+        generated.put( ids.getDomainId().endsWith( ".xmi" ) ? ids.getDomainId() : ids.getDomainId() + ".xmi", g.getXmi() );
+        if ( g.getMondrianSchema() != null ) {
+          generated.put( ids.getCatalogName() + ".mondrian.xml", g.getMondrianSchema() );
+        }
+      }
+    } catch ( RuntimeException e ) {
+      LOG.info( "Dataset " + id + " was exported without its generated files: " + e.getMessage() );
+    }
+    List<DatasetVersion> versions = sources.versions().list( id );
+    try {
+      return DatasetPackage.write( portable, versions, generated, json );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.INTERNAL, "", "The dataset could not be exported", null, e );
+    }
+  }
+
+  /** What importing a package would do, or did. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "datasetId", "exists", "applied", "problems", "changes", "versions", "published",
+    "warnings" } )
+  public static final class Import {
+    private final String datasetId;
+    private final boolean exists;
+    private final boolean applied;
+    private final List<DatasetProblem> problems;
+    private final List<DatasetDiff.Change> changes;
+    private final Integer versions;
+    private final java.util.Map<String, Object> published;
+    private final List<String> warnings;
+
+    Import( String datasetId, boolean exists, boolean applied, List<DatasetProblem> problems, List<DatasetDiff.Change> changes,
+            Integer versions, java.util.Map<String, Object> published, List<String> warnings ) {
+      this.datasetId = datasetId;
+      this.exists = exists;
+      this.applied = applied;
+      this.problems = problems;
+      this.changes = changes;
+      this.versions = versions;
+      this.published = published;
+      this.warnings = warnings;
+    }
+
+    public String getDatasetId() {
+      return datasetId;
+    }
+
+    /** Whether the server already has a dataset with this id (it is updated) or not (it is created). */
+    public boolean isExists() {
+      return exists;
+    }
+
+    public boolean isApplied() {
+      return applied;
+    }
+
+    /** What stops the import; empty when it can be applied. */
+    public List<DatasetProblem> getProblems() {
+      return problems;
+    }
+
+    /** What would change (or changed) in the dataset on this server; null for a new one. */
+    public List<DatasetDiff.Change> getChanges() {
+      return changes;
+    }
+
+    /** For a new dataset, how many published versions came with it. */
+    public Integer getVersions() {
+      return versions;
+    }
+
+    public java.util.Map<String, Object> getPublished() {
+      return published;
+    }
+
+    public List<String> getWarnings() {
+      return warnings;
+    }
+  }
+
+  /**
+   * Imports a package (or a {@code dataset.json}), CWBA-81. First the checks: the definition is valid, its connection
+   * exists on this server (by name: passwords are never exported), and the names it publishes under aren't another
+   * data source's; then what would change in the dataset here. With {@code apply}, a dataset with no problems is
+   * created (with its published versions) or updated, keeping the names it was published with, and, with
+   * {@code publish}, published as the next version, which generates the same files as on the server it came from.
+   */
+  public Import importPackage( byte[] body, boolean apply, boolean publish, String note ) {
+    requireManage();
+    DatasetPackage.Contents in = DatasetPackage.read( body, json );
+    DatasetDefinition d = in.definition;
+    if ( d.getId() == null || d.getId().trim().isEmpty() ) {
+      throw new DatasetApiException( Code.INVALID_DEFINITION, "id", DatasetPackage.DEFINITION + " has no id: export the dataset again", null,
+        null );
+    }
+    requireValidId( d.getId(), "id" );
+    java.util.Optional<StoredDataset> existing = store.load( d.getId() );
+    if ( existing.isPresent() ) {
+      writable( d.getId() );
+    }
+    DatasetDefinition current = existing.map( StoredDataset::getDefinition ).orElse( null );
+    boolean file = d.getSource() != null && d.getSource().getType() == SourceType.FILE;
+    if ( file && current != null ) {
+      // The loaded data stays: the file, its table and its connection are this server's.
+      DatasetDefinition here = current;
+      d.getSource().setConnection( here.getSource() == null ? null : here.getSource().getConnection() );
+      d.getSource().setFile( here.getSource() == null || here.getSource().getFile() == null ? d.getSource().getFile()
+        : json.read( json.write( here ) ).getSource().getFile() );
+    }
+    List<DatasetProblem> problems = new ArrayList<>( validator.validate( d ) );
+    problems.removeIf( p -> file && p.getPath().startsWith( "source.file.path" ) );
+    String connection = d.getSource() == null ? null : d.getSource().getConnection();
+    if ( !file && connection != null && !connection.trim().isEmpty() && !sources.connectionExists( connection ) ) {
+      problems.add( new DatasetProblem( "source.connection", "there is no connection named \"" + connection + "\" on this server; "
+        + "create it first (connections are exported by name, never with their passwords)" ) );
+    }
+    problems.addAll( publishedNames( d, current ) );
+    List<DatasetDiff.Change> changes = current == null ? null : DatasetDiff.between( json.tree( current ), json.tree( d ) );
+    List<String> warnings = new ArrayList<>();
+    if ( file && current == null ) {
+      warnings.add( "A file dataset's data isn't exported: upload and load its file here after importing" );
+    }
+    if ( !apply || !problems.isEmpty() ) {
+      return new Import( d.getId(), current != null, false, problems, changes, current == null ? in.versions.size() : null, null, warnings );
+    }
+
+    // Apply: the server's fields as import allows them (the published names, checked above), then the dataset.
+    DatasetDefinition.LegacyIds legacy = d.getLegacy();
+    StoredDataset saved;
+    if ( current == null ) {
+      d.setOwner( null );
+      saved = create( d );
+      for ( DatasetVersion v : in.versions ) {
+        sources.versions().add( d.getId(), v );
+      }
+    } else {
+      d.setOwner( current.getOwner() );
+      saved = update( d.getId(), d, existing.get().getVersion() );
+    }
+    if ( legacy != null ) {
+      DatasetDefinition withNames = json.read( json.write( saved.getDefinition() ) );
+      DatasetDefinition.LegacyIds keep = current != null && current.getLegacy() != null ? current.getLegacy() : legacy;
+      keep.setPublishedAt( current != null && current.getLegacy() != null ? current.getLegacy().getPublishedAt() : null );
+      withNames.setLegacy( keep );
+      saved = store.update( withNames, saved.getVersion() );
+    }
+    java.util.Map<String, Object> result = null;
+    if ( publish && !file ) {
+      Published p = publish( d.getId(), saved.getVersion(), note == null || note.trim().isEmpty() ? "Imported" : note, null );
+      result = new java.util.LinkedHashMap<>();
+      result.put( "domainId", p.getIds().getDomainId() );
+      result.put( "modelId", p.getIds().getModelId() );
+      result.put( "catalogName", p.getIds().getCatalogName() );
+      result.put( "analysis", p.isAnalysis() );
+      warnings.addAll( p.getWarnings() );
+    }
+    return new Import( d.getId(), current != null, true, List.of(), changes, current == null ? in.versions.size() : null, result, warnings );
+  }
+
+  /**
+   * The names an imported dataset publishes under (its domain and catalog) may be another data source's on this
+   * server: then it would replace that one. Its own (the same dataset, already here) are fine.
+   */
+  private List<DatasetProblem> publishedNames( DatasetDefinition d, DatasetDefinition current ) {
+    List<DatasetProblem> out = new ArrayList<>();
+    DatasetDefinition.LegacyIds l = d.getLegacy();
+    if ( l == null || !sources.canPublish() ) {
+      return out;
+    }
+    DatasetDefinition.LegacyIds mine = current == null ? null : current.getLegacy();
+    ModelPublisher publisher = sources.publisher();
+    if ( l.getDomainId() != null && publisher.domainExists( l.getDomainId() ) && ( mine == null || !l.getDomainId().equals( mine.getDomainId() ) ) ) {
+      out.add( new DatasetProblem( "legacy.domainId", "\"" + l.getDomainId() + "\" is another data source's on this server; importing "
+        + "would replace it" ) );
+    }
+    if ( l.getCatalogName() != null && publisher.catalogExists( l.getCatalogName() )
+      && ( mine == null || !l.getCatalogName().equals( mine.getCatalogName() ) ) ) {
+      out.add( new DatasetProblem( "legacy.catalogName", "the analysis catalog \"" + l.getCatalogName() + "\" is another data source's "
+        + "on this server; importing would replace it" ) );
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Versions (CWBA-76)
+
+  private void recordVersion( DatasetDefinition published, String note, Integer restoredFrom, List<String> warnings ) {
+    try {
+      List<DatasetVersion> before = sources.versions().list( published.getId() );
+      int number = before.isEmpty() ? 1 : before.get( before.size() - 1 ).getNumber() + 1;
+      String text = note == null || note.trim().isEmpty() ? null : note.trim();
+      if ( text != null && text.length() > 1000 ) {
+        text = text.substring( 0, 1000 );
+      }
+      sources.versions().add( published.getId(), new DatasetVersion( number, currentUser.get(), java.time.Instant.now().toString(),
+        text, restoredFrom, json.tree( published ) ) );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + published.getId() + " was published but its version could not be recorded", e );
+      warnings.add( "Published, but this version could not be recorded" );
+    }
+  }
+
+  /** The dataset's published versions, newest first, without their definitions. */
+  public List<DatasetVersion> versions( String id ) {
+    requireView();
+    readable( id );
+    List<DatasetVersion> out = new ArrayList<>();
+    sources.versions().list( id ).forEach( v -> out.add( 0, v.summary() ) );
+    return out;
+  }
+
+  /** One published version, with the definition it published. */
+  public DatasetVersion version( String id, int number ) {
+    requireView();
+    readable( id );
+    return sources.versions().list( id ).stream().filter( v -> v.getNumber() == number ).findFirst()
+      .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "Dataset \"" + id + "\" has no version " + number ) );
+  }
+
+  /**
+   * What changed from version {@code from} to version {@code to}; {@code to} null compares with the dataset as it is
+   * now (perhaps changed since it was last published).
+   */
+  public List<DatasetDiff.Change> diff( String id, int from, Integer to ) {
+    com.fasterxml.jackson.databind.JsonNode before = version( id, from ).getDefinition();
+    com.fasterxml.jackson.databind.JsonNode after = to == null ? json.tree( readable( id ).getDefinition() ) : version( id, to ).getDefinition();
+    return DatasetDiff.between( before, after );
+  }
+
+  /**
+   * Publishes an earlier version again, as a new version (CWBA-76): its name, description, fields, model,
+   * relationships and row security, and its source unless the dataset reads a loaded file (whose data stays current).
+   * The ids the dataset was published with are kept, so reports keep working.
+   */
+  public Published restore( String id, int number, String expectedVersion, String note ) {
+    requireManage();
+    requireValidId( id, "" );
+    requireVersion( expectedVersion );
+    StoredDataset current = writable( id );
+    if ( !current.getVersion().equals( expectedVersion ) ) {
+      throw new DatasetApiException( Code.STALE_VERSION, "The dataset changed since it was read; read it again before restoring" );
+    }
+    DatasetDefinition old = json.read( version( id, number ).getDefinition().toString() );
+    DatasetDefinition d = json.read( json.write( current.getDefinition() ) );
+    d.setName( old.getName() );
+    d.setDescription( old.getDescription() );
+    d.setColumns( old.getColumns() );
+    d.setExcludedColumns( old.getExcludedColumns() );
+    d.setModel( old.getModel() );
+    d.setRelationships( old.getRelationships() );
+    d.setSecurity( old.getSecurity() );
+    boolean file = d.getSource() != null && d.getSource().getType() == SourceType.FILE;
+    if ( !file && old.getSource() != null && old.getSource().getType() != SourceType.FILE ) {
+      d.setSource( old.getSource() );
+    }
+    StoredDataset saved = update( id, d, expectedVersion );
+    String why = note == null || note.trim().isEmpty() ? "Restored version " + number : note;
+    return publish( id, saved.getVersion(), why, number );
+  }
+
+  /**
+   * What would make totals across the dataset's joins wrong without stopping it from publishing (CWBA-73): a join
+   * whose looked-up column repeats a value. Empty when the dataset has no joins, or they can't be checked now.
+   */
+  public List<String> joinWarnings( String id ) {
+    requireView();
+    DatasetDefinition d = readable( id ).getDefinition();
+    // They quote a value of the source: under row security, for those who may change the dataset only.
+    return mayReadRawRows( d ) ? joinWarnings( d ) : List.of();
+  }
+
+  /**
+   * A dataset whose source rows the caller may read directly (sample, profile). With row rules (CWBA-75), only those
+   * who may change the dataset: its readers see the rows the rules grant them, through reports and the preview.
+   */
+  private DatasetDefinition rawRows( String id ) {
+    DatasetDefinition d = readable( id ).getDefinition();
+    if ( !mayReadRawRows( d ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "This dataset has row security: its source rows are for those who may change "
+        + "it. The preview shows the rows the rules grant you" );
+    }
+    return d;
+  }
+
+  private boolean mayReadRawRows( DatasetDefinition d ) {
+    return !org.pentaho.platform.dataaccess.dataset.model.RowSecurity.secured( d )
+      || permissions.canManage() && ( isOwnerOrAdmin( d ) || sharing.canWrite( d.getId() ) );
+  }
+
+  private List<String> joinWarnings( DatasetDefinition d ) {
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getRelationships().isEmpty() ) {
+      return List.of();
+    }
+    try {
+      return sources.tables().repeatedKeys( d.getSource(), d.getRelationships() );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The joins of dataset " + d.getId() + " could not be checked for repeated keys", e );
+      return List.of();
+    }
+  }
+
+  /**
+   * Joins the dataset's tables could use (CWBA-73): the database's foreign keys among them, then columns named like
+   * another table's primary key; those the dataset already has are left out.
+   */
+  public List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joinSuggestions( String id ) {
+    requireManage();
+    requireValidId( id, "" );
+    return joinSuggestions( readable( id ).getDefinition() );
+  }
+
+  private List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joinSuggestions( DatasetDefinition d ) {
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getSource().getTables().size() < 2 ) {
+      return List.of();
+    }
+    Set<String> have = new java.util.HashSet<>();
+    for ( DatasetDefinition.Relationship r : d.getRelationships() ) {
+      have.add( joinKey( r.getFromTable(), r.getFromColumn(), r.getToTable(), r.getToColumn() ) );
+      have.add( joinKey( r.getToTable(), r.getToColumn(), r.getFromTable(), r.getFromColumn() ) );
+    }
+    return sources.tables().suggestJoins( d.getSource() ).stream()
+      .filter( s -> !have.contains( joinKey( s.getFromTable(), s.getFromColumn(), s.getToTable(), s.getToColumn() ) ) )
+      .collect( Collectors.toList() );
+  }
+
+  private static String joinKey( String fromTable, String fromColumn, String toTable, String toColumn ) {
+    return ( fromTable + "." + fromColumn + ">" + toTable + "." + toColumn ).toLowerCase( Locale.ROOT );
   }
 
   /** The Agile BI modeler's suggestion for the dataset's model, from its kept columns; nothing is stored. */
@@ -435,7 +1072,7 @@ public class DatasetService {
    */
   public Sample sample( String id, Integer limit, String table ) {
     requireView();
-    DatasetDefinition d = readable( id ).getDefinition();
+    DatasetDefinition d = rawRows( id );
     int n = limit == null ? SourceLimits.DEFAULT_SAMPLE_ROWS : limit;
     if ( n < 1 || n > SourceLimits.MAX_SAMPLE_ROWS ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + SourceLimits.MAX_SAMPLE_ROWS,
@@ -443,6 +1080,64 @@ public class DatasetService {
     }
     requireReadableSource( d );
     return sources.forSource( d.getSource() ).sample( d.getSource(), n, table );
+  }
+
+  /**
+   * What reports will see (CWBA-67): a small query on the model publishing would generate, grouped by {@code fields}
+   * and totalling {@code measures}. With {@code draft}, the editor's unsaved definition of this dataset is previewed
+   * instead of the stored one, so the preview follows each change; only those who may change the dataset may send one.
+   * Nothing is stored or published.
+   */
+  public org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result preview( String id, DatasetDefinition draft,
+                                                                                       org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request request ) {
+    long started = System.nanoTime();
+    requireView();
+    requireValidId( id, "" );
+    DatasetDefinition d;
+    if ( draft != null ) {
+      requireManage();
+      DatasetDefinition stored = writable( id ).getDefinition();
+      if ( !id.equals( draft.getId() ) ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "definition.id", "The draft is of another dataset", null, null );
+      }
+      d = draft;
+      // The ids it was published with, and its upgrade from the wizard, if the editor didn't send them back.
+      if ( d.getLegacy() == null ) {
+        d.setLegacy( stored.getLegacy() );
+      }
+    } else {
+      d = json.read( json.write( readable( id ).getDefinition() ) );
+    }
+    List<DatasetProblem> problems = validator.validate( d );
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
+        "The dataset can't be previewed: " + problems.get( 0 ), problems, null );
+    }
+    String connection = d.getSource().getConnection();
+    if ( connection == null || connection.trim().isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
+        d.getSource().getType() == SourceType.FILE ? "Load the file first" : "The source has no connection", null, null );
+    }
+    if ( sources.connections() == null ) {
+      throw new DatasetApiException( Code.INTERNAL, "", "Previews aren't available on this server", null, null );
+    }
+    ModelPublisher publisher = sources.publisher();
+    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
+    // One preview query per user: the editor previews as the author types, and a newer preview stops the older one.
+    // Rows as the dataset's row rules grant them (CWBA-75): to the caller, or, for administrators, to a role.
+    String asRole = request == null ? null : request.getAsRole();
+    Viewer viewer;
+    if ( asRole != null && !asRole.trim().isEmpty() ) {
+      if ( !permissions.canAdminister() ) {
+        throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may preview as a role" );
+      }
+      viewer = Viewer.ofRole( asRole.trim() );
+    } else {
+      viewer = permissions.viewer();
+    }
+    return org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.run( d, source, g, sources.connections(), request, started,
+      currentUser.get(), viewer.getUser(), viewer.getRoles(), viewer.getAttributes() );
   }
 
   /** Rows profiled when no limit is asked for, and the most that may be. */
@@ -456,7 +1151,7 @@ public class DatasetService {
    */
   public org.pentaho.platform.dataaccess.dataset.source.DatasetProfile profile( String id, Integer limit, String table ) {
     requireView();
-    DatasetDefinition d = readable( id ).getDefinition();
+    DatasetDefinition d = rawRows( id );
     int n = limit == null ? DEFAULT_PROFILE_ROWS : limit;
     if ( n < 1 || n > MAX_PROFILE_ROWS ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + MAX_PROFILE_ROWS, null, null );
@@ -893,7 +1588,7 @@ public class DatasetService {
         replaced.stream().filter( DatasetFiles::isStored ).forEach( sources.files()::delete );
       }
       List<String> warnings = new ArrayList<>( table.getWarnings() );
-      if ( PublishedIds.assigned( updated.getDefinition() ) && sources.canPublish() ) {
+      if ( PublishedIds.published( updated.getDefinition() ) && sources.canPublish() ) {
         try {
           republish( updated.getDefinition() );
           record.setRepublished( true );
@@ -930,7 +1625,31 @@ public class DatasetService {
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
-    publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ) ) );
+    publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ), reportAccess( d ) ) );
+  }
+
+  /**
+   * Who may use the published models in reports: everyone signed in, or, when the dataset is shared with a list, its
+   * owner and that list (as the metadata security property the platform checks before listing or querying).
+   */
+  private org.pentaho.metadata.model.concept.security.Security reportAccess( DatasetDefinition d ) {
+    DatasetShare share = sharing.get( d.getId() );
+    if ( share == null || !share.isRestricted() ) {
+      return null;
+    }
+    org.pentaho.metadata.model.concept.security.Security s = new org.pentaho.metadata.model.concept.security.Security();
+    // Those who may change the dataset get every right on its model; those it is shared with to use, read (query).
+    for ( DatasetShare.Entry e : share.getEntries() ) {
+      s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner( e.getType() == DatasetShare.RecipientType.ROLE
+        ? org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.ROLE
+        : org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, e.getRecipient() ),
+        e.getAccess() == DatasetShare.Access.WRITE ? DatasetModelGenerator.ALL_RIGHTS : DatasetModelGenerator.READ_RIGHTS );
+    }
+    if ( d.getOwner() != null && !d.getOwner().isEmpty() ) {
+      s.putOwnerRights( new org.pentaho.metadata.model.concept.security.SecurityOwner(
+        org.pentaho.metadata.model.concept.security.SecurityOwner.OwnerType.USER, d.getOwner() ), DatasetModelGenerator.ALL_RIGHTS );
+    }
+    return s;
   }
 
   /** Who the dataset is shared with. Anyone who can see the dataset can see this. */
@@ -967,7 +1686,20 @@ public class DatasetService {
       toStore.getEntries().removeIf( e -> e.getType() == DatasetShare.RecipientType.USER && e.getRecipient().equals( d.getOwner() ) );
       toStore.getEntries().add( new DatasetShare.Entry( d.getOwner(), DatasetShare.RecipientType.USER, DatasetShare.Access.WRITE ) );
     }
+    DatasetShare before = sharing.get( id );
     sharing.set( id, toStore );
+    // Reports follow who the dataset is shared with: a published model is published again with its new access. If that
+    // fails, the sharing goes back as it was, so that it never says one thing while the published model does another.
+    if ( PublishedIds.published( d ) && sources.canPublish() ) {
+      try {
+        republish( d );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Dataset " + id + " could not be published with its new sharing; the sharing was left as it was", e );
+        sharing.set( id, before );
+        throw new DatasetApiException( Code.SOURCE_FAILED, "", "The sharing was not changed: the published dataset could not be "
+          + "updated to match (" + e.getMessage() + ")", null, e );
+      }
+    }
     return sharing.get( id );
   }
 
@@ -1033,6 +1765,340 @@ public class DatasetService {
     FileSource f = s == null || s.getType() != SourceType.FILE ? null : s.getFile();
     String table = f == null ? null : f.getStagingTable();
     return table == null || table.trim().isEmpty() ? null : table;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Upgrading Data Source Wizard sources (CWBA-64)
+
+  private static final Object UPGRADE_LOCK = new Object();
+
+  /** A wizard source on the server: ready to upgrade, upgraded (to {@code datasetId}), or unreadable (with a reason). */
+  public static final class WizardSource {
+    public enum Status { READY, UPGRADED, UNREADABLE }
+
+    private final String domainId;
+    private final String name;
+    private final WizardSourceConverter.Kind kind;
+    private final Status status;
+    private final String reason;
+    private final String datasetId;
+
+    WizardSource( String domainId, String name, WizardSourceConverter.Kind kind, Status status, String reason, String datasetId ) {
+      this.domainId = domainId;
+      this.name = name;
+      this.kind = kind;
+      this.status = status;
+      this.reason = reason;
+      this.datasetId = datasetId;
+    }
+
+    public String getDomainId() {
+      return domainId;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    public WizardSourceConverter.Kind getKind() {
+      return kind;
+    }
+
+    public Status getStatus() {
+      return status;
+    }
+
+    public String getReason() {
+      return reason;
+    }
+
+    public String getDatasetId() {
+      return datasetId;
+    }
+  }
+
+  /** A wizard source as a dataset would hold it, and what publishing that dataset would change; nothing is stored. */
+  public static final class WizardPreview {
+    private final WizardSourceConverter.Conversion conversion;
+    private final RepublishCheck.Result check;
+    private final String datasetId;
+
+    WizardPreview( WizardSourceConverter.Conversion conversion, RepublishCheck.Result check, String datasetId ) {
+      this.conversion = conversion;
+      this.check = check;
+      this.datasetId = datasetId;
+    }
+
+    public WizardSourceConverter.Conversion getConversion() {
+      return conversion;
+    }
+
+    /** Null when the source can't be read. */
+    public RepublishCheck.Result getCheck() {
+      return check;
+    }
+
+    /** The dataset it was upgraded to, or null. */
+    public String getDatasetId() {
+      return datasetId;
+    }
+  }
+
+  /** The server's wizard sources, each with whether it can be upgraded or was. */
+  public List<WizardSource> wizardSources() {
+    requireManage();
+    WizardSources wizard = sources.wizardSources();
+    Map<String, String> upgraded = upgradedDomains();
+    List<WizardSource> out = new ArrayList<>();
+    for ( String domainId : wizard.domainIds() ) {
+      Domain domain;
+      try {
+        domain = wizard.domain( domainId );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Domain " + domainId + " could not be read for the wizard source list", e );
+        continue;
+      }
+      WizardSourceConverter.Kind kind = WizardSourceConverter.kind( domain );
+      if ( kind == null ) {
+        continue;
+      }
+      if ( upgraded.containsKey( domainId ) ) {
+        out.add( new WizardSource( domainId, domainName( domain ), kind, WizardSource.Status.UPGRADED, null, upgraded.get( domainId ) ) );
+        continue;
+      }
+      WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+      out.add( new WizardSource( domainId, c.getName(), kind, c.isReadable() ? WizardSource.Status.READY : WizardSource.Status.UNREADABLE,
+        c.getUnreadable(), null ) );
+    }
+    out.sort( Comparator.comparing( ( WizardSource w ) -> w.getName() == null ? "" : w.getName().toLowerCase( Locale.ROOT ) ) );
+    return out;
+  }
+
+  /** A wizard source opened read-only: the definition it would become, what isn't carried over, what publishing would change. */
+  public WizardPreview wizardSource( String domainId ) {
+    requireManage();
+    Domain domain = wizardDomain( domainId );
+    WizardSourceConverter.Conversion c = convertWizardSource( domainId, domain );
+    RepublishCheck.Result check = null;
+    if ( c.isReadable() ) {
+      check = RepublishCheck.check( domain, sources.wizardSources().mondrianSchema( c.getDefinition().getLegacy().getCatalogName() ),
+        json.read( json.write( c.getDefinition() ) ) );
+    }
+    return new WizardPreview( c, check, upgradedDomains().get( domainId ) );
+  }
+
+  /**
+   * Upgrades a wizard source to a dataset: the definition is stored (owned by the caller, marked as upgraded,
+   * with the source's domain, model and catalog ids) and a copy of the original files is kept with it. The
+   * source itself is left as it is, so reports keep running on it until the dataset is published. Upgrading
+   * an upgraded source returns its dataset, and finishes an upgrade that failed halfway.
+   *
+   * @throws DatasetApiException NOT_FOUND for an unknown domain or one the wizard didn't make; VALIDATION_FAILED
+   *                             when its state can't be read (nothing is stored)
+   */
+  public StoredDataset upgradeWizardSource( String domainId ) {
+    return upgrade( domainId ).getDataset();
+  }
+
+  /** What an upgrade did: the dataset, and whether it was created now (not upgraded earlier). */
+  public static final class Upgrade {
+    private final StoredDataset dataset;
+    private final boolean created;
+
+    Upgrade( StoredDataset dataset, boolean created ) {
+      this.dataset = dataset;
+      this.created = created;
+    }
+
+    public StoredDataset getDataset() {
+      return dataset;
+    }
+
+    public boolean isCreated() {
+      return created;
+    }
+  }
+
+  /** As {@link #upgradeWizardSource}, saying whether the dataset was created now. */
+  public Upgrade upgrade( String domainId ) {
+    requireManage();
+    WizardSources wizard = sources.wizardSources();
+    synchronized ( UPGRADE_LOCK ) {
+      String existing = upgradedDomains().get( domainId );
+      if ( existing != null ) {
+        StoredDataset s = load( existing );
+        if ( wizard.original( existing ).isEmpty() ) {
+          keepOriginal( existing, domainId, wizardDomain( domainId ), s.getDefinition().getLegacy().getCatalogName() );
+        }
+        return new Upgrade( s, false );
+      }
+      Domain domain = wizardDomain( domainId );
+      WizardSourceConverter.Conversion c = convertWizardSource( domainId, domain );
+      if ( !c.isReadable() ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, "", "\"" + c.getName() + "\" can't be upgraded: " + c.getUnreadable()
+          + ". It is left as it is.", List.of( new DatasetProblem( "", c.getUnreadable() ) ), null );
+      }
+      DatasetDefinition d = c.getDefinition();
+      d.setId( uniqueId( d.getName() ) );
+      d.setOwner( currentUser.get() );
+      d.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
+      d.getLegacy().setUpgradedAt( java.time.Instant.now().toString() );
+      StoredDataset created = store.create( d );
+      keepOriginal( d.getId(), domainId, domain, d.getLegacy().getCatalogName() );
+      return new Upgrade( created, true );
+    }
+  }
+
+  /** The original files of the wizard source a dataset was upgraded from (a zip). */
+  public byte[] wizardOriginal( String id ) {
+    // The original files hold the source's data or SQL: for those who may change the dataset, not all who may use it.
+    requireManage();
+    StoredDataset s = writable( id );
+    if ( s.getDefinition().getLegacy() == null || s.getDefinition().getLegacy().getUpgradedFrom() == null ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "Dataset \"" + id + "\" wasn't upgraded from a Data Source Wizard source" );
+    }
+    return sources.wizardSources().original( id ).orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND,
+      "The original files of \"" + id + "\" weren't kept; upgrade the source again to keep them" ) );
+  }
+
+  /** Domain id -> the dataset upgraded from it, for every upgraded dataset (whoever may see it). */
+  private Map<String, String> upgradedDomains() {
+    Map<String, String> out = new java.util.HashMap<>();
+    for ( StoredDataset s : store.list() ) {
+      DatasetDefinition.LegacyIds l = s.getDefinition().getLegacy();
+      if ( l != null && l.getUpgradedFrom() != null && l.getDomainId() != null ) {
+        out.put( l.getDomainId(), s.getDefinition().getId() );
+      }
+    }
+    return out;
+  }
+
+  private Domain wizardDomain( String domainId ) {
+    Domain domain = domainId == null ? null : sources.wizardSources().domain( domainId );
+    if ( domain == null || WizardSourceConverter.kind( domain ) == null ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "No Data Source Wizard source with id \"" + domainId + "\"" );
+    }
+    return domain;
+  }
+
+  /**
+   * The source converted, keeping the name of the Mondrian catalog the server really has for it: the
+   * wizard can leave a stale name on the reporting model, and publishing over the wrong one would leave
+   * the source's own catalog (which saved analysis reports open) behind.
+   */
+  private WizardSourceConverter.Conversion convertWizardSource( String domainId, Domain domain ) {
+    WizardSourceConverter.Conversion c = new WizardSourceConverter().convert( domainId, domain );
+    if ( c.isReadable() ) {
+      WizardSources wizard = sources.wizardSources();
+      for ( String name : WizardSourceConverter.catalogNames( domain, WizardSourceConverter.wizardModel( domain ), c.getName() ) ) {
+        String schema = wizard.mondrianSchema( name );
+        if ( schema != null ) {
+          // Again with the catalog, which says what the cube reads where the domain no longer does.
+          c = new WizardSourceConverter().convert( domainId, domain, schema );
+          if ( c.isReadable() ) {
+            c.getDefinition().getLegacy().setCatalogName( name );
+          }
+          break;
+        }
+      }
+      if ( c.isReadable() ) {
+        orientJoins( c );
+      }
+    }
+    return c;
+  }
+
+  /**
+   * The wizard saved every join as one-to-one, so the converter reads each from the wizard's left table (CWBA-186).
+   * Where the database shows the other side is the one that repeats, the join is read from there: the dataset then has
+   * the right fact table, and totals across the join aren't counted more than once. Left as it is when both or neither
+   * side repeats, or the database can't say.
+   */
+  private void orientJoins( WizardSourceConverter.Conversion c ) {
+    DatasetDefinition d = c.getDefinition();
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.TABLES || d.getRelationships().isEmpty() ) {
+      return;
+    }
+    org.pentaho.platform.dataaccess.dataset.source.TablesSourceAdapter tables;
+    try {
+      tables = sources.tables();
+    } catch ( DatasetApiException e ) {
+      return; // this server can't read tables
+    }
+    for ( DatasetDefinition.Relationship r : d.getRelationships() ) {
+      if ( r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_ONE ) {
+        continue;
+      }
+      boolean reversed = r.getCardinality() == DatasetDefinition.Cardinality.ONE_TO_MANY;
+      String manyTable = reversed ? r.getToTable() : r.getFromTable();
+      String manyColumn = reversed ? r.getToColumn() : r.getFromColumn();
+      String oneTable = reversed ? r.getFromTable() : r.getToTable();
+      String oneColumn = reversed ? r.getFromColumn() : r.getToColumn();
+      try {
+        Boolean oneRepeats = tables.repeats( d.getSource(), oneTable, oneColumn );
+        Boolean manyRepeats = tables.repeats( d.getSource(), manyTable, manyColumn );
+        if ( Boolean.TRUE.equals( oneRepeats ) && Boolean.FALSE.equals( manyRepeats ) ) {
+          r.setFromTable( oneTable );
+          r.setFromColumn( oneColumn );
+          r.setToTable( manyTable );
+          r.setToColumn( manyColumn );
+          r.setCardinality( DatasetDefinition.Cardinality.MANY_TO_ONE );
+          c.note( "The join of \"" + manyTable + "\" and \"" + oneTable + "\" is read from \"" + oneTable + "\": its " + oneColumn
+            + " repeats and " + manyTable + "." + manyColumn + " doesn't, so each " + oneTable + " row looks up its " + manyTable + " row" );
+        }
+      } catch ( RuntimeException e ) {
+        // The driver's own message can be long or show internals: the note says what happened, the log has the rest.
+        LOG.warn( "Could not check the direction of the join of " + manyTable + " and " + oneTable + " in wizard source upgrade", e );
+        c.note( "The direction of the join of \"" + manyTable + "\" and \"" + oneTable + "\" couldn't be checked in the database ("
+          + ( tookTooLong( e ) ? "the check took too long" : "the database refused the check" ) + "): it is read as the wizard listed it" );
+      }
+    }
+  }
+
+  /** Whether a database error was a query stopped for taking too long (some drivers say so only by SQL state). */
+  static boolean tookTooLong( Throwable e ) {
+    for ( Throwable t = e; t != null; t = t.getCause() ) {
+      if ( t instanceof java.sql.SQLTimeoutException ) {
+        return true;
+      }
+      if ( t instanceof java.sql.SQLException ) {
+        String state = ( (java.sql.SQLException) t ).getSQLState();
+        // HYT00/HYT01: timeout (SQL standard, SQL Server, H2); 57014: query canceled (PostgreSQL, DB2)
+        if ( "HYT00".equals( state ) || "HYT01".equals( state ) || "57014".equals( state ) ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private static String domainName( Domain domain ) {
+    org.pentaho.metadata.model.LogicalModel m = domain.getLogicalModels().get( 0 );
+    return m.getName() == null ? domain.getId() : m.getName().getString( "en_US" );
+  }
+
+  /** The source's XMI and Mondrian schema, zipped, kept with the dataset. */
+  private void keepOriginal( String datasetId, String domainId, Domain domain, String catalogName ) {
+    WizardSources wizard = sources.wizardSources();
+    try {
+      java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+      try ( java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream( bytes ) ) {
+        String base = domainId.replaceAll( "\\.xmi$", "" ).replaceAll( "[^A-Za-z0-9._ -]", "_" );
+        zip.putNextEntry( new java.util.zip.ZipEntry( base + ".xmi" ) );
+        zip.write( wizard.xmi( domainId, domain ).getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
+        zip.closeEntry();
+        String schema = catalogName == null ? null : wizard.mondrianSchema( catalogName );
+        if ( schema != null ) {
+          zip.putNextEntry( new java.util.zip.ZipEntry( base + ".mondrian.xml" ) );
+          zip.write( schema.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
+          zip.closeEntry();
+        }
+      }
+      wizard.keepOriginal( datasetId, bytes.toByteArray() );
+    } catch ( java.io.IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.INTERNAL, "", "\"" + datasetId + "\" was upgraded, but the source's original files couldn't be "
+        + "kept with it; upgrade the source again to finish", null, e );
+    }
   }
 
   /** The dataset, if the caller may see it; otherwise NOT_FOUND, so its existence isn't revealed. */

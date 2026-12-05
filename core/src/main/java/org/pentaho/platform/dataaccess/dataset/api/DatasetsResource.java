@@ -101,9 +101,14 @@ public class DatasetsResource {
         }
         item.put( "version", s.getVersion() );
         item.put( "updated", s.getUpdated().toString() );
-        if ( org.pentaho.platform.dataaccess.dataset.model.PublishedIds.assigned( d ) ) {
+        if ( org.pentaho.platform.dataaccess.dataset.model.PublishedIds.published( d ) ) {
           item.putObject( "published" ).put( "domainId", d.getLegacy().getDomainId() )
             .put( "catalogName", d.getLegacy().getCatalogName() );
+        }
+        if ( d.getLegacy() != null && d.getLegacy().getUpgradedFrom() != null ) {
+          // CWBA-64: upgraded from a Data Source Wizard source
+          item.putObject( "upgraded" ).put( "from", d.getLegacy().getUpgradedFrom() ).put( "domainId", d.getLegacy().getDomainId() );
+          putIfPresent( (ObjectNode) item.get( "upgraded" ), "at", d.getLegacy().getUpgradedAt() );
         }
         if ( d.getCertification() != null ) {
           item.set( "certification", mapper.valueToTree( d.getCertification() ) );
@@ -130,6 +135,88 @@ public class DatasetsResource {
       URI location = URI.create( BASE + URLEncoder.encode( created.getDefinition().getId(), StandardCharsets.UTF_8 ) );
       return definition( Response.created( location ), created );
     } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Data Source Wizard sources (CWBA-64)
+
+  /**
+   * {@code {"sources": [{domainId, name, kind: CSV|SQL|MULTI_TABLE, status: READY|UPGRADED|UNREADABLE, reason?,
+   * datasetId?}]}}: the server's Data Source Wizard sources. Needs the permission to manage datasets.
+   */
+  @GET
+  @Path( "wizard-sources" )
+  public Response wizardSources() {
+    return handle( () -> {
+      ObjectNode body = mapper.createObjectNode();
+      ArrayNode items = body.putArray( "sources" );
+      for ( DatasetService.WizardSource w : service.get().wizardSources() ) {
+        ObjectNode item = items.addObject();
+        item.put( "domainId", w.getDomainId() );
+        putIfPresent( item, "name", w.getName() );
+        item.put( "kind", w.getKind().name() );
+        item.put( "status", w.getStatus().name() );
+        putIfPresent( item, "reason", w.getReason() );
+        putIfPresent( item, "datasetId", w.getDatasetId() );
+      }
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
+  /**
+   * A wizard source opened read-only: {@code {domainId, name, kind, datasetId?, unreadable?, definition?, notes: [..],
+   * publish?: {unpublishable?, differences: [..]}}}. {@code definition} is what upgrading would store; {@code notes} what
+   * it doesn't carry over; {@code publish} what publishing the upgraded dataset would change for saved reports.
+   */
+  @GET
+  @Path( "wizard-sources/{domainId}" )
+  public Response wizardSource( @PathParam( "domainId" ) String domainId ) {
+    return handle( () -> {
+      DatasetService.WizardPreview p = service.get().wizardSource( domainId );
+      org.pentaho.platform.dataaccess.dataset.migration.WizardSourceConverter.Conversion c = p.getConversion();
+      ObjectNode body = mapper.createObjectNode();
+      body.put( "domainId", c.getDomainId() );
+      putIfPresent( body, "name", c.getName() );
+      body.put( "kind", c.getKind().name() );
+      putIfPresent( body, "datasetId", p.getDatasetId() );
+      putIfPresent( body, "unreadable", c.getUnreadable() );
+      if ( c.getDefinition() != null ) {
+        body.set( "definition", mapper.readTree( json.write( c.getDefinition() ) ) );
+      }
+      ArrayNode notes = body.putArray( "notes" );
+      c.getNotes().forEach( notes::add );
+      if ( p.getCheck() != null ) {
+        ObjectNode publish = body.putObject( "publish" );
+        putIfPresent( publish, "unpublishable", p.getCheck().getUnpublishable() );
+        ArrayNode diffs = publish.putArray( "differences" );
+        p.getCheck().getDifferences().forEach( diffs::add );
+      }
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
+  /**
+   * Upgrades a wizard source to a dataset (201 with its definition and version), or returns the dataset it was
+   * upgraded to (200). The source is left as it is; 422 when its saved state can't be read.
+   */
+  @POST
+  @Path( "wizard-sources/{domainId}/upgrade" )
+  public Response upgradeWizardSource( @PathParam( "domainId" ) String domainId ) {
+    return handle( () -> {
+      DatasetService.Upgrade u = service.get().upgrade( domainId );
+      StoredDataset s = u.getDataset();
+      URI location = URI.create( BASE + URLEncoder.encode( s.getDefinition().getId(), StandardCharsets.UTF_8 ) );
+      return definition( u.isCreated() ? Response.created( location ) : Response.ok().location( location ), s );
+    } );
+  }
+
+  /** The original files (XMI, Mondrian schema) of the wizard source a dataset was upgraded from, as a zip; for those who may change the dataset. */
+  @GET
+  @Path( "{id}/wizard-original" )
+  @Produces( "application/zip" )
+  public Response wizardOriginal( @PathParam( "id" ) String id ) {
+    return handle( () -> Response.ok( service.get().wizardOriginal( id ), "application/zip" )
+      .header( "Content-Disposition", "attachment; filename=\"" + id + "-wizard-original.zip\"" ).build() );
   }
 
   @GET
@@ -199,15 +286,23 @@ public class DatasetsResource {
     return handle( () -> definition( Response.ok(), service.get().uncertify( id ) ) );
   }
 
-  /** {@code {"valid": true|false, "problems": [{path, message}]}}: what blocks publishing. */
+  /**
+   * {@code {"valid": true|false, "problems": [{path, message}], "warnings": [..]}}: what blocks publishing, and what
+   * wouldn't block it but would make totals wrong (a join on a column that repeats, CWBA-73).
+   */
   @POST
   @Path( "{id}/validate" )
   public Response validate( @PathParam( "id" ) String id ) {
     return handle( () -> {
-      List<DatasetProblem> problems = service.get().validate( id );
+      DatasetService s = service.get();
+      List<DatasetProblem> problems = s.validate( id );
       ObjectNode body = mapper.createObjectNode();
       body.put( "valid", problems.isEmpty() );
       problemsInto( body, problems );
+      ArrayNode warnings = body.putArray( "warnings" );
+      if ( problems.isEmpty() ) {
+        s.joinWarnings( id ).forEach( warnings::add );
+      }
       return Response.ok( mapper.writeValueAsString( body ) ).build();
     } );
   }
@@ -245,6 +340,67 @@ public class DatasetsResource {
   @Path( "{id}/sample" )
   public Response sample( @PathParam( "id" ) String id, @QueryParam( "limit" ) Integer limit, @QueryParam( "table" ) String table ) {
     return handle( () -> Response.ok( mapper.writeValueAsString( service.get().sample( id, limit, table ) ) ).build() );
+  }
+
+  /**
+   * What reports will see (CWBA-67): {@code {"columns": [{name, label, role: FIELD|MEASURE, type, aggregation?,
+   * format?}], "rows": [[…]], "truncated": bool, "millis": n}}, from a query on the model publishing would generate.
+   * The body, all optional: {@code {"fields": [column names to group by], "measures": [model measure names],
+   * "limit": 1..1000 (100), "definition": {the editor's unsaved definition}}}. Without fields or measures, the model's
+   * measures by its first dimension's top level (or, with no measures, the first columns' rows). The query is
+   * stopped after 15 seconds.
+   */
+  @POST
+  @Path( "{id}/preview" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response preview( @PathParam( "id" ) String id, String body ) {
+    return handle( () -> {
+      com.fasterxml.jackson.databind.JsonNode req;
+      try {
+        req = body == null || body.trim().isEmpty() ? mapper.createObjectNode() : mapper.readTree( body );
+      } catch ( JsonProcessingException e ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "", "The request is not JSON: " + e.getOriginalMessage(), null, e );
+      }
+      if ( !req.isObject() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "", "The request must be a JSON object", null, null );
+      }
+      org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request r =
+        new org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request();
+      r.setFields( names( req, "fields" ) );
+      r.setMeasures( names( req, "measures" ) );
+      if ( req.hasNonNull( "asRole" ) ) {
+        if ( !req.get( "asRole" ).isTextual() ) {
+          throw new DatasetApiException( Code.INVALID_REQUEST, "asRole", "asRole must be a role name", null, null );
+        }
+        r.setAsRole( req.get( "asRole" ).asText() );
+      }
+      if ( req.has( "limit" ) && !req.get( "limit" ).isNull() ) {
+        if ( !req.get( "limit" ).canConvertToInt() ) {
+          throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be a whole number", null, null );
+        }
+        r.setLimit( req.get( "limit" ).asInt() );
+      }
+      DatasetDefinition draft = req.hasNonNull( "definition" ) ? parse( mapper.writeValueAsString( req.get( "definition" ) ) ) : null;
+      return Response.ok( mapper.writeValueAsString( service.get().preview( id, draft, r ) ) ).build();
+    } );
+  }
+
+  private static List<String> names( com.fasterxml.jackson.databind.JsonNode req, String field ) {
+    com.fasterxml.jackson.databind.JsonNode n = req.get( field );
+    if ( n == null || n.isNull() ) {
+      return null;
+    }
+    if ( !n.isArray() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, field, field + " must be a list of names", null, null );
+    }
+    List<String> out = new java.util.ArrayList<>();
+    for ( com.fasterxml.jackson.databind.JsonNode e : n ) {
+      if ( !e.isTextual() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, field, field + " must be a list of names", null, null );
+      }
+      out.add( e.asText() );
+    }
+    return out;
   }
 
   /**
@@ -403,10 +559,126 @@ public class DatasetsResource {
    */
   @POST
   @Path( "{id}/publish" )
-  public Response publish( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch ) {
+  public Response publish( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch, String request ) {
     return handle( () -> {
       DatasetService s = service.get();
-      DatasetService.Published p = s.publish( id, expected( s, id, ifMatch ) );
+      DatasetService.Published p = s.publish( id, expected( s, id, ifMatch ), note( request ), null );
+      return published( p );
+    } );
+  }
+
+  /** The body {@code {"note": "why"}} of a publish or restore, optional: its note, or null. */
+  private String note( String body ) throws JsonProcessingException {
+    if ( body == null || body.trim().isEmpty() ) {
+      return null;
+    }
+    com.fasterxml.jackson.databind.JsonNode n = mapper.readTree( body );
+    if ( !n.isObject() || n.has( "note" ) && !n.get( "note" ).isTextual() && !n.get( "note" ).isNull() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "note", "Send {\"note\": \"…\"}, or nothing", null, null );
+    }
+    return n.hasNonNull( "note" ) ? n.get( "note" ).asText() : null;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Modeling assistant (CWBA-79)
+
+  /**
+   * What the modeling assistant proposes: {@code {provider, sentData, explanation?, suggestions: [{id, kind, source,
+   * title, reason, change}], warnings}}. Optional body {@code {"definition": the editor's unsaved definition}}. Nothing is
+   * applied. 404 when the assistant is turned off.
+   */
+  @POST
+  @Path( "{id}/suggestions" )
+  public Response suggestions( @PathParam( "id" ) String id, String body ) {
+    return handle( () -> {
+      DatasetDefinition draft = null;
+      if ( body != null && !body.trim().isEmpty() ) {
+        com.fasterxml.jackson.databind.JsonNode req = mapper.readTree( body );
+        if ( req.hasNonNull( "definition" ) ) {
+          draft = parse( mapper.writeValueAsString( req.get( "definition" ) ) );
+        }
+      }
+      return Response.ok( mapper.writeValueAsString( service.get().suggestions( id, draft ) ) ).build();
+    } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Model as code (CWBA-81)
+
+  /** The dataset as files to review and promote: a zip of dataset.json, versions.json, the generated XMI and Mondrian, a README. */
+  @GET
+  @Path( "{id}/export" )
+  @Produces( "application/zip" )
+  public Response export( @PathParam( "id" ) String id ) {
+    return handle( () -> Response.ok( service.get().export( id ), "application/zip" )
+      .header( "Content-Disposition", "attachment; filename=\"" + id + "-dataset.zip\"" ).build() );
+  }
+
+  /**
+   * Imports an exported zip (or a dataset.json) as the body. Without {@code apply}: the checks and what would change,
+   * nothing stored. With {@code apply=true}: created or updated; with {@code publish=true} too, published as the next
+   * version ({@code note} says why). {@code {datasetId, exists, applied, problems, changes, versions, published,
+   * warnings}}; 422 with the problems when applying a package that has some.
+   */
+  @POST
+  @Path( "import" )
+  @Consumes( { "application/zip", "application/octet-stream", MediaType.APPLICATION_JSON } )
+  public Response importPackage( @QueryParam( "apply" ) boolean apply, @QueryParam( "publish" ) boolean publish,
+                                 @QueryParam( "note" ) String note, byte[] body ) {
+    return handle( () -> {
+      DatasetService.Import result = service.get().importPackage( body, apply, publish, note );
+      if ( apply && !result.isApplied() ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, result.getProblems().get( 0 ).getPath(),
+          "The dataset can't be imported: " + result.getProblems().get( 0 ), result.getProblems(), null );
+      }
+      return Response.ok( mapper.writeValueAsString( result ) ).type( MediaType.APPLICATION_JSON ).build();
+    } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Versions (CWBA-76)
+
+  /** {@code {"versions": [{number, author, at, note?, restoredFrom?}]}}: each publish of the dataset, newest first. */
+  @GET
+  @Path( "{id}/versions" )
+  public Response versions( @PathParam( "id" ) String id ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( java.util.Map.of( "versions", service.get().versions( id ) ) ) ).build() );
+  }
+
+  /** One version: {@code {number, author, at, note?, restoredFrom?, definition}}. */
+  @GET
+  @Path( "{id}/versions/{number}" )
+  public Response version( @PathParam( "id" ) String id, @PathParam( "number" ) int number ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().version( id, number ) ) ).build() );
+  }
+
+  /**
+   * {@code {"changes": [{section, kind: ADDED|REMOVED|CHANGED, name?, fields?, before?, after?}]}}: what changed from
+   * version {@code number} to version {@code to}, or, without {@code to}, to the dataset as it is now.
+   */
+  @GET
+  @Path( "{id}/versions/{number}/diff" )
+  public Response diff( @PathParam( "id" ) String id, @PathParam( "number" ) int number, @QueryParam( "to" ) Integer to ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( java.util.Map.of( "changes", service.get().diff( id, number, to ) ) ) )
+      .build() );
+  }
+
+  /**
+   * Publishes version {@code number} again as a new version (If-Match the dataset's version); optional body
+   * {@code {"note"}}. Answers as publish does; the ETag is the dataset's new version.
+   */
+  @POST
+  @Path( "{id}/versions/{number}/restore" )
+  public Response restore( @PathParam( "id" ) String id, @PathParam( "number" ) int number,
+                           @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch, String request ) {
+    return handle( () -> {
+      DatasetService s = service.get();
+      return published( s.restore( id, number, expected( s, id, ifMatch ), note( request ) ) );
+    } );
+  }
+
+  private Response published( DatasetService.Published p ) throws JsonProcessingException {
+    {
       java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
       body.put( "domainId", p.getIds().getDomainId() );
       body.put( "modelId", p.getIds().getModelId() );
@@ -415,13 +687,28 @@ public class DatasetsResource {
       body.put( "warnings", p.getWarnings() );
       return Response.ok( mapper.writeValueAsString( body ) ).tag( etag( p.getDataset() ) ).type( MediaType.APPLICATION_JSON )
         .build();
-    } );
+    }
   }
 
   /**
    * The Agile BI modeler's suggested model for the dataset's kept columns ({@code {"dimensions", "measures"}},
    * as {@code model} in the definition); nothing is stored.
    */
+  /**
+   * {@code {"suggestions": [{fromTable, fromColumn, toTable, toColumn, reason: FOREIGN_KEY|NAME}]}}: joins the dataset's
+   * tables could use, from the many side, leaving out those it has (CWBA-73).
+   */
+  @GET
+  @Path( "{id}/relationships/suggestions" )
+  @Produces( MediaType.APPLICATION_JSON )
+  public Response joinSuggestions( @PathParam( "id" ) String id ) {
+    return handle( () -> {
+      ObjectNode body = mapper.createObjectNode();
+      body.set( "suggestions", mapper.valueToTree( service.get().joinSuggestions( id ) ) );
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
   @GET
   @Path( "{id}/model/suggestion" )
   public Response suggestModel( @PathParam( "id" ) String id ) {

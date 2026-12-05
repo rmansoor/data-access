@@ -1,0 +1,43 @@
+<Schema name="Orders snowflake">
+  <Dimension name="Customer">
+    <Hierarchy hasAll="true" primaryKey="CUSTOMERNUMBER">
+      <Table name="CUSTOMER_W_TER" schema="PUBLIC"/>
+      <Level column="CUSTOMERNAME" name="customer" type="String" uniqueMembers="false">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="Order date" type="TimeDimension">
+    <Hierarchy hasAll="true" primaryKey="TIME_ID">
+      <Table name="DIM_TIME" schema="PUBLIC"/>
+      <Level column="YEAR_ID" levelType="TimeYears" name="year" type="Numeric" uniqueMembers="false">
+      </Level>
+      <Level column="MONTH_NAME" levelType="TimeMonths" name="month" type="String" uniqueMembers="false">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="Sales office">
+    <Hierarchy hasAll="true" primaryKey="CUSTOMERNUMBER" primaryKeyTable="CUSTOMER_W_TER">
+      <Join leftKey="SALESREPEMPLOYEENUMBER" rightAlias="EMPLOYEES" rightKey="EMPLOYEENUMBER">
+        <Table name="CUSTOMER_W_TER" schema="PUBLIC"/>
+        <Join leftKey="OFFICECODE" rightAlias="OFFICES" rightKey="OFFICECODE">
+          <Table name="EMPLOYEES" schema="PUBLIC"/>
+          <Table name="OFFICES" schema="PUBLIC"/>
+        </Join>
+      </Join>
+      <Level column="COUNTRY" name="officeCountry" table="OFFICES" type="String" uniqueMembers="false">
+      </Level>
+      <Level column="CITY" name="officeCity" table="OFFICES" type="String" uniqueMembers="false">
+      </Level>
+      <Level column="LASTNAME" name="rep" table="EMPLOYEES" type="String" uniqueMembers="false">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Cube name="Orders snowflake">
+    <Table name="ORDERFACT" schema="PUBLIC"/>
+    <DimensionUsage foreignKey="CUSTOMERNUMBER" name="Customer" source="Customer"/>
+    <DimensionUsage foreignKey="TIME_ID" name="Order date" source="Order date"/>
+    <DimensionUsage foreignKey="CUSTOMERNUMBER" name="Sales office" source="Sales office"/>
+    <Measure aggregator="sum" column="QUANTITYORDERED" name="Quantity"/>
+    <Measure aggregator="sum" column="TOTALPRICE" formatString="#,##0.00" name="Sales"/>
+  </Cube>
+</Schema>

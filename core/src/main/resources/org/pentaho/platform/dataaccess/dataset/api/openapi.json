@@ -281,14 +281,111 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/export": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "exportDataset",
+        "summary": "Export the dataset as files",
+        "description": "A zip to review and promote (CWBA-81): `dataset.json` (the definition; connections by name, never their passwords; without the owner, certification, or a loaded file's location), `versions.json` (its published versions), the metadata domain (`<domain>.xmi`) and Mondrian schema (`<catalog>.mondrian.xml`) publishing generates now, and a README. The same dataset gives the same bytes.",
+        "responses": {
+          "200": { "description": "The zip", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/import": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "importDataset",
+        "summary": "Import an exported dataset",
+        "description": "The body is an exported zip, or a `dataset.json`. Without `apply`, the checks and what would change, nothing stored: the definition is valid, its connection exists here (by name), and the names it publishes under aren't another data source's. With `apply=true`, a new dataset is created (with its published versions) or the one with its id updated, keeping the names it was published with; with `publish=true` too, it is published as the next version and generates the same files as where it came from. A file dataset's data isn't exported: load its file after importing.",
+        "parameters": [
+          { "name": "apply", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+          { "name": "publish", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+          { "name": "note", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Why, for the version a publish records (default \"Imported\")" }
+        ],
+        "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } }, "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+        "responses": {
+          "200": { "description": "What the import would do, or did", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetImport" } } } },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "description": "The package is too large", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listDatasetVersions",
+        "summary": "List the dataset's published versions",
+        "description": "Each publish of the dataset, newest first (up to 200 kept): who published it, when and why. Without the definitions.",
+        "responses": {
+          "200": { "description": "The versions", "content": { "application/json": { "schema": { "type": "object", "required": ["versions"], "properties": { "versions": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetVersion" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetVersion",
+        "summary": "Read a published version, with its definition",
+        "responses": {
+          "200": { "description": "The version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetVersion" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}/diff": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "diffDatasetVersions",
+        "summary": "Compare a version with another, or with the dataset now",
+        "description": "What changed from version `number` to version `to` (or, without `to`, to the dataset as it is now): its name and description, source, fields, dimensions, measures, relationships and row rules.",
+        "parameters": [{ "name": "to", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "The changes", "content": { "application/json": { "schema": { "type": "object", "required": ["changes"], "properties": { "changes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetChange" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}/restore": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "restoreDatasetVersion",
+        "summary": "Publish an earlier version again, as a new version",
+        "description": "Restores the version's name, description, fields, model, relationships and row rules, and its source unless the dataset reads a loaded file (whose data stays current), then publishes them as the dataset's next version. The published ids are kept, so reports keep working. Needs the permission to change the dataset.",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VersionNote" } } } },
+        "responses": {
+          "200": { "description": "Published", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Published" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/publish": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
         "tags": ["Datasets"],
         "operationId": "publishDataset",
         "summary": "Publish the dataset for reports and analysis",
-        "description": "Generates the metadata domain (XMI) for Interactive Reports and Report Designer and, when the model has measures, the Mondrian schema for Analyzer, the way the Data Source Wizard did, and stores them (replacing an earlier publish). A definition without a model gets the Agile BI modeler's suggestion. The domain id, model id and catalog name are fixed on the first publish (from the dataset's id and name, made unique against other data sources) and kept in `legacy`, so the version changes then; renaming the dataset later doesn't change them. A FILE source must be loaded first; a TABLES source must name one table. Republishing an unchanged definition writes identical files.",
+        "description": "Generates the metadata domain (XMI) for Interactive Reports and Report Designer and, when the model has measures, the Mondrian schema for Analyzer, the way the Data Source Wizard did, and stores them (replacing an earlier publish). A definition without a model gets the Agile BI modeler's suggestion. The domain id, model id and catalog name are fixed on the first publish (from the dataset's id and name, made unique against other data sources) and kept in `legacy`, so the version changes then; renaming the dataset later doesn't change them. A FILE source must be loaded first; a TABLES source must name one table. Republishing an unchanged definition writes identical files. Each publish is recorded as the dataset's next version (CWBA-76), with an optional note.",
         "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VersionNote" } } } },
         "responses": {
           "200": {
             "description": "Published",
@@ -314,6 +411,41 @@
         "description": "The Agile BI modeler's suggestion for the kept columns, as the Data Source Wizard made it: every column a dimension, numeric columns also a summed measure. Same shape as `model` in the definition; nothing is stored. A FILE source must be loaded first.",
         "responses": {
           "200": { "description": "The suggested model", "content": { "application/json": { "schema": { "$ref": "dataset-definition.schema.json#/$defs/model" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/preview": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "previewDataset",
+        "summary": "Preview what reports will see",
+        "description": "A small query on the model publishing would generate, through Pentaho Metadata as Interactive Reports and Report Designer query it: `fields` grouped by, `measures` totalled with the model's aggregation. Without either, the model's measures by its first dimension's top level, or with no measures the first columns' rows. With `definition`, the editor's unsaved definition of this dataset is previewed instead of the stored one (only for those who may change it). The query stops after 15 seconds; at most 1000 rows. A newer preview by the same user stops the older one's query (which then answers 422 `source-failed`). Rows are ordered by the fields, and limited by the dataset's row security for the caller (or `asRole`). A draft is previewed under the draft's own rules: those who may change a dataset can change its rules, so the rules don't bind them. Nothing is stored or published.",
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewRequest" } } } },
+        "responses": {
+          "200": { "description": "The preview", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "description": "`validation-failed`: the definition can't be published as it is (`problems` says where). `source-failed`: the database failed, or took longer than 15 seconds.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/relationships/suggestions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetJoins",
+        "summary": "Suggest joins between the dataset's tables",
+        "description": "For a TABLES source with several tables: the foreign keys the database declares among them, then columns named like another table's one-column primary key. Each from its many side; composite keys and joins the dataset already has are left out. Nothing is stored.",
+        "responses": {
+          "200": { "description": "The suggestions", "content": { "application/json": { "schema": { "type": "object", "required": ["suggestions"], "properties": { "suggestions": { "type": "array", "items": { "$ref": "#/components/schemas/JoinSuggestion" } } } } } } },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" },
           "422": { "$ref": "#/components/responses/ValidationFailed" },
@@ -395,6 +527,63 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/wizard-sources": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listWizardSources",
+        "summary": "List the server's Data Source Wizard sources",
+        "description": "Metadata domains the Data Source Wizard made (CSV uploads, SQL queries, joined tables), each READY to upgrade to a dataset, UPGRADED (with the dataset's id), or UNREADABLE (with the reason; it is left as it is). Needs the permission to manage datasets. Reading changes nothing.",
+        "responses": {
+          "200": { "description": "The sources", "content": { "application/json": { "schema": { "type": "object", "required": ["sources"], "properties": { "sources": { "type": "array", "items": { "$ref": "#/components/schemas/WizardSource" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources/{domainId}": {
+      "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "previewWizardSource",
+        "summary": "Open a Data Source Wizard source read-only",
+        "description": "The definition upgrading would store (`definition`), what it doesn't carry over (`notes`), and what publishing the upgraded dataset would change for saved reports (`publish.differences`: fields, categories, cube, dimensions, levels or measures reports would no longer find; `publish.unpublishable`: why it can't be published until edited). Nothing is stored.",
+        "responses": {
+          "200": { "description": "The source as a dataset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WizardPreview" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources/{domainId}/upgrade": {
+      "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "upgradeWizardSource",
+        "summary": "Upgrade a Data Source Wizard source to a dataset",
+        "description": "Stores the source as a dataset owned by the caller, marked as upgraded (`legacy.upgradedFrom`), keeping its domain id, model id and Mondrian catalog name and the ids saved reports use, and keeps a copy of the source's original files with it. The source itself is left as it is: reports keep running on it until the dataset is published. Upgrading again returns the same dataset (200), and finishes an upgrade that failed halfway.",
+        "responses": {
+          "201": { "description": "Upgraded", "headers": { "ETag": { "$ref": "#/components/headers/ETag" }, "Location": { "schema": { "type": "string" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "200": { "description": "Upgraded earlier: the same dataset", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/wizard-original": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getWizardOriginal",
+        "summary": "Download the original files of an upgraded source",
+        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded. They hold the source's data or SQL, so only those who may change the dataset (Manage Data Sources and write access) get them.",
+        "responses": {
+          "200": { "description": "The original files", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/certification": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "put": {
@@ -436,6 +625,57 @@
           "422": { "description": "`validation-failed`: no connection has that name. `source-failed`: the database refused or failed.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "500": { "$ref": "#/components/responses/Internal" },
           "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/suggestions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetModel",
+        "summary": "Ask the modeling assistant for suggestions",
+        "description": "CWBA-79. Field types the values contradict, measures for numbers that aren't identifiers (averaged for prices and rates), a time hierarchy from year, quarter and month columns, a geography from territory, country, state and city, one-level dimensions for the other categories, and joins: worked out on the server, nothing sent anywhere. When an administrator configured a language model, also business descriptions and a short explanation; the model is sent column names, labels, types, simple statistics (not for a dataset with row rules) and up to three values per column the caller may see. Nothing is applied: each suggestion's `change` says what accepting it does. Optional body `{definition}`: the editor's unsaved definition. For those who may change the dataset. 404 when the assistant is turned off.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "definition": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The suggestions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Suggestions" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/assistant": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getAssistantSettings",
+        "summary": "The modeling assistant's settings",
+        "description": "Whether the assistant is offered and which language model it uses. The API key is never returned, only whether one is saved. Anyone who may see datasets reads it.",
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setAssistantSettings",
+        "summary": "Change the modeling assistant's settings",
+        "description": "Administrators only. `apiKey` left out keeps the saved key; an empty one removes it. ON_PREM needs an http(s) `endpoint` serving OpenAI-compatible chat completions.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
         }
       }
     },
@@ -489,6 +729,8 @@
   },
   "components": {
     "parameters": {
+      "VersionNumber": { "name": "number", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
+      "DomainId": { "name": "domainId", "in": "path", "required": true, "description": "The metadata domain's id, such as \"Sales.xmi\"", "schema": { "type": "string", "minLength": 1 } },
       "Id": {
         "name": "id", "in": "path", "required": true,
         "description": "The dataset's id: letters, digits, '.', '-' and '_', starting with a letter or digit, at most 100 characters",
@@ -529,6 +771,38 @@
       "Internal": { "description": "`internal`: something else went wrong; the details are in the server log", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
     },
     "schemas": {
+      "WizardSource": {
+        "type": "object",
+        "required": ["domainId", "kind", "status"],
+        "properties": {
+          "domainId": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+          "status": { "type": "string", "enum": ["READY", "UPGRADED", "UNREADABLE"] },
+          "reason": { "type": "string", "description": "Why it can't be upgraded (UNREADABLE)" },
+          "datasetId": { "type": "string", "description": "The dataset it was upgraded to (UPGRADED)" }
+        }
+      },
+      "WizardPreview": {
+        "type": "object",
+        "required": ["domainId", "kind", "notes"],
+        "properties": {
+          "domainId": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+          "datasetId": { "type": "string", "description": "Present once upgraded" },
+          "unreadable": { "type": "string", "description": "Why its saved state can't be read; then there is no definition" },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" },
+          "notes": { "type": "array", "items": { "type": "string" }, "description": "What the definition doesn't carry over" },
+          "publish": {
+            "type": "object",
+            "properties": {
+              "unpublishable": { "type": "string" },
+              "differences": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      },
       "DatasetDefinition": { "$ref": "dataset-definition.schema.json" },
       "Schedule": {
         "type": "object",
@@ -558,6 +832,45 @@
           "error": { "type": "string" },
           "warnings": { "type": "array", "items": { "type": "string" } },
           "republished": { "type": "boolean", "description": "Whether the published domain and catalog were brought up to date" }
+        }
+      },
+      "DatasetImport": {
+        "type": "object",
+        "required": ["datasetId", "exists", "applied", "problems"],
+        "properties": {
+          "datasetId": { "type": "string" },
+          "exists": { "type": "boolean", "description": "Whether this server has a dataset with the id (updated) or not (created)" },
+          "applied": { "type": "boolean" },
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
+          "changes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetChange" }, "description": "What would change, or changed, in the dataset here" },
+          "versions": { "type": "integer", "description": "For a new dataset, how many published versions came with it" },
+          "published": { "type": "object" },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "VersionNote": { "type": "object", "properties": { "note": { "type": "string", "maxLength": 1000, "description": "Why it was published" } } },
+      "DatasetVersion": {
+        "type": "object",
+        "required": ["number", "author", "at"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1 },
+          "author": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" },
+          "note": { "type": "string" },
+          "restoredFrom": { "type": "integer", "description": "The version this one published again" },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" }
+        }
+      },
+      "DatasetChange": {
+        "type": "object",
+        "required": ["section", "kind"],
+        "properties": {
+          "section": { "enum": ["name", "description", "source", "columns", "dimensions", "measures", "relationships", "security"] },
+          "kind": { "enum": ["ADDED", "REMOVED", "CHANGED"] },
+          "name": { "type": "string", "description": "The column, dimension, measure, relationship or rule" },
+          "fields": { "type": "array", "items": { "type": "string" }, "description": "For a changed item, its properties that differ" },
+          "before": {},
+          "after": {}
         }
       },
       "Published": {
@@ -599,6 +912,15 @@
             "type": "object",
             "description": "Present while the dataset is certified",
             "properties": { "by": { "type": "string" }, "at": { "type": "string", "format": "date-time" }, "note": { "type": "string" } }
+          },
+          "upgraded": {
+            "type": "object",
+            "description": "Present when the dataset was upgraded from a Data Source Wizard source",
+            "properties": {
+              "from": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+              "domainId": { "type": "string" },
+              "at": { "type": "string", "format": "date-time" }
+            }
           },
           "warning": {
             "type": "object",
@@ -761,7 +1083,97 @@
         "required": ["valid", "problems"],
         "properties": {
           "valid": { "type": "boolean" },
-          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } }
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "What wouldn't stop publishing but would make totals wrong: a join whose looked-up column repeats a value. Checked only when there are no problems." }
+        }
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "properties": {
+          "fields": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Definition columns to group by" },
+          "measures": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Names of the model's measures to total" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" },
+          "asRole": { "type": "string", "description": "Administrators: the rows a member of this role would see under the dataset's row security (CWBA-75). Without it, the rows the caller would see." }
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "required": ["columns", "rows", "truncated", "millis"],
+        "properties": {
+          "columns": { "type": "array", "items": { "type": "object", "required": ["name", "label", "role", "type"], "properties": {
+            "name": { "type": "string", "description": "The definition column (FIELD) or the measure's name (MEASURE)" },
+            "label": { "type": "string" },
+            "role": { "enum": ["FIELD", "MEASURE"] },
+            "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+            "aggregation": { "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVERAGE", "MINIMUM", "MAXIMUM"] },
+            "format": { "type": "string" } } } },
+          "rows": { "type": "array", "items": { "type": "array", "items": {} } },
+          "truncated": { "type": "boolean", "description": "There were more rows than the limit" },
+          "millis": { "type": "integer", "description": "How long the preview took on the server" }
+        }
+      },
+      "AssistantSettings": {
+        "type": "object",
+        "required": ["enabled", "provider", "apiKeySet", "sendsData"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"], "description": "NONE: rules on the server only. CLAUDE: Anthropic's API. ON_PREM: an OpenAI-compatible endpoint the customer runs." },
+          "model": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "apiKeySet": { "type": "boolean" },
+          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (Claude)." }
+        }
+      },
+      "AssistantSettingsChange": {
+        "type": "object",
+        "required": ["enabled", "provider"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"] },
+          "model": { "type": "string", "description": "For CLAUDE, default claude-opus-5-5." },
+          "endpoint": { "type": "string", "description": "For ON_PREM, such as http://llm.internal:11434/v1." },
+          "apiKey": { "type": "string", "description": "Left out keeps the saved key; empty removes it." }
+        }
+      },
+      "Suggestions": {
+        "type": "object",
+        "required": ["provider", "sentData", "suggestions", "warnings"],
+        "properties": {
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"], "description": "The model that described the dataset; NONE for the rules alone." },
+          "sentData": { "type": "boolean", "description": "Whether anything about the dataset left the server." },
+          "explanation": { "type": "string" },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "source", "title", "change"],
+              "properties": {
+                "id": { "type": "string", "description": "Stable for the same proposal." },
+                "kind": { "type": "string", "enum": ["TYPE", "MEASURE", "HIERARCHY", "DESCRIPTION", "JOIN"] },
+                "source": { "type": "string", "enum": ["RULES", "MODEL"] },
+                "title": { "type": "string" },
+                "reason": { "type": "string" },
+                "change": {
+                  "type": "object",
+                  "description": "TYPE {column, type}; MEASURE {measure: {name, column, aggregation, format?}}; HIERARCHY {dimension: {name, levels, time?}}; DESCRIPTION {column | measure, description}; JOIN {relationship}."
+                }
+              }
+            }
+          },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "JoinSuggestion": {
+        "type": "object",
+        "required": ["fromTable", "fromColumn", "toTable", "toColumn", "reason"],
+        "description": "A join read from its many side: fromTable.fromColumn looks up toTable.toColumn.",
+        "properties": {
+          "fromTable": { "type": "string" },
+          "fromColumn": { "type": "string" },
+          "toTable": { "type": "string" },
+          "toColumn": { "type": "string" },
+          "reason": { "enum": ["FOREIGN_KEY", "NAME"], "description": "FOREIGN_KEY: the database declares it. NAME: the column is named like the other table's one-column primary key." }
         }
       },
       "Sharing": {

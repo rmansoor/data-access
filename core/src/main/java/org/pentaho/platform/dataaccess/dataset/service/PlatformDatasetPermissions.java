@@ -45,4 +45,22 @@ public class PlatformDatasetPermissions implements DatasetPermissions {
     // The same rule the v1 data source API applies to administrators.
     return DatasourceService.canAdminister();
   }
+
+  /** The session's user, roles (its "roles" attribute, as metadata row security reads it) and attributes. */
+  @Override
+  public Viewer viewer() {
+    org.pentaho.platform.api.engine.IPentahoSession session = org.pentaho.platform.engine.core.system.PentahoSessionHolder.getSession();
+    if ( session == null ) {
+      return Viewer.nobody();
+    }
+    java.util.List<String> roles = new java.util.ArrayList<>();
+    Object granted = session.getAttribute( "roles" );
+    if ( granted instanceof java.util.Collection ) {
+      for ( Object g : (java.util.Collection<?>) granted ) {
+        roles.add( g instanceof org.springframework.security.core.GrantedAuthority
+          ? ( (org.springframework.security.core.GrantedAuthority) g ).getAuthority() : String.valueOf( g ) );
+      }
+    }
+    return new Viewer( session.getName(), roles, session::getAttribute );
+  }
 }

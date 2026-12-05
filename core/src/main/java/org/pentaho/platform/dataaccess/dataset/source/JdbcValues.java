@@ -24,7 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Maps JDBC types to dataset column types, and reads result rows as JSON-ready values. */
-final class JdbcValues {
+public final class JdbcValues {
 
   private JdbcValues() {
   }
@@ -59,7 +59,7 @@ final class JdbcValues {
     }
   }
 
-  static List<SourceColumn> columns( ResultSetMetaData md, String table ) throws SQLException {
+  public static List<SourceColumn> columns( ResultSetMetaData md, String table ) throws SQLException {
     List<SourceColumn> columns = new ArrayList<>();
     for ( int i = 1; i <= md.getColumnCount(); i++ ) {
       int nullable = md.isNullable( i );
@@ -72,7 +72,7 @@ final class JdbcValues {
   }
 
   /** Up to {@code limit} rows; the result says whether more were there. */
-  static Sample read( ResultSet rs, List<SourceColumn> columns, int limit ) throws SQLException {
+  public static Sample read( ResultSet rs, List<SourceColumn> columns, int limit ) throws SQLException {
     List<List<Object>> rows = new ArrayList<>();
     boolean more = false;
     while ( rs.next() ) {

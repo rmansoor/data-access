@@ -1,0 +1,22 @@
+<Schema name="Orders roles">
+  <Dimension name="Order date">
+    <Hierarchy hasAll="true" primaryKey="TIME_ID">
+      <Table alias="ORDER_DATE" name="DIM_TIME" schema="PUBLIC"/>
+      <Level column="YEAR_ID" name="orderYear" type="Numeric" uniqueMembers="false">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Dimension name="Ship date">
+    <Hierarchy hasAll="true" primaryKey="TIME_ID">
+      <Table alias="SHIP_DATE" name="DIM_TIME" schema="PUBLIC"/>
+      <Level column="YEAR_ID" name="shipYear" type="Numeric" uniqueMembers="false">
+      </Level>
+    </Hierarchy>
+  </Dimension>
+  <Cube name="Orders roles">
+    <Table name="ORDERFACT" schema="PUBLIC"/>
+    <DimensionUsage foreignKey="TIME_ID" name="Order date" source="Order date"/>
+    <DimensionUsage foreignKey="SHIPPED_TIME_ID" name="Ship date" source="Ship date"/>
+    <Measure aggregator="sum" column="TOTALPRICE" formatString="#,##0.00" name="Sales"/>
+  </Cube>
+</Schema>

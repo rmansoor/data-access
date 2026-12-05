@@ -21,6 +21,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Measure;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Model;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Refresh;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Relationship;
+import org.pentaho.platform.dataaccess.dataset.model.PhysicalSource;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.RowRule;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
@@ -111,6 +112,7 @@ public final class DatasetValidator {
         }
         notAllowed( s.getSql() != null, "source.sql", "TABLES", run );
         notAllowed( s.getFile() != null, "source.file", "TABLES", run );
+        aliases( s, run );
         break;
       case SQL:
         requireConnection( s, run );
@@ -118,11 +120,13 @@ public final class DatasetValidator {
           run.add( "source.sql", "is required" );
         }
         notAllowed( !s.getTables().isEmpty(), "source.tables", "SQL", run );
+        notAllowed( !s.getAliases().isEmpty(), "source.aliases", "SQL", run );
         notAllowed( s.getFile() != null, "source.file", "SQL", run );
         break;
       case FILE:
         file( s.getFile(), run );
         notAllowed( !s.getTables().isEmpty(), "source.tables", "FILE", run );
+        notAllowed( !s.getAliases().isEmpty(), "source.aliases", "FILE", run );
         notAllowed( s.getSql() != null, "source.sql", "FILE", run );
         break;
       default:
@@ -198,18 +202,61 @@ public final class DatasetValidator {
       }
       if ( c.getTable() != null && !tables.contains( c.getTable() ) ) {
         run.add( at + ".table", "\"" + c.getTable() + "\" is not one of the source's tables" );
-      } else if ( several && c.getTable() == null ) {
+      } else if ( several && c.getTable() == null && !c.isCalculated() ) {
         run.add( at + ".table", "is required when the source has more than one table" );
       }
     }
+    for ( int i = 0; i < d.getColumns().size(); i++ ) {
+      Column c = d.getColumns().get( i );
+      if ( c != null && c.isCalculated() ) {
+        calculatedColumn( c, "columns[" + i + "]", byName, several, run );
+      }
+    }
     return byName;
+  }
+
+  /**
+   * A calculated column (CWBA-74) reads columns of the source, all of one table (where it is worked out, row by row);
+   * an expression that can't be read is flagged with where.
+   */
+  private static void calculatedColumn( Column c, String at, Map<String, Column> columns, boolean several, Run run ) {
+    if ( !blank( c.getSourceName() ) ) {
+      run.add( at + ".sourceName", "is not used by a calculated column; remove it" );
+    }
+    org.pentaho.platform.dataaccess.dataset.expression.Expression e;
+    try {
+      e = org.pentaho.platform.dataaccess.dataset.expression.Expression.parse( c.getExpression() );
+      e.checkReferences( n -> columns.containsKey( n ) && !columns.get( n ).isCalculated() && !n.equals( c.getName() ),
+        n -> n.equals( c.getName() ) ? "is this column itself"
+          : columns.containsKey( n ) ? "is a calculated column; a calculation reads the source's columns"
+          : "is not a column of this dataset" );
+    } catch ( org.pentaho.platform.dataaccess.dataset.expression.Expression.Problem p ) {
+      run.add( at + ".expression", p.describe() );
+      return;
+    }
+    Set<String> read = new java.util.LinkedHashSet<>();
+    for ( String n : e.references() ) {
+      String t = columns.get( n ).getTable();
+      read.add( t == null ? "" : t );
+    }
+    if ( read.size() > 1 ) {
+      run.add( at + ".expression", "reads columns of several tables (" + String.join( ", ", read )
+        + "); a calculated column is worked out on each row of one table" );
+    } else if ( read.isEmpty() ) {
+      run.add( at + ".expression", "names no column; a calculated column is worked out from the source's columns" );
+    } else if ( c.getTable() != null && several && !c.getTable().equals( read.iterator().next() ) ) {
+      run.add( at + ".table", "is \"" + c.getTable() + "\" but the expression reads \"" + read.iterator().next() + "\"" );
+    }
   }
 
   private static void model( Model m, Map<String, Column> columns, Run run ) {
     if ( m == null ) {
       return;
     }
+    // Dimension names are unique among dimensions and measure names among measures, as in Mondrian ([Measures] is a
+    // dimension of its own): the Data Source Wizard named a column's dimension and measure alike (CWBA-64).
     Set<String> names = new HashSet<>();
+    Set<String> measureNames = new HashSet<>();
     for ( int i = 0; i < m.getDimensions().size(); i++ ) {
       Dimension dim = m.getDimensions().get( i );
       String at = "model.dimensions[" + i + "]";
@@ -217,7 +264,7 @@ public final class DatasetValidator {
         run.add( at, "is empty" );
         continue;
       }
-      uniqueName( dim.getName(), at, names, run );
+      uniqueName( dim.getName(), at, names, "dimension", run );
       if ( dim.getLevels().isEmpty() ) {
         run.add( at + ".levels", "needs at least one level" );
       }
@@ -232,7 +279,11 @@ public final class DatasetValidator {
         run.add( at, "is empty" );
         continue;
       }
-      uniqueName( measure.getName(), at, names, run );
+      uniqueName( measure.getName(), at, measureNames, "measure", run );
+      if ( measure.isCalculated() ) {
+        calculatedMeasure( measure, at, m, run );
+        continue;
+      }
       Column column = knownColumn( measure.getColumn(), at + ".column", columns, run );
       if ( measure.getAggregation() == null ) {
         run.add( at + ".aggregation", "is required" );
@@ -244,11 +295,39 @@ public final class DatasetValidator {
     }
   }
 
-  private static void uniqueName( String name, String at, Set<String> names, Run run ) {
+  /**
+   * A calculated measure (CWBA-74) is worked out from the totals of the model's other measures, such as [Profit] /
+   * [Sales]; it has no column or aggregation of its own.
+   */
+  private static void calculatedMeasure( Measure measure, String at, Model m, Run run ) {
+    if ( !blank( measure.getColumn() ) ) {
+      run.add( at + ".column", "is not used by a calculated measure; remove it" );
+    }
+    if ( measure.getAggregation() != null ) {
+      run.add( at + ".aggregation", "is not used by a calculated measure: it is worked out from the other measures' totals" );
+    }
+    Map<String, Measure> byName = new HashMap<>();
+    m.getMeasures().stream().filter( x -> x != null && x.getName() != null ).forEach( x -> byName.putIfAbsent( x.getName(), x ) );
+    try {
+      org.pentaho.platform.dataaccess.dataset.expression.Expression e =
+        org.pentaho.platform.dataaccess.dataset.expression.Expression.parse( measure.getExpression() );
+      e.checkReferences( n -> byName.containsKey( n ) && !byName.get( n ).isCalculated(),
+        n -> n.equals( measure.getName() ) ? "is this measure itself"
+          : byName.containsKey( n ) ? "is a calculated measure; a calculation reads the other measures"
+          : "is not a measure of the model" );
+      if ( e.references().isEmpty() ) {
+        run.add( at + ".expression", "names no measure; a calculated measure is worked out from the other measures" );
+      }
+    } catch ( org.pentaho.platform.dataaccess.dataset.expression.Expression.Problem p ) {
+      run.add( at + ".expression", p.describe() );
+    }
+  }
+
+  private static void uniqueName( String name, String at, Set<String> names, String what, Run run ) {
     if ( blank( name ) ) {
       run.add( at + ".name", "is required" );
     } else if ( !names.add( name.toLowerCase( Locale.ROOT ) ) ) {
-      run.add( at + ".name", "\"" + name + "\" is used by another dimension or measure" );
+      run.add( at + ".name", "\"" + name + "\" is used by another " + what );
     }
   }
 
@@ -266,14 +345,26 @@ public final class DatasetValidator {
 
   private static void relationships( DatasetDefinition d, Set<String> tables, Run run ) {
     List<Relationship> rels = d.getRelationships();
-    if ( rels.isEmpty() ) {
-      return;
-    }
     Source s = d.getSource();
-    if ( s == null || s.getType() != SourceType.TABLES ) {
-      run.add( "relationships", "are only used by a TABLES source" );
-      return;
+    int before = run.problems.size();
+    try {
+      if ( rels.isEmpty() ) {
+        return;
+      }
+      if ( s == null || s.getType() != SourceType.TABLES ) {
+        run.add( "relationships", "are only used by a TABLES source" );
+        return;
+      }
+      eachRelationship( rels, tables, run );
+    } finally {
+      // As a whole: one tree from the fact table (a star or a snowflake), with no circular join (CWBA-73).
+      if ( run.problems.size() == before ) {
+        PhysicalSource.joinProblems( d ).forEach( p -> run.add( p.getPath(), p.getMessage() ) );
+      }
     }
+  }
+
+  private static void eachRelationship( List<Relationship> rels, Set<String> tables, Run run ) {
     for ( int i = 0; i < rels.size(); i++ ) {
       Relationship r = rels.get( i );
       String at = "relationships[" + i + "]";
@@ -298,6 +389,64 @@ public final class DatasetValidator {
     }
   }
 
+  /**
+   * A table used under other names (CWBA-187): each alias a plain name listed in the tables, for a real table that isn't
+   * itself an alias.
+   */
+  private static void aliases( Source s, Run run ) {
+    for ( Map.Entry<String, String> a : s.getAliases().entrySet() ) {
+      String at = "source.aliases." + a.getKey();
+      if ( a.getKey() == null || !a.getKey().matches( "[A-Za-z_][A-Za-z0-9_]*" ) ) {
+        run.add( at, "must be a plain name: letters, digits and underscores, not starting with a digit" );
+      } else if ( SQL_RESERVED.contains( a.getKey().toUpperCase( Locale.ROOT ) ) ) {
+        // Mondrian and the metadata SQL put the alias in the queries they write; not every dialect quotes it.
+        run.add( at, "is a word SQL reserves; choose another name, such as " + a.getKey().toUpperCase( Locale.ROOT ) + "_1" );
+      } else if ( !s.getTables().contains( a.getKey() ) ) {
+        run.add( at, "isn't listed in source.tables" );
+      } else {
+        String clash = tableNamed( s, a.getKey() );
+        if ( clash != null ) {
+          run.add( at, "is also the name of the table \"" + clash + "\"; choose a name no table has" );
+        }
+      }
+      if ( blank( a.getValue() ) ) {
+        run.add( at, "needs the table it names" );
+      } else if ( s.getAliases().containsKey( a.getValue() ) ) {
+        run.add( at, "names \"" + a.getValue() + "\", which is another alias, not a table" );
+      }
+    }
+  }
+
+  /** A table the source reads (listed, or named by an alias) whose name, or name without its schema, is {@code alias}. */
+  private static String tableNamed( Source s, String alias ) {
+    List<String> real = new ArrayList<>();
+    s.getTables().stream().filter( t -> !s.getAliases().containsKey( t ) ).forEach( real::add );
+    real.addAll( s.getAliases().values() );
+    for ( String t : real ) {
+      if ( t == null ) {
+        continue;
+      }
+      String bare = t.substring( t.lastIndexOf( '.' ) + 1 );
+      if ( t.equalsIgnoreCase( alias ) || bare.equalsIgnoreCase( alias ) ) {
+        return t;
+      }
+    }
+    return null;
+  }
+
+  /** Words SQL reserves (SQL:2016 and the common dialects): unsafe as a table alias where it isn't quoted. */
+  static final Set<String> SQL_RESERVED = Set.of( "ALL", "ALTER", "AND", "ANY", "ARRAY", "AS", "ASC", "BETWEEN", "BIGINT",
+    "BINARY", "BOOLEAN", "BOTH", "BY", "CALL", "CASE", "CAST", "CHAR", "CHARACTER", "CHECK", "COLUMN", "CONSTRAINT",
+    "CREATE", "CROSS", "CUBE", "CURRENT", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "DATE",
+    "DAY", "DEC", "DECIMAL", "DEFAULT", "DELETE", "DESC", "DISTINCT", "DOUBLE", "DROP", "ELSE", "END", "EXCEPT",
+    "EXISTS", "FALSE", "FETCH", "FILTER", "FLOAT", "FOR", "FOREIGN", "FROM", "FULL", "FUNCTION", "GRANT", "GROUP",
+    "GROUPING", "HAVING", "HOUR", "IF", "IN", "INNER", "INSERT", "INT", "INTEGER", "INTERSECT", "INTERVAL", "INTO", "IS",
+    "JOIN", "KEY", "LEADING", "LEFT", "LIKE", "LIMIT", "LOCAL", "MERGE", "MINUS", "MINUTE", "MONTH", "NATURAL", "NOT",
+    "NULL", "NUMERIC", "OF", "OFFSET", "ON", "OR", "ORDER", "OUTER", "OVER", "PARTITION", "PRIMARY", "RANGE", "REFERENCES",
+    "RIGHT", "ROLLUP", "ROW", "ROWNUM", "ROWS", "SECOND", "SELECT", "SET", "SMALLINT", "SOME", "TABLE", "THEN", "TIME",
+    "TIMESTAMP", "TO", "TOP", "TRAILING", "TRUE", "UNION", "UNIQUE", "UNKNOWN", "UPDATE", "USER", "USING", "VALUE",
+    "VALUES", "VARCHAR", "WHEN", "WHERE", "WINDOW", "WITH", "YEAR" );
+
   private static void knownTable( String table, String at, Set<String> tables, Run run ) {
     if ( blank( table ) ) {
       run.add( at, "is required" );
@@ -320,12 +469,40 @@ public final class DatasetValidator {
       }
       boolean role = !blank( rule.getRole() );
       boolean user = !blank( rule.getUser() );
-      if ( role == user ) {
+      boolean attribute = !blank( rule.getAttribute() );
+      if ( role && user ) {
         run.add( at, "needs either a role or a user, not both" );
+      } else if ( !role && !user && !attribute ) {
+        run.add( at, "needs a role or a user (a rule by user attribute may apply to everyone)" );
       }
-      knownColumn( rule.getColumn(), at + ".column", columns, run );
-      if ( rule.getValues().isEmpty() ) {
-        run.add( at + ".values", "needs at least one value" );
+      if ( rule.isAllRows() ) {
+        // Everything, for those it names: nothing else to say.
+        if ( !blank( rule.getColumn() ) || !rule.getValues().isEmpty() || attribute ) {
+          run.add( at, "grants all rows, so it takes no column, values or attribute" );
+        }
+        if ( !role && !user ) {
+          run.add( at, "needs a role or a user: all rows for everyone is no security" );
+        }
+        continue;
+      }
+      Column c = knownColumn( rule.getColumn(), at + ".column", columns, run );
+      if ( c != null && c.isCalculated() ) {
+        run.add( at + ".column", "\"" + c.getName() + "\" is calculated; a rule reads a column of the source" );
+      }
+      if ( attribute && !rule.getValues().isEmpty() ) {
+        run.add( at, "matches either values or a user attribute, not both" );
+      } else if ( !attribute && rule.getValues().isEmpty() ) {
+        run.add( at + ".values", "needs at least one value (or a user attribute)" );
+      } else if ( attribute && !rule.getAttribute().matches( "[A-Za-z_][A-Za-z0-9_.-]*" ) ) {
+        run.add( at + ".attribute", "must be a plain name: letters, digits, '_', '.' and '-'" );
+      }
+      if ( c != null && c.getType() != null && !attribute ) {
+        for ( int j = 0; j < rule.getValues().size(); j++ ) {
+          String problem = org.pentaho.platform.dataaccess.dataset.model.RowSecurity.valueProblem( rule.getValues().get( j ), c.getType() );
+          if ( problem != null ) {
+            run.add( at + ".values[" + j + "]", problem );
+          }
+        }
       }
     }
   }
@@ -355,7 +532,9 @@ public final class DatasetValidator {
     }
     Set<String> kept = new HashSet<>();
     for ( Column c : columns.values() ) {
-      kept.add( ( c.getTable() == null ? "" : c.getTable() ) + '\u0000' + ( blank( c.getSourceName() ) ? c.getName() : c.getSourceName() ) );
+      if ( !c.isCalculated() ) {
+        kept.add( ( c.getTable() == null ? "" : c.getTable() ) + '\u0000' + ( blank( c.getSourceName() ) ? c.getName() : c.getSourceName() ) );
+      }
     }
     for ( int i = 0; i < d.getExcludedColumns().size(); i++ ) {
       DatasetDefinition.ColumnRef ref = d.getExcludedColumns().get( i );

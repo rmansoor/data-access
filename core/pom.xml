@@ -182,6 +182,25 @@
       <groupId>eigenbase</groupId>
       <artifactId>eigenbase-properties</artifactId>
     </dependency>
+    <!-- The modeling assistant's Claude client (CWBA-79). Jackson stays the platform's (2.18): the SDK's own Jackson
+         modules are pinned to it below, and the plugin ships only the jars the webapp lacks (see the assembly). -->
+    <dependency>
+      <groupId>com.anthropic</groupId>
+      <artifactId>anthropic-java</artifactId>
+      <version>${anthropic-java.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>com.fasterxml.jackson.core</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- Mondrian's messages, for the tests that query a generated schema (CWBA-74); the server has it. -->
+    <dependency>
+      <groupId>eigenbase</groupId>
+      <artifactId>eigenbase-resgen</artifactId>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>com.thoughtworks.xstream</groupId>
       <artifactId>xstream</artifactId>
