@@ -727,6 +727,21 @@
         }
       }
     },
+    "/data-access/api/v2/settings/file-connections": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "Which VFS connections datasets may use",
+        "description": "Administrators. Every VFS connection on the server, whether datasets may use it, and the folder they're limited to: `[{name, type, allowed, root?}]`. A connection not allowed is refused (403) for listing and fetching.",
+        "responses": { "200": { "description": "The connections" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["Settings"],
+        "summary": "Choose the VFS connections datasets may use",
+        "description": "Administrators. `[{name, root?}]` replaces the list; `root` limits a connection to folders under it (no `..`). Kept in /etc/datasets/secure, administrator-only.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "root": { "type": "string" } }, "required": ["name"] } } } } },
+        "responses": { "200": { "description": "The connections, as GET answers" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
     "/data-access/api/v2/settings/api-connections": {
       "get": {
         "tags": ["Datasets"],

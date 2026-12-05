@@ -72,18 +72,21 @@ public class RemoteSourcesTest {
   private Path lake;
   private boolean admin = true;
   private final ApiConnections.InMemory apis = new ApiConnections.InMemory();
+  private final org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.InMemory access =
+    new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.InMemory( List.of(
+      new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed( "lake", null ) ) );
   private final DatasetJson json = new DatasetJson();
 
   /** A VFS connection named "lake" over a local folder, as an S3 bucket would be read. */
   private final class Lake implements RemoteFiles {
     @Override
     public List<Connection> connections() {
-      return List.of( new Connection( "lake", "s3" ) );
+      return List.of( new Connection( "lake", "s3" ), new Connection( "finance", "s3" ) );
     }
 
     @Override
     public List<Found> list( String connection, String folder, String pattern ) throws IOException {
-      if ( !"lake".equals( connection ) ) {
+      if ( !"lake".equals( connection ) && !"finance".equals( connection ) ) {
         throw new IOException( "No connection " + connection );
       }
       java.util.regex.Pattern p = RemoteFiles.glob( pattern );
@@ -124,7 +127,7 @@ public class RemoteSourcesTest {
     AtomicLong clock = new AtomicLong( 1_800_000_000_000L );
     CsvStager stager = new CsvStager( csv, connections, config::connection, config::schema, 1_000_000, clock::incrementAndGet );
     SourceAdapters sources = new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections )
-      .withPublisher( new InMemoryModelPublisher() ).withRemote( new Lake() ).withApiConnections( apis );
+      .withPublisher( new InMemoryModelPublisher() ).withRemote( new Lake() ).withApiConnections( apis ).withFileAccess( access );
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
       public boolean canView() {
@@ -302,5 +305,82 @@ public class RemoteSourcesTest {
     } catch ( DatasetApiException e ) {
       assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
     }
+  }
+
+  @Test
+  public void datasetsUseOnlyTheFileConnectionsAndFoldersAnAdministratorAllowed() throws Exception {
+    drop( "orders-2026-12-01.csv", "region,amount\nEMEA,10\n", "2026-12-01T06:00:00Z" );
+    Files.createDirectories( lake.resolve( "secret" ) );
+    // Only allowed connections are offered; another is refused for listing and loading.
+    assertEquals( List.of( "lake" ), service.fileConnections().stream().map( c -> c.name ).collect( Collectors.toList() ) );
+    try {
+      service.remoteFiles( "finance", "sales/daily", null );
+      fail( "listed a connection no administrator allowed" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+    StoredDataset s = service.create( remote( "{\"connection\":\"finance\",\"folder\":\"sales/daily\"}", "CSV", null ) );
+    try {
+      service.pull( "orders", s.getVersion(), false );
+      fail( "loaded from a connection no administrator allowed" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+    // A root: only folders under it, and .. can't climb out.
+    access.set( List.of( new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed( "lake", "sales" ) ) );
+    assertEquals( 1, service.remoteFiles( "lake", "sales/daily", null ).size() );
+    for ( String folder : List.of( "secret", "sales/../secret", "sales/daily/..", "salesman" ) ) {
+      try {
+        service.remoteFiles( "lake", folder, null );
+        fail( "read " + folder + " outside the root" );
+      } catch ( DatasetApiException e ) {
+        assertEquals( folder, DatasetApiException.Code.FORBIDDEN, e.getCode() );
+      }
+    }
+    assertTrue( paths( new DatasetValidator().validate( remote( "{\"connection\":\"lake\",\"folder\":\"sales/../secret\"}", "CSV", null ) ) )
+      .contains( "source.file.remote.folder" ) );
+  }
+
+  @Test
+  public void administratorsChooseTheFileConnectionsDatasetsMayUse() {
+    List<java.util.Map<String, Object>> rows = service.setFileConnectionAccess( List.of(
+      new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed( "finance", "/reports/" ) ) );
+    assertEquals( "[{name=lake, type=s3, allowed=false}, {name=finance, type=s3, allowed=true, root=reports}]", rows.toString() );
+    admin = false;
+    try {
+      service.setFileConnectionAccess( List.of() );
+      fail( "a non-administrator chose file connections" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  @Test
+  public void patternsWithManyWildcardsAreRefusedAndRepeatsCollapse() {
+    assertTrue( RemoteFiles.glob( "orders-**.csv" ).matcher( "orders-1.csv" ).matches() );
+    assertTrue( paths( new DatasetValidator().validate( remote( "{\"connection\":\"lake\",\"folder\":\"sales\",\"pattern\":\"*a*a*a*a*a*a*a*a*a*a*b\"}",
+      "CSV", null ) ) ).contains( "source.file.remote.pattern" ) );
+    long start = System.nanoTime();
+    RemoteFiles.glob( "*****a*****" ).matcher( "x".repeat( 5000 ) ).matches();
+    assertTrue( System.nanoTime() - start < 2_000_000_000L );
+  }
+
+  @Test
+  public void aFileLargerThanUploadsMayBeIsRefusedBeforeItIsRead() throws Exception {
+    Path big = lake.resolve( "sales/daily" ).resolve( "huge.csv" );
+    try ( java.io.RandomAccessFile f = new java.io.RandomAccessFile( big.toFile(), "rw" ) ) {
+      f.setLength( 11L * 1024 * 1024 );
+    }
+    StoredDataset s = service.create( remote( "{\"connection\":\"lake\",\"folder\":\"sales/daily\"}", "CSV", null ) );
+    try {
+      service.pull( "orders", s.getVersion(), false );
+      fail( "fetched a file larger than the upload limit" );
+    } catch ( DatasetApiException e ) {
+      assertTrue( e.getMessage(), e.getMessage().contains( "larger than" ) );
+    }
+  }
+
+  private static List<String> paths( List<org.pentaho.platform.dataaccess.dataset.DatasetProblem> problems ) {
+    return problems.stream().map( org.pentaho.platform.dataaccess.dataset.DatasetProblem::getPath ).collect( Collectors.toList() );
   }
 }

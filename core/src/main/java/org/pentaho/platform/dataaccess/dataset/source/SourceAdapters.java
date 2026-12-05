@@ -79,6 +79,7 @@ public final class SourceAdapters {
     adapters.lineage.scanNightly( java.time.LocalTime.of( 2, 0 ) );
     adapters.remote = new RemoteFiles.Vfs();
     adapters.apiConnections = new ApiConnections.InRepository();
+    adapters.fileAccess = new FileConnectionAccess.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -200,6 +201,17 @@ public final class SourceAdapters {
     }
   };
   private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
+  private FileConnectionAccess.Store fileAccess = new FileConnectionAccess.InMemory();
+
+  /** Which VFS connections datasets may use, and under which folders (chosen by administrators). */
+  public FileConnectionAccess.Store fileAccess() {
+    return fileAccess;
+  }
+
+  public SourceAdapters withFileAccess( FileConnectionAccess.Store fileAccess ) {
+    this.fileAccess = fileAccess;
+    return this;
+  }
 
   /** Cloud storage through PDI's VFS connections (CWBA-77); none unless set (the platform's are PDI's). */
   public RemoteFiles remote() {

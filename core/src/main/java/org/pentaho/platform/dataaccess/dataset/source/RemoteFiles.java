@@ -91,16 +91,41 @@ public interface RemoteFiles {
 
   InputStream open( String connection, String folder, String name ) throws IOException;
 
-  /** A glob ({@code *}, {@code ?}) as a pattern on whole names, case-sensitive as object stores are. */
+  /** The most wildcards a pattern may have: more, matched against long names, backtracks badly. */
+  int MAX_WILDCARDS = 10;
+
+  /**
+   * A glob ({@code *}, {@code ?}) as a pattern on whole names, case-sensitive as object stores are. Repeated {@code *}s
+   * are one; more than {@link #MAX_WILDCARDS} wildcards are refused.
+   *
+   * @throws IllegalArgumentException for too many wildcards
+   */
   static Pattern glob( String pattern ) {
     if ( pattern == null || pattern.isBlank() ) {
       return Pattern.compile( ".*" );
     }
+    String p = pattern.trim().replaceAll( "\\*+", "*" );
+    if ( p.chars().filter( c -> c == '*' || c == '?' ).count() > MAX_WILDCARDS ) {
+      throw new IllegalArgumentException( "has more than " + MAX_WILDCARDS + " wildcards" );
+    }
     StringBuilder b = new StringBuilder();
-    for ( char c : pattern.trim().toCharArray() ) {
+    for ( char c : p.toCharArray() ) {
       b.append( c == '*' ? ".*" : c == '?' ? "." : Pattern.quote( String.valueOf( c ) ) );
     }
     return Pattern.compile( b.toString() );
+  }
+
+  /** Whether a folder path climbs out of where it starts: a {@code ..} segment (either slash). */
+  static boolean climbs( String folder ) {
+    if ( folder == null ) {
+      return false;
+    }
+    for ( String segment : folder.replace( '\\', '/' ).split( "/" ) ) {
+      if ( segment.trim().equals( ".." ) ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Newest first, then by name. */
@@ -201,7 +226,7 @@ public interface RemoteFiles {
         throw new IOException( "\"" + connection + "\" isn't a connection name" );
       }
       String clean = path.replace( '\\', '/' ).replaceAll( "^/+", "" );
-      if ( clean.contains( "../" ) || clean.endsWith( ".." ) ) {
+      if ( RemoteFiles.climbs( clean ) ) {
         throw new IOException( "\"" + path + "\" leaves the connection's folders" );
       }
       try {
