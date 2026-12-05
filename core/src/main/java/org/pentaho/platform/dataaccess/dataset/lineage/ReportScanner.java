@@ -49,21 +49,28 @@ public final class ReportScanner {
   public static final Set<String> TYPES = Set.of( "prpt", "prpti", "xanalyzer", "cda", "xdash", "xview", "xtable", "xboard" );
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
-  private static final Pattern DOMAIN_ATTR = Pattern.compile( "\\bdomain=\"([^\"]+)\"" );
+  private static final Pattern DOMAIN_ATTR = Pattern.compile( "\\bdomain=(?:\"([^\"]+)\"|'([^']+)')" );
   private static final Pattern DOMAIN_ID = Pattern.compile( "<domain_id>([^<]+)</domain_id>" );
   private static final Pattern MODEL_ID = Pattern.compile( "<model_id>([^<]+)</model_id>" );
   private static final Pattern MQL_COLUMN = Pattern.compile( "<column>([^<]+)</column>" );
-  private static final Pattern MONDRIAN = Pattern.compile( "mondrian:/+([^<\"'&]+)" );
+  /** A catalog in a mondrian:/ URL: up to a quote, space or ';' (olap4j's separator); an entity's ';' is part of the name. */
+  private static final Pattern MONDRIAN =
+    Pattern.compile( "mondrian:/+((?:&(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9a-fA-F]+);|[^<\"'\\s;])+)" );
   private static final Pattern OLAP4J_CATALOG = Pattern.compile( "name=\"Catalog\"[^>]*>([^<]+)<" );
   private static final Pattern CDA_CATALOG = Pattern.compile( "<Catalog>([^<]+)</Catalog>" );
   private static final Pattern CDA_DOMAIN = Pattern.compile( "<DomainId>([^<]+)</DomainId>" );
-  private static final Pattern CATALOG_ATTR = Pattern.compile( "\\bcatalog=\"([^\"]+)\"" );
-  private static final Pattern CUBE_ATTR = Pattern.compile( "\\bcube=\"([^\"]+)\"" );
-  private static final Pattern FORMULA = Pattern.compile( "\\bformula=\"([^\"]+)\"" );
+  private static final Pattern CATALOG_ATTR = Pattern.compile( "\\bcatalog=(?:\"([^\"]+)\"|'([^']+)')" );
+  private static final Pattern CUBE_ATTR = Pattern.compile( "\\bcube=(?:\"([^\"]+)\"|'([^']+)')" );
+  private static final Pattern FORMULA = Pattern.compile( "\\bformula=(?:\"([^\"]+)\"|'([^']+)')" );
+  private static final Pattern CDATA = Pattern.compile( "<!\\[CDATA\\[(.*?)]]>", Pattern.DOTALL );
+  private static final Pattern NUMERIC_ENTITY = Pattern.compile( "&#(x[0-9a-fA-F]+|[0-9]+);" );
   /** A repository path to another report, as a dashboard names the ones it shows. */
   private static final Pattern REPORT_PATH = Pattern.compile( "(/[^\"<>'&\\n]+\\.(?:prpt|prpti|xanalyzer|xview|xtable))" );
   /** Larger entries aren't datasource definitions: not read. */
   private static final int MAX_ENTRY = 8 * 1024 * 1024;
+  /** A report zip read past this many entries, or this many bytes in all, is read no further. */
+  static final int MAX_ENTRIES = 10_000;
+  static final long MAX_ZIP_BYTES = 64L * 1024 * 1024;
 
   private ReportScanner() {
   }
@@ -126,10 +133,17 @@ public final class ReportScanner {
 
   private static void zip( byte[] bytes, Refs refs ) throws IOException {
     try ( ZipInputStream in = new ZipInputStream( new ByteArrayInputStream( bytes ) ) ) {
+      int entries = 0;
+      long read = 0;
       for ( ZipEntry e; ( e = in.getNextEntry() ) != null; ) {
+        if ( ++entries > MAX_ENTRIES || read > MAX_ZIP_BYTES ) {
+          throw new IOException( "more than " + MAX_ENTRIES + " entries or " + MAX_ZIP_BYTES + " bytes; read no further" );
+        }
         String n = e.getName();
         if ( !e.isDirectory() && n.contains( "datasources/" ) && n.endsWith( ".xml" ) ) {
-          xml( new String( in.readNBytes( MAX_ENTRY ), StandardCharsets.UTF_8 ), refs );
+          byte[] entry = in.readNBytes( MAX_ENTRY );
+          read += entry.length;
+          xml( new String( entry, StandardCharsets.UTF_8 ), refs );
         }
       }
     }
@@ -137,27 +151,28 @@ public final class ReportScanner {
 
   /** A datasource definition: XML whose MQL is escaped inside it. */
   private static void xml( String raw, Refs refs ) {
-    String x = unescape( raw );
+    // MQL is escaped inside the datasource XML (or wrapped in CDATA): unwrap it, then decode each value found.
+    String x = unescape( CDATA.matcher( raw ).replaceAll( m -> Matcher.quoteReplacement( m.group( 1 ) ) ) );
     // MQL queries: the domain, model and columns of each.
     for ( String query : x.split( "</mql>" ) ) {
       Matcher d = DOMAIN_ID.matcher( query );
       if ( d.find() ) {
         Matcher mo = MODEL_ID.matcher( query );
-        ReportReference r = refs.add( ReportReference.Kind.DOMAIN, d.group( 1 ), mo.find() ? mo.group( 1 ).trim() : null );
+        ReportReference r = refs.add( ReportReference.Kind.DOMAIN, unescape( d.group( 1 ) ), mo.find() ? unescape( mo.group( 1 ) ).trim() : null );
         Matcher c = MQL_COLUMN.matcher( query );
         while ( c.find() ) {
-          r.getFields().add( c.group( 1 ).trim() );
+          r.getFields().add( unescape( c.group( 1 ) ).trim() );
         }
       }
     }
     Matcher d = DOMAIN_ATTR.matcher( x );
     while ( d.find() ) {
-      refs.add( ReportReference.Kind.DOMAIN, d.group( 1 ), null );
+      refs.add( ReportReference.Kind.DOMAIN, quoted( d ), null );
     }
     for ( Pattern p : List.of( MONDRIAN, OLAP4J_CATALOG ) ) {
       Matcher m = p.matcher( x );
       while ( m.find() ) {
-        refs.add( ReportReference.Kind.CATALOG, m.group( 1 ), null );
+        refs.add( ReportReference.Kind.CATALOG, unescape( m.group( 1 ) ), null );
       }
     }
   }
@@ -168,23 +183,23 @@ public final class ReportScanner {
       return;
     }
     Matcher cube = CUBE_ATTR.matcher( x );
-    ReportReference r = refs.add( ReportReference.Kind.CATALOG, unescape( c.group( 1 ) ), cube.find() ? unescape( cube.group( 1 ) ) : null );
+    ReportReference r = refs.add( ReportReference.Kind.CATALOG, quoted( c ), cube.find() ? quoted( cube ) : null );
     Matcher f = FORMULA.matcher( x );
     while ( f.find() ) {
-      r.getFields().add( unescape( f.group( 1 ) ) );
+      r.getFields().add( quoted( f ) );
     }
   }
 
   private static void cda( String x, Refs refs ) {
     Matcher c = CDA_CATALOG.matcher( x );
     while ( c.find() ) {
-      String v = c.group( 1 ).trim();
+      String v = unescape( c.group( 1 ) ).trim();
       Matcher m = MONDRIAN.matcher( v );
-      refs.add( ReportReference.Kind.CATALOG, m.find() ? m.group( 1 ) : v, null );
+      refs.add( ReportReference.Kind.CATALOG, m.find() ? unescape( m.group( 1 ) ) : v, null );
     }
     Matcher d = CDA_DOMAIN.matcher( x );
     while ( d.find() ) {
-      refs.add( ReportReference.Kind.DOMAIN, d.group( 1 ), null );
+      refs.add( ReportReference.Kind.DOMAIN, unescape( d.group( 1 ) ), null );
     }
     xml( x, refs );
   }
@@ -215,8 +230,23 @@ public final class ReportScanner {
     return new String( bytes, StandardCharsets.UTF_8 );
   }
 
-  private static String unescape( String s ) {
-    return s.replace( "&lt;", "<" ).replace( "&gt;", ">" ).replace( "&quot;", "\"" ).replace( "&apos;", "'" ).replace( "&amp;", "&" );
+  /** An attribute's value, whichever quotes it was written in, decoded. */
+  private static String quoted( Matcher m ) {
+    return unescape( m.group( 1 ) != null ? m.group( 1 ) : m.group( 2 ) );
+  }
+
+  /**
+   * XML's five named entities and numeric ones decoded; {@code &amp;} last, so "&amp;lt;" stays "&lt;". A value missed
+   * because it was escaped would read as "no report uses this": the dangerous direction, so every value is decoded.
+   */
+  static String unescape( String s ) {
+    String named = s.replace( "&lt;", "<" ).replace( "&gt;", ">" ).replace( "&quot;", "\"" ).replace( "&apos;", "'" );
+    named = NUMERIC_ENTITY.matcher( named ).replaceAll( m -> {
+      String n = m.group( 1 );
+      int cp = n.startsWith( "x" ) ? Integer.parseInt( n.substring( 1 ), 16 ) : Integer.parseInt( n );
+      return Matcher.quoteReplacement( new String( Character.toChars( cp ) ) );
+    } );
+    return named.replace( "&amp;", "&" );
   }
 
   /** References merged by kind, name and model; their fields together. */

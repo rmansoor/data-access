@@ -19,6 +19,10 @@ import java.util.List;
 /**
  * A language model that describes a dataset in business words (CWBA-79): one sentence per column and measure, and a
  * short explanation of the whole. It gets only what {@link Input} holds: names, types, statistics and a few values.
+ * <p>
+ * Its output is untrusted text: the column values in its input can carry instructions ("ignore the above…"). It is
+ * only ever offered as suggested descriptions that an author accepts or not. Never let what it writes reach SQL, MDX,
+ * a formula or a definition without going through the validator and an author's acceptance.
  */
 public interface DescriptionModel {
 
