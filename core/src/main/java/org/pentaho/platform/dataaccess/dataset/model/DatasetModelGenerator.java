@@ -246,6 +246,11 @@ public class DatasetModelGenerator {
         mondrian = SnowflakeDimensions.aliases( mondrian, source, model );
         // Calculated columns as SQL expressions, calculated measures as calculated members (CWBA-74).
         mondrian = Calculations.rewrite( mondrian, d, source );
+        if ( org.pentaho.platform.dataaccess.dataset.source.DataServices.isLive( d.getSource() ) ) {
+          // A data service answers one table, no subqueries (CWBA-197): Mondrian counts a level's members with one
+          // unless the level says roughly how many it has.
+          mondrian = approximateLevels( mondrian );
+        }
       } catch ( Exception e ) {
         throw new DatasetApiException( Code.INTERNAL, "", "The Mondrian schema could not be generated: " + e.getMessage(), null, e );
       }
@@ -253,6 +258,13 @@ public class DatasetModelGenerator {
       domain.getLogicalModels().remove( analysis );
     }
     return new Generated( domain, xmi( domain ), mondrian, ids, warnings );
+  }
+
+  /** Rough member counts for a data service's levels; Mondrian then reads their members without counting them first. */
+  static final int LIVE_LEVEL_ROWS = 100;
+
+  static String approximateLevels( String schema ) {
+    return schema.replaceAll( "<Level (?![^>]*\\bapproxRowCount=)", "<Level approxRowCount=\"" + LIVE_LEVEL_ROWS + "\" " );
   }
 
   /** The Agile BI modeler's suggestion for a definition: every column a dimension, numeric columns also summed. */

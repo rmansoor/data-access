@@ -40,6 +40,8 @@ public class DatasetApiException extends RuntimeException {
     NOT_FOUND( 404 ),
     /** A dataset with this id already exists (409). */
     ALREADY_EXISTS( 409 ),
+    /** Reports use the dataset: deleting it needs confirming (409, the reports in {@code problems}). */
+    IN_USE( 409 ),
     /** The dataset changed since the caller read it (412). */
     STALE_VERSION( 412 ),
     /** Updates and deletes must say which version they expect, with If-Match (428). */

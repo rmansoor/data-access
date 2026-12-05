@@ -39,6 +39,7 @@ import org.pentaho.platform.dataaccess.dataset.source.StagingConfig;
 import org.pentaho.platform.dataaccess.dataset.source.StagingSettings;
 import org.pentaho.platform.dataaccess.dataset.source.TableList;
 import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
+import org.pentaho.platform.dataaccess.dataset.source.DataServices;
 import org.pentaho.platform.dataaccess.dataset.source.SourceLimits;
 
 import org.pentaho.platform.api.engine.IPentahoSession;
@@ -184,6 +185,7 @@ public class DatasetService {
       definition.setOwner( currentUser.get() );
     }
     keepServerFields( definition, null );
+    guardTransformation( definition, null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
     return store.create( definition );
   }
@@ -211,10 +213,21 @@ public class DatasetService {
         null, null );
     }
     keepServerFields( definition, current );
+    guardTransformation( definition, current );
     // A certification vouches for what was reviewed: it goes when the data or model changes, not with a renaming.
     definition.setCertification( sameContent( definition, current ) ? current.getCertification() : null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
-    return store.update( definition, expectedVersion );
+    StoredDataset updated = store.update( definition, expectedVersion );
+    String staged = stagedTable( current );
+    if ( staged != null && DataServices.isLive( definition.getSource() ) && sources.canStage() ) {
+      // Gone live (CWBA-197): the table its last load filled is read no more.
+      try {
+        sources.stager().drop( id, current.getSource().getConnection(), staged );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Dataset " + id + " went live; its staging table " + staged + " couldn't be dropped", e );
+      }
+    }
+    return updated;
   }
 
   /** What still has to be fixed before the dataset can be published; empty when it is ready. */
@@ -224,10 +237,40 @@ public class DatasetService {
   }
 
   public void delete( String id, String expectedVersion ) {
+    delete( id, expectedVersion, true );
+  }
+
+  /**
+   * Deletes the dataset. Unless {@code confirmed}, refused (409, IN_USE) when reports use what it published: the
+   * repository is scanned for changes first, and the refusal lists the reports in its problems.
+   */
+  public void delete( String id, String expectedVersion, boolean confirmed ) {
     requireManage();
     requireValidId( id, "" );
     requireVersion( expectedVersion );
     DatasetDefinition d = writable( id ).getDefinition();
+    if ( !confirmed && PublishedIds.published( d ) ) {
+      // Time-boxed: after a long downtime a big repository could make the delete time out. Unread files mean "not known
+      // yet", never "unused", so the delete waits for them (or is confirmed).
+      org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex scanned = refreshLineageQuietly( DELETE_SCAN_BUDGET );
+      if ( scanned != null && scanned.getPending() > 0 ) {
+        throw new DatasetApiException( Code.IN_USE, "", "Which reports use this dataset is still being worked out (" + scanned.getPending()
+          + " report files left to read). Try again in a minute, or confirm to delete it anyway.", List.of(), null );
+      }
+      Downstream used = downstream( d );
+      if ( !used.reports.isEmpty() || used.hidden > 0 ) {
+        List<DatasetProblem> problems = new ArrayList<>();
+        used.reports.forEach( r -> problems.add( new DatasetProblem( r.getPath(), r.getVia() == null ? "uses this dataset"
+          : "shows " + r.getVia() + ", which uses this dataset" ) ) );
+        if ( used.hidden > 0 ) {
+          problems.add( new DatasetProblem( "", used.hidden + ( used.hidden == 1 ? " report you can't open uses" : " reports you can't open use" )
+            + " this dataset" ) );
+        }
+        int n = used.reports.size() + used.hidden;
+        throw new DatasetApiException( Code.IN_USE, "", n + ( n == 1 ? " report uses" : " reports use" ) + " this dataset; they stop "
+          + "working when it is deleted. Confirm to delete it anyway.", problems, null );
+      }
+    }
     store.delete( id, expectedVersion );
     String staged = stagedTable( d );
     if ( staged != null && sources.canStage() ) {
@@ -250,6 +293,11 @@ public class DatasetService {
       sources.history().deleteAll( id );
     } catch ( RuntimeException e ) {
       LOG.warn( "Dataset " + id + " was deleted but its refresh history could not be", e );
+    }
+    try {
+      sources.runLogs().deleteAll( id );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + id + " was deleted but its run logs could not be", e );
     }
     if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
@@ -324,6 +372,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
         "The dataset can't be published: " + problems.get( 0 ), problems, null );
     }
+    requireLiveRunnable( d );
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
     if ( connection == null || connection.trim().isEmpty() ) {
@@ -350,6 +399,780 @@ public class DatasetService {
     warnings.addAll( joinWarnings( d ) );
     recordVersion( stored.getDefinition(), note, restoredFrom, warnings );
     return new Published( stored, ids, g.getMondrianSchema() != null, warnings );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Remote files: cloud storage and REST (CWBA-77)
+
+  /** What a pull did: the dataset as it is now, and whether its file was already the newest. */
+  public static final class Pulled {
+    public final StoredDataset dataset;
+    public final DatasetDefinition.RemoteFile file;
+    public final boolean unchanged;
+
+    Pulled( StoredDataset dataset, DatasetDefinition.RemoteFile file, boolean unchanged ) {
+      this.dataset = dataset;
+      this.file = file;
+      this.unchanged = unchanged;
+    }
+
+    public DatasetDefinition.RemoteFile getFile() {
+      return file;
+    }
+
+    public boolean isUnchanged() {
+      return unchanged;
+    }
+  }
+
+  /** A transformation that ran and failed: its run log's id. */
+  static final class RunFailed extends DatasetApiException {
+    final String runLog;
+
+    RunFailed( String message, String runLog ) {
+      super( Code.SOURCE_FAILED, "source.file.remote.transformation", message, null, null );
+      this.runLog = runLog;
+    }
+  }
+
+  /** The end of a run's log, to say why it failed. */
+  private static String lastLines( String log ) {
+    if ( log == null || log.isBlank() ) {
+      return "";
+    }
+    String[] lines = log.strip().split( "\\R" );
+    StringBuilder b = new StringBuilder( "\n" );
+    for ( int i = Math.max( 0, lines.length - 5 ); i < lines.length; i++ ) {
+      b.append( lines[ i ] ).append( '\n' );
+    }
+    return b.toString().stripTrailing();
+  }
+
+  /** A transformation's steps and parameters (with defaults), to choose the output step; administrators, as they read it. */
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Described describeTransformation( String path ) {
+    requireManage();
+    requireAdministrator( "Only administrators choose the transformations datasets run" );
+    if ( path == null || !path.trim().startsWith( "/" ) || !path.trim().toLowerCase( Locale.ROOT ).endsWith( ".ktr" ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "path", "Give a transformation's repository path, such as /public/etl/orders.ktr",
+        null, null );
+    }
+    try {
+      return sources.transformations().describe( sources.repositoryFiles().read( path.trim() ) );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "path", e.getMessage(), null, e );
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Who may run which transformation (review of #31): running one is running code on the server.
+
+  private void requireAdministrator( String why ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, why );
+    }
+  }
+
+  private static DatasetDefinition.RemoteSource remoteOf( DatasetDefinition d ) {
+    Source s = d == null ? null : d.getSource();
+    return s == null || s.getType() != SourceType.FILE || s.getFile() == null ? null : s.getFile().getRemote();
+  }
+
+  private static boolean runsTransformation( DatasetDefinition.RemoteSource r ) {
+    return r != null && r.getTransformation() != null && !r.getTransformation().isBlank();
+  }
+
+  /** What decides what a transformation dataset runs: the file, the step and its parameters. */
+  static boolean sameRun( DatasetDefinition.RemoteSource a, DatasetDefinition.RemoteSource b ) {
+    return java.util.Objects.equals( a.getTransformation() == null ? null : a.getTransformation().trim(),
+      b.getTransformation() == null ? null : b.getTransformation().trim() )
+      && java.util.Objects.equals( a.getStep(), b.getStep() ) && java.util.Objects.equals( a.getParameters(), b.getParameters() )
+      && java.util.Objects.equals( blankToNull( a.getDataServiceConnection() ), blankToNull( b.getDataServiceConnection() ) );
+  }
+
+  private static String blankToNull( String s ) {
+    return s == null || s.isBlank() ? null : s.trim();
+  }
+
+  /**
+   * A live dataset's transformation runs in the server for every query through its data service (CWBA-197): before
+   * this server sends one (sample, profile, preview, publish), the same checks as a staged run. After publishing,
+   * report queries run the file as it is then; the trust boundary is the administrator-only folder.
+   */
+  private void requireLiveRunnable( DatasetDefinition d ) {
+    if ( !DataServices.isLive( d.getSource() ) ) {
+      return;
+    }
+    DatasetDefinition.RemoteSource r = d.getSource().getFile().getRemote();
+    requireTrustedTransformation( r );
+    try {
+      requireNoCodeSteps( r.getTransformation().trim(), sources.repositoryFiles().read( r.getTransformation().trim() ) );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.transformation", e.getMessage(), null, e );
+    }
+  }
+
+  /**
+   * Only administrators choose what a dataset runs: its transformation, step and parameters. Their save approves the
+   * file as it is now: its version is kept, and a run of any other version is refused. Others may change the rest of
+   * the dataset; the approved version stays.
+   */
+  private void guardTransformation( DatasetDefinition incoming, DatasetDefinition current ) {
+    DatasetDefinition.RemoteSource in = remoteOf( incoming );
+    if ( !runsTransformation( in ) ) {
+      if ( in != null ) {
+        in.setTransformationVersion( null );
+      }
+      return;
+    }
+    DatasetDefinition.RemoteSource was = remoteOf( current );
+    if ( !permissions.canAdminister() ) {
+      if ( !runsTransformation( was ) || !sameRun( in, was ) ) {
+        throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "Only administrators may choose the "
+          + "transformation a dataset runs, its step or its parameters: running one runs code on the server", null, null );
+      }
+      in.setTransformationVersion( was.getTransformationVersion() );
+      return;
+    }
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings = sources.transformationSettings().get();
+    String path = in.getTransformation().trim();
+    if ( !settings.holds( path ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.file.remote.transformation", "must be in " + settings.getFolder()
+        + ", the folder datasets' transformations come from (Settings)", List.of( new DatasetProblem( "source.file.remote.transformation",
+        "must be in " + settings.getFolder() ) ), null );
+    }
+    in.setTransformationVersion( sources.transformationFiles().stamp( path ) );
+  }
+
+  /** Before a run: the file is in the trusted folder, only administrators can change it, and it's the approved version. */
+  private void requireTrustedTransformation( DatasetDefinition.RemoteSource r ) {
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings = sources.transformationSettings().get();
+    String path = r.getTransformation().trim();
+    String refused = "The transformation " + path + " won't run: ";
+    if ( !settings.holds( path ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + "it isn't in " + settings.getFolder()
+        + ", the folder datasets' transformations come from", null, null );
+    }
+    String others = sources.transformationFiles().writableByOthers( path );
+    if ( others != null ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + others + ". Only administrators may "
+        + "be able to change what the server runs", null, null );
+    }
+    String now = sources.transformationFiles().stamp( path );
+    if ( now == null || !now.equals( r.getTransformationVersion() ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", refused + "it changed since an administrator "
+        + "saved this dataset. An administrator reviews it and saves the dataset again", null, null );
+    }
+  }
+
+  /** Steps that run code are refused unless an administrator allowed them. */
+  private void requireNoCodeSteps( String path, byte[] ktr ) throws java.io.IOException {
+    if ( sources.transformationSettings().get().isAllowCodeSteps() ) {
+      return;
+    }
+    List<String> code = org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps( ktr );
+    if ( !code.isEmpty() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "The transformation " + path + " won't run: "
+        + "its steps " + String.join( ", ", code ) + " run code, which administrators haven't allowed (Settings)", null, null );
+    }
+  }
+
+  /** Administrators: where datasets' transformations come from, and whether code steps are allowed. */
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationSettings transformationSettings() {
+    requireAdministrator( "Only administrators see where datasets' transformations come from" );
+    return sources.transformationSettings().get();
+  }
+
+  public org.pentaho.platform.dataaccess.dataset.source.TransformationSettings setTransformationSettings(
+    org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings ) {
+    requireAdministrator( "Only administrators choose where datasets' transformations come from" );
+    String f = settings.getFolder() == null ? "" : settings.getFolder().trim().replaceAll( "/+$", "" );
+    if ( !f.startsWith( "/" ) || f.length() < 2 || org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( f ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "folder", "must be a repository folder such as "
+        + org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.DEFAULT_FOLDER, null, null );
+    }
+    settings.setFolder( f );
+    sources.transformationSettings().set( settings );
+    return sources.transformationSettings().get();
+  }
+
+  /**
+   * One of a transformation dataset's run logs (CWBA-78), for those who may change the dataset: a Kettle log can print
+   * parameter values and database URLs.
+   */
+  public RunLogs.RunLog runLog( String id, String logId ) {
+    requireManage();
+    requireValidId( id, "" );
+    writable( id );
+    return sources.runLogs().get( id, logId )
+      .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No run log " + logId + " for this dataset (the last " + RunLogs.KEEP
+        + " are kept)" ) );
+  }
+
+  /**
+   * The VFS connections a remote file dataset may read from (those an administrator allowed): names and types, no
+   * settings.
+   */
+  public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection> fileConnections() {
+    requireManage();
+    try {
+      List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed = sources.fileAccess().get();
+      return sources.remote().connections().stream()
+        .filter( c -> org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.find( allowed, c.name ).isPresent() )
+        .collect( Collectors.toList() );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The file connections couldn't be listed", e );
+      throw new DatasetApiException( Code.SOURCE_FAILED, "", "The file connections couldn't be listed: " + e.getMessage(), null, e );
+    }
+  }
+
+  /**
+   * Refuses a VFS connection an administrator hasn't allowed for datasets, or a folder outside the root they gave it
+   * (or one that climbs with {@code ..}).
+   */
+  private void requireFileAccess( String connection, String folder ) {
+    org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = org.pentaho.platform.dataaccess.dataset.source
+      .FileConnectionAccess.find( sources.fileAccess().get(), connection )
+      .orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "Datasets may not use the file "
+        + "connection \"" + connection + "\": an administrator chooses which ones they may (Settings, file connections)", null, null ) );
+    if ( !org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.within( a.getRoot(), folder ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.folder", "Datasets may read only "
+        + ( a.getRoot() == null || a.getRoot().isBlank() ? "folders of" : "folders under " + a.getRoot() + " in" ) + " \"" + connection
+        + "\", without ..", null, null );
+    }
+  }
+
+  /** Administrators: every VFS connection, whether datasets may use it, and under which folder. */
+  public List<java.util.Map<String, Object>> fileConnectionAccess() {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may see which file connections datasets may use" );
+    }
+    List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed = sources.fileAccess().get();
+    List<java.util.Map<String, Object>> out = new ArrayList<>();
+    for ( org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection c : sources.remote().connections() ) {
+      java.util.Optional<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> a =
+        org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.find( allowed, c.name );
+      java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+      row.put( "name", c.name );
+      row.put( "type", c.type );
+      row.put( "allowed", a.isPresent() );
+      a.map( org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed::getRoot ).filter( r -> !r.isBlank() )
+        .ifPresent( r -> row.put( "root", r ) );
+      out.add( row );
+    }
+    return out;
+  }
+
+  /** Administrators: the VFS connections datasets may use, each with an optional root folder; the rest are refused. */
+  public List<java.util.Map<String, Object>> setFileConnectionAccess(
+    List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may choose which file connections datasets may use" );
+    }
+    List<DatasetProblem> problems = new ArrayList<>();
+    List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> clean = new ArrayList<>();
+    for ( int i = 0; i < allowed.size(); i++ ) {
+      org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = allowed.get( i );
+      if ( a.getName() == null || a.getName().isBlank() ) {
+        problems.add( new DatasetProblem( "[" + i + "].name", "is required" ) );
+        continue;
+      }
+      if ( org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( a.getRoot() ) ) {
+        problems.add( new DatasetProblem( "[" + i + "].root", "may not contain .." ) );
+        continue;
+      }
+      String root = org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.normalise( a.getRoot() );
+      clean.add( new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed( a.getName().trim(), root.isEmpty() ? null : root ) );
+    }
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The file connections can't be saved: "
+        + problems.get( 0 ), problems, null );
+    }
+    sources.fileAccess().set( clean );
+    return fileConnectionAccess();
+  }
+
+  /** The VFS connection types this server can create (key and label). */
+  public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection> fileConnectionTypes() {
+    requireManage();
+    return sources.remote().types();
+  }
+
+  /**
+   * Administrators: creates or replaces a VFS connection through PDI (it is kept where PDI keeps connections, the
+   * repository's metastore), tested first unless {@code test} is false. Its settings are never returned.
+   */
+  public void saveFileConnection( String type, String name, java.util.Map<String, String> properties, boolean test ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may create file connections" );
+    }
+    if ( name == null || !name.trim().matches( "[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}" ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "name", "A connection's name is letters, digits, spaces, _ . or -", null, null );
+    }
+    if ( type == null || type.isBlank() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "type", "Say which kind of connection, such as s3", null, null );
+    }
+    try {
+      sources.remote().save( type.trim(), name.trim(), properties == null ? java.util.Map.of() : properties, test );
+    } catch ( java.io.IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "", e.getMessage(), null, e );
+    }
+  }
+
+  /** Administrators: deletes a VFS connection. */
+  public void deleteFileConnection( String name ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may delete file connections" );
+    }
+    try {
+      sources.remote().delete( name );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.NOT_FOUND, e.getMessage() );
+    }
+  }
+
+  /** The files a remote dataset would choose from, newest first (the first is what a pull reads). */
+  public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> remoteFiles( String connection, String folder, String pattern ) {
+    requireManage();
+    requireFileAccess( connection, folder );
+    try {
+      return sources.remote().list( connection, folder, pattern );
+    } catch ( java.io.IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "The folder couldn't be read: " + e.getMessage(), null, e );
+    }
+  }
+
+  /** The named API connections, as anyone who manages datasets sees them: names, addresses and header names. */
+  public List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.View> apiConnections() {
+    requireManage();
+    return sources.apiConnections().get().stream().map( org.pentaho.platform.dataaccess.dataset.source.ApiConnections.View::new )
+      .collect( Collectors.toList() );
+  }
+
+  /**
+   * Administrators: replaces the API connections. A header sent without a value (null) keeps the value saved for that
+   * connection and header, so secrets need not be sent again.
+   */
+  public List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.View> setApiConnections(
+    List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection> incoming ) {
+    if ( !permissions.canAdminister() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may change the API connections" );
+    }
+    java.util.Map<String, org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection> saved = new java.util.HashMap<>();
+    sources.apiConnections().get().forEach( c -> saved.put( c.getName(), c ) );
+    java.util.Set<String> names = new java.util.HashSet<>();
+    List<DatasetProblem> problems = new ArrayList<>();
+    for ( int i = 0; i < incoming.size(); i++ ) {
+      org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection c = incoming.get( i );
+      String at = "[" + i + "]";
+      if ( c.getName() == null || !c.getName().trim().matches( "[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}" ) ) {
+        problems.add( new DatasetProblem( at + ".name", "must be letters, digits, spaces, _ . or -" ) );
+      } else if ( !names.add( c.getName().trim().toLowerCase( Locale.ROOT ) ) ) {
+        problems.add( new DatasetProblem( at + ".name", "is used twice" ) );
+      }
+      if ( c.getBaseUrl() == null || !c.getBaseUrl().trim().matches( "(?i)https?://[^/\\s]+(/\\S*)?" ) ) {
+        problems.add( new DatasetProblem( at + ".baseUrl", "must be an http(s) address" ) );
+      }
+      org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection was = c.getName() == null ? null : saved.get( c.getName() );
+      java.util.Map<String, String> headers = new java.util.LinkedHashMap<>();
+      c.getHeaders().forEach( ( k, v ) -> headers.put( k, v != null ? v : was == null ? null : was.getHeaders().get( k ) ) );
+      headers.forEach( ( k, v ) -> {
+        if ( v == null ) {
+          problems.add( new DatasetProblem( at + ".headers." + k, "needs a value" ) );
+        }
+      } );
+      c.setHeaders( headers );
+      if ( c.getName() != null ) {
+        c.setName( c.getName().trim() );
+      }
+    }
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The API connections can't be saved: "
+        + problems.get( 0 ), problems, null );
+    }
+    sources.apiConnections().set( incoming );
+    return apiConnections();
+  }
+
+  /**
+   * Fetches a remote file dataset's file now (CWBA-77): the newest file matching its pattern in its folder, or what its
+   * URL answers on its API connection. It is stored as an upload would be and becomes the dataset's file; the version
+   * changes. Load it afterwards. With {@code onlyNew}, a file no newer than the last one fetched is left alone.
+   */
+  public Pulled pull( String id, String expectedVersion, boolean onlyNew ) {
+    requireManage();
+    requireValidId( id, "" );
+    requireVersion( expectedVersion );
+    StoredDataset current = writable( id );
+    if ( !current.getVersion().equals( expectedVersion ) ) {
+      throw new DatasetApiException( Code.STALE_VERSION, "The dataset changed since it was read; read it again before fetching its file" );
+    }
+    DatasetDefinition d = json.read( json.write( current.getDefinition() ) );
+    FileSource file = d.getSource() == null || d.getSource().getType() != SourceType.FILE ? null : d.getSource().getFile();
+    if ( file == null || file.getRemote() == null ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote", "This dataset's file isn't fetched from anywhere", null, null );
+    }
+    List<DatasetProblem> problems = validator.validate( d ).stream().filter( p -> p.getPath().startsWith( "source.file.remote" ) )
+      .collect( Collectors.toList() );
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The file can't be fetched: " + problems.get( 0 ),
+        problems, null );
+    }
+    DatasetDefinition.RemoteSource r = file.getRemote();
+    if ( r.isLive() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote.dataServiceConnection", LIVE_NOT_LOADED, null, null );
+    }
+    DatasetFiles files = sources.files();
+    String stored;
+    String name;
+    DatasetDefinition.RemoteFile meta;
+    String now = java.time.Instant.now().toString();
+    try {
+      if ( r.getTransformation() != null && !r.getTransformation().isBlank() ) {
+        // A PDI transformation (CWBA-78): run now, its step's rows written as CSV, its log kept.
+        String ktrPath = r.getTransformation().trim();
+        requireTrustedTransformation( r );
+        byte[] ktr = sources.repositoryFiles().read( ktrPath );
+        requireNoCodeSteps( ktrPath, ktr );
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile( "dataset-run-", ".csv" );
+        try {
+          org.pentaho.platform.dataaccess.dataset.source.TransformationRunner.Result res;
+          try ( java.io.OutputStream out = java.nio.file.Files.newOutputStream( tmp ) ) {
+            res = sources.transformations().run( ktr, r.getStep(), r.getParameters(), out );
+          }
+          RunLogs.RunLog log = new RunLogs.RunLog();
+          log.id = java.util.UUID.randomUUID().toString();
+          log.at = now;
+          log.transformation = ktrPath;
+          log.ok = res.ok;
+          log.rows = res.rows;
+          log.log = res.log;
+          try {
+            sources.runLogs().add( id, log );
+          } catch ( RuntimeException e ) {
+            LOG.warn( "The run log of dataset " + id + " couldn't be kept", e );
+          }
+          if ( !res.ok ) {
+            throw new RunFailed( "The transformation " + ktrPath + " failed: " + res.error + lastLines( res.log ), log.id );
+          }
+          String base = ktrPath.substring( ktrPath.lastIndexOf( '/' ) + 1 ).replaceAll( "(?i)\\.ktr$", "" );
+          name = base + ".csv";
+          meta = new DatasetDefinition.RemoteFile( ktrPath, now, java.nio.file.Files.size( tmp ), now );
+          meta.setRows( res.rows );
+          meta.setRunLog( log.id );
+          try ( java.io.InputStream in = java.nio.file.Files.newInputStream( tmp ) ) {
+            stored = files.store( id, name, in );
+          }
+          // Written by the runner: a header, commas, double quotes.
+          file.setHeaderRow( true );
+          file.setDelimiter( "," );
+          file.setEnclosure( "\"" );
+          file.setEncoding( "UTF-8" );
+        } finally {
+          java.nio.file.Files.deleteIfExists( tmp );
+        }
+      } else if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
+        requireFileAccess( r.getConnection(), r.getFolder() );
+        List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found =
+          sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
+        if ( found.isEmpty() ) {
+          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "No file in " + r.getFolder() + ( r.getPattern() == null
+            ? "" : " matches " + r.getPattern() ), null, null );
+        }
+        org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found newest = found.get( 0 );
+        meta = new DatasetDefinition.RemoteFile( newest.name, newest.modified.toString(), newest.size, now );
+        DatasetDefinition.RemoteFile last = r.getLastFile();
+        if ( onlyNew && last != null && newest.name.equals( last.getName() ) && newest.modified.toString().equals( last.getModified() )
+          && file.getPath() != null && !file.getPath().isBlank() ) {
+          return new Pulled( current, last, true );
+        }
+        name = newest.name;
+        if ( newest.size > files.getMaxBytes() ) {
+          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", newest.name + " is larger than "
+            + files.getMaxBytes() / ( 1024 * 1024 ) + " MB, the most this server accepts", null, null );
+        }
+        try ( java.io.InputStream in = sources.remote().open( r.getConnection(), r.getFolder(), newest.name ) ) {
+          stored = files.store( id, name, in );
+        }
+      } else {
+        org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection c = sources.apiConnections().get().stream()
+          .filter( x -> x.getName().equals( r.getApiConnection() ) ).findFirst()
+          .orElseThrow( () -> new DatasetApiException( Code.VALIDATION_FAILED, "source.file.remote.apiConnection",
+            "No API connection is named \"" + r.getApiConnection() + "\"", null, null ) );
+        org.pentaho.platform.dataaccess.dataset.source.ApiConnections.Fetched got =
+          org.pentaho.platform.dataaccess.dataset.source.ApiConnections.get( c, r.getUrl(), files.getMaxBytes() );
+        name = got.name;
+        meta = new DatasetDefinition.RemoteFile( r.getUrl(), now, (long) got.body.length, now );
+        stored = files.store( id, name, new java.io.ByteArrayInputStream( got.body ) );
+      }
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "The file couldn't be fetched: " + e.getMessage(), null, e );
+    }
+    String previous = file.getPath();
+    file.setPath( stored );
+    file.setOriginalName( displayName( name ) );
+    DatasetDefinition.FileFormat format = formatOf( stored );
+    if ( file.getFormat() != format ) {
+      file.setSheet( null );
+      file.setStartRow( 0 );
+    }
+    file.setFormat( format );
+    r.setLastFile( meta );
+    StoredDataset updated;
+    try {
+      updated = store.update( d, expectedVersion );
+    } catch ( RuntimeException e ) {
+      files.delete( stored );
+      throw e;
+    }
+    if ( previous != null && !previous.equals( stored ) && DatasetFiles.isStored( previous ) ) {
+      files.delete( previous );
+    }
+    return new Pulled( updated, meta, false );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Lineage (CWBA-80)
+
+  /** What feeds a dataset. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY )
+  public static final class Upstream {
+    public SourceType type;
+    public String connection;
+    public List<String> tables;
+    public String sql;
+    /** A file dataset: the uploaded file's name, and the table it is loaded into. */
+    public String file;
+    public String stagingTable;
+    /** Its scheduled reload (cron), if any. */
+    public String schedule;
+    /** The Data Source Wizard source it was upgraded from. */
+    public String upgradedFrom;
+  }
+
+  /** A dataset's lineage: what feeds it, and the reports that use what it published. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "upstream", "published", "domainId", "catalogName", "downstream", "hidden",
+    "scannedAt", "scanned", "scanMillis" } )
+  public static final class LineageView {
+    public Upstream upstream;
+    public boolean published;
+    public String domainId;
+    public String catalogName;
+    public List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> downstream;
+    /** Reports the caller may not open that use it too: counted, not named. */
+    public int hidden;
+    public String scannedAt;
+    public Integer scanned;
+    public Long scanMillis;
+  }
+
+  private static final class Downstream {
+    final List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> reports;
+    final int hidden;
+
+    Downstream( List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> reports, int hidden ) {
+      this.reports = reports;
+      this.hidden = hidden;
+    }
+  }
+
+  /** The reports using what the dataset published that the caller may open, and how many others. */
+  private Downstream downstream( DatasetDefinition d ) {
+    if ( !PublishedIds.published( d ) ) {
+      return new Downstream( List.of(), 0 );
+    }
+    PublishedIds ids = PublishedIds.of( d );
+    org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage = sources.lineage();
+    List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> visible = new ArrayList<>();
+    int hidden = 0;
+    for ( org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report r : lineage.downstream( ids.getDomainId(), ids.getCatalogName() ) ) {
+      if ( lineage.visible( r.getPath() ) ) {
+        visible.add( r );
+      } else {
+        hidden++;
+      }
+    }
+    return new Downstream( visible, hidden );
+  }
+
+  /** How long a delete waits for the lineage scan of changed reports. */
+  static final java.time.Duration DELETE_SCAN_BUDGET = java.time.Duration.ofSeconds( 5 );
+
+  private void refreshLineageQuietly() {
+    refreshLineageQuietly( null );
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex refreshLineageQuietly( java.time.Duration budget ) {
+    try {
+      return sources.lineage().refresh( budget );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The lineage scan failed; what reports use is as of the last scan", e );
+      return null;
+    }
+  }
+
+  /**
+   * What feeds the dataset and which reports use it (CWBA-80). From the lineage index (scanned nightly); with
+   * {@code refresh}, the repository is scanned for changes first.
+   */
+  public LineageView lineage( String id, boolean refresh ) {
+    requireView();
+    requireValidId( id, "" );
+    DatasetDefinition d = readable( id ).getDefinition();
+    if ( refresh ) {
+      refreshLineageQuietly();
+    }
+    LineageView v = new LineageView();
+    Upstream u = new Upstream();
+    if ( d.getSource() != null ) {
+      u.type = d.getSource().getType();
+      u.connection = d.getSource().getConnection();
+      u.tables = d.getSource().getTables() == null || d.getSource().getTables().isEmpty() ? null : d.getSource().getTables();
+      u.sql = d.getSource().getSql();
+      if ( d.getSource().getFile() != null ) {
+        u.file = d.getSource().getFile().getOriginalName() != null ? d.getSource().getFile().getOriginalName() : d.getSource().getFile().getPath();
+        u.stagingTable = d.getSource().getFile().getStagingTable();
+      }
+    }
+    try {
+      sources.schedules().get( id ).ifPresent( sch -> u.schedule = sch.getCron() );
+    } catch ( RuntimeException e ) {
+      // No scheduler: no schedule shown.
+    }
+    if ( d.getLegacy() != null ) {
+      u.upgradedFrom = d.getLegacy().getUpgradedFrom();
+    }
+    v.upstream = u;
+    v.published = PublishedIds.published( d );
+    if ( v.published ) {
+      PublishedIds ids = PublishedIds.of( d );
+      v.domainId = ids.getDomainId();
+      v.catalogName = ids.getCatalogName();
+    }
+    Downstream used = downstream( d );
+    v.downstream = used.reports;
+    v.hidden = used.hidden;
+    org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex index = sources.lineage().index();
+    v.scannedAt = index.getScannedAt();
+    if ( index.getScannedAt() != null ) {
+      v.scanned = index.getScanned();
+      v.scanMillis = index.getScanMillis();
+    }
+    return v;
+  }
+
+  /** Scans the repository's reports for changes now; for those who manage datasets. */
+  public org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex scanLineage() {
+    requireManage();
+    org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex index = sources.lineage().refresh();
+    // The summary, not every file.
+    index.setFiles( java.util.Map.of() );
+    index.setSeen( java.util.Map.of() );
+    return index;
+  }
+
+  /** A report an edit breaks, and the names it reads that the edit removes. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "path", "title", "type", "via", "missing" } )
+  public static final class Affected {
+    public String path;
+    public String title;
+    public String type;
+    public String via;
+    public List<String> missing;
+  }
+
+  /** What publishing a changed definition would break. */
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "removed", "affected", "hidden" } )
+  public static final class Impact {
+    /** Names reports could use that publishing the change would remove. */
+    public List<String> removed = new ArrayList<>();
+    public List<Affected> affected = new ArrayList<>();
+    /** Reports the caller may not open that it breaks too. */
+    public int hidden;
+  }
+
+  /**
+   * Which reports publishing {@code draft} would break (CWBA-80): the names they read (logical columns, cube members)
+   * that the published version has and the draft doesn't. Empty for a dataset never published.
+   */
+  public Impact impact( String id, DatasetDefinition draft ) {
+    requireManage();
+    requireValidId( id, "" );
+    DatasetDefinition stored = writable( id ).getDefinition();
+    Impact impact = new Impact();
+    if ( !PublishedIds.published( stored ) ) {
+      return impact;
+    }
+    // What reports read now: the last published version (or the stored definition, published before versions were kept).
+    DatasetDefinition published = stored;
+    List<DatasetVersion> versions = sources.versions().list( id );
+    if ( !versions.isEmpty() && versions.get( versions.size() - 1 ).getDefinition() != null ) {
+      published = json.read( versions.get( versions.size() - 1 ).getDefinition().toString() );
+      published.setLegacy( stored.getLegacy() );
+    }
+    DatasetDefinition next = json.read( json.write( draft ) );
+    next.setLegacy( stored.getLegacy() );
+    List<DatasetProblem> problems = validator.validate( next );
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The change can't be checked: " + problems.get( 0 ),
+        problems, null );
+    }
+    java.util.Set<String> before = fields( published );
+    java.util.Set<String> after = fields( next );
+    java.util.Set<String> removed = new java.util.TreeSet<>( before );
+    removed.removeAll( after );
+    impact.removed.addAll( removed );
+    if ( removed.isEmpty() ) {
+      return impact;
+    }
+    Downstream used = downstream( stored );
+    java.util.Map<String, Affected> byPath = new java.util.LinkedHashMap<>();
+    for ( org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report r : used.reports ) {
+      if ( r.getVia() != null ) {
+        continue;
+      }
+      List<String> missing = new ArrayList<>();
+      for ( org.pentaho.platform.dataaccess.dataset.lineage.ReportReference ref : r.getReferences() ) {
+        ref.getFields().stream().filter( removed::contains ).forEach( missing::add );
+        // A cube the change no longer publishes: every Analyzer view on it breaks.
+        if ( ref.getKind() == org.pentaho.platform.dataaccess.dataset.lineage.ReportReference.Kind.CATALOG && ref.getFields().isEmpty()
+          && after.stream().noneMatch( f -> f.startsWith( "[" ) ) && before.stream().anyMatch( f -> f.startsWith( "[" ) ) ) {
+          missing.add( "the cube " + PublishedIds.of( stored ).getCatalogName() );
+        }
+      }
+      if ( !missing.isEmpty() ) {
+        Affected a = new Affected();
+        a.path = r.getPath();
+        a.title = r.getTitle();
+        a.type = r.getType();
+        a.missing = missing;
+        byPath.put( r.getPath(), a );
+      }
+    }
+    // Dashboards that show a broken report break with it.
+    for ( org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report r : used.reports ) {
+      if ( r.getVia() != null && byPath.containsKey( r.getVia() ) ) {
+        Affected a = new Affected();
+        a.path = r.getPath();
+        a.title = r.getTitle();
+        a.type = r.getType();
+        a.via = r.getVia();
+        a.missing = byPath.get( r.getVia() ).missing;
+        byPath.put( r.getPath(), a );
+      }
+    }
+    impact.affected.addAll( byPath.values() );
+    impact.hidden = used.hidden;
+    return impact;
+  }
+
+  /** The names a definition publishes for reports to read. */
+  private java.util.Set<String> fields( DatasetDefinition d ) {
+    ModelPublisher publisher = sources.publisher();
+    String connection = d.getSource().getConnection();
+    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    return org.pentaho.platform.dataaccess.dataset.lineage.PublishedFields.of( generator.generate( d, source, PublishedIds.of( d ) ) );
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -456,9 +1279,10 @@ public class DatasetService {
         java.util.Map<String, DatasetDefinition.Column> bySource = new java.util.HashMap<>();
         d.getColumns().forEach( c -> bySource.put( ( c.getTable() == null ? "" : c.getTable() ) + "\u0000"
           + ( c.getSourceName() == null ? c.getName() : c.getSourceName() ), c ) );
+        requireLiveRunnable( d );
         for ( String table : tables ) {
           for ( org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p
-            : sources.forSource( d.getSource() ).profile( d.getSource(), 1000, table ).getColumns() ) {
+            : sources.forSource( DataServices.readable( d.getSource() ) ).profile( DataServices.readable( d.getSource() ), 1000, table ).getColumns() ) {
             DatasetDefinition.Column c = bySource.get( ( table == null ? "" : table ) + "\u0000" + p.getName() );
             if ( c == null && table == null ) {
               c = bySource.get( ( p.getTable() == null ? "" : p.getTable() ) + "\u0000" + p.getName() );
@@ -1030,8 +1854,7 @@ public class DatasetService {
     file.setPath( stored );
     file.setOriginalName( displayName( originalName ) );
     // The format follows the file: a workbook's sheet and start row stay while it is a workbook (a newer copy).
-    DatasetDefinition.FileFormat format = stored.endsWith( ".xlsx" ) ? DatasetDefinition.FileFormat.XLSX
-      : stored.endsWith( ".parquet" ) ? DatasetDefinition.FileFormat.PARQUET : DatasetDefinition.FileFormat.CSV;
+    DatasetDefinition.FileFormat format = formatOf( stored );
     if ( file.getFormat() != format ) {
       file.setSheet( null );
       file.setStartRow( 0 );
@@ -1051,6 +1874,12 @@ public class DatasetService {
   }
 
   /** "C:\\Users\\suzy\\Sales 2026.csv" -> "Sales 2026.csv": the base name, without control characters, at most 255. */
+  /** The format a stored file's extension says. */
+  static DatasetDefinition.FileFormat formatOf( String stored ) {
+    return stored.endsWith( ".xlsx" ) ? DatasetDefinition.FileFormat.XLSX : stored.endsWith( ".parquet" ) ? DatasetDefinition.FileFormat.PARQUET
+      : stored.endsWith( ".json" ) ? DatasetDefinition.FileFormat.JSON : DatasetDefinition.FileFormat.CSV;
+  }
+
   static String displayName( String originalName ) {
     if ( originalName == null ) {
       return null;
@@ -1079,7 +1908,9 @@ public class DatasetService {
         null, null );
     }
     requireReadableSource( d );
-    return sources.forSource( d.getSource() ).sample( d.getSource(), n, table );
+    requireLiveRunnable( d );
+    Source read = DataServices.readable( d.getSource() );
+    return sources.forSource( read ).sample( read, n, table );
   }
 
   /**
@@ -1105,6 +1936,11 @@ public class DatasetService {
       if ( d.getLegacy() == null ) {
         d.setLegacy( stored.getLegacy() );
       }
+      if ( DataServices.isLive( d.getSource() ) || DataServices.isLive( stored.getSource() ) ) {
+        // A live draft runs its transformation: only what an administrator approved, through the server-set connection.
+        keepServerFields( d, stored );
+        guardTransformation( d, stored );
+      }
     } else {
       d = json.read( json.write( readable( id ).getDefinition() ) );
     }
@@ -1113,6 +1949,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
         "The dataset can't be previewed: " + problems.get( 0 ), problems, null );
     }
+    requireLiveRunnable( d );
     String connection = d.getSource().getConnection();
     if ( connection == null || connection.trim().isEmpty() ) {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
@@ -1157,7 +1994,9 @@ public class DatasetService {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + MAX_PROFILE_ROWS, null, null );
     }
     requireReadableSource( d );
-    return sources.forSource( d.getSource() ).profile( d.getSource(), n, table );
+    requireLiveRunnable( d );
+    Source read = DataServices.readable( d.getSource() );
+    return sources.forSource( read ).profile( read, n, table );
   }
 
   /**
@@ -1332,6 +2171,43 @@ public class DatasetService {
    */
   public DatasetRefresh reload( String id, DatasetRefresh.Trigger trigger ) {
     StoredDataset current = writable( id );
+    if ( DataServices.isLive( current.getDefinition().getSource() ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote.dataServiceConnection", LIVE_NOT_LOADED, null, null );
+    }
+    FileSource f = current.getDefinition().getSource() == null ? null : current.getDefinition().getSource().getFile();
+    if ( f != null && f.getRemote() != null ) {
+      // A remote file is fetched first; with onlyNew, a reload with no newer file does nothing (reload on arrival).
+      Pulled pulled;
+      String started = java.time.Instant.now().toString();
+      try {
+        pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
+      } catch ( RuntimeException e ) {
+        // A source that couldn't be fetched (a transformation that failed) is a failed refresh: the dataset warns of it.
+        DatasetRefresh failed = new DatasetRefresh();
+        failed.setId( java.util.UUID.randomUUID().toString() );
+        failed.setMode( DatasetRefresh.Mode.LOAD );
+        failed.setTrigger( trigger );
+        failed.setUser( currentUser.get() );
+        failed.setStarted( started );
+        failed.setFinished( java.time.Instant.now().toString() );
+        failed.setState( DatasetRefresh.State.FAILED );
+        failed.setError( e.getMessage() );
+        if ( e instanceof RunFailed ) {
+          failed.setRunLog( ( (RunFailed) e ).runLog );
+        }
+        try {
+          sources.history().add( id, failed );
+        } catch ( RuntimeException h ) {
+          LOG.warn( "Could not record the failed load of dataset " + id, h );
+        }
+        throw e;
+      }
+      if ( pulled.unchanged ) {
+        LOG.info( "Dataset " + id + ": no newer file than " + f.getRemote().getLastFile().getName() + ", so not reloaded" );
+        return null;
+      }
+      current = pulled.dataset;
+    }
     PreparedLoad load = prepareLoad( id, current.getVersion() ).as( DatasetRefresh.Mode.LOAD, trigger, true, null );
     performLoad( load, CsvStager.Progress.NONE );
     List<DatasetRefresh> recorded = sources.history().list( id );
@@ -1425,6 +2301,9 @@ public class DatasetService {
     }
   }
 
+  private static final String LIVE_NOT_LOADED =
+    "This dataset reads its transformation live, through a data service: nothing is fetched or loaded, reports query it each time";
+
   private PreparedLoad prepareLoad( String id, String expectedVersion ) {
     requireManage();
     requireValidId( id, "" );
@@ -1440,6 +2319,9 @@ public class DatasetService {
         null, null );
     }
     requireReadableSource( d );
+    if ( DataServices.isLive( source ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "source.file.remote.dataServiceConnection", LIVE_NOT_LOADED, null, null );
+    }
     CsvStager stager = sources.stager();
     stager.connection(); // fails now, not on the worker, when no staging connection is configured
     // source.connection is where the server put the last load (clients can't set it): the previous table is dropped there.
@@ -1472,11 +2354,6 @@ public class DatasetService {
     copy.getFile().setOriginalName( file.getOriginalName() );
     copy.getFile().setFormat( formatOf( file.getPath() ) );
     return copy;
-  }
-
-  private static DatasetDefinition.FileFormat formatOf( String path ) {
-    return path.endsWith( ".xlsx" ) ? DatasetDefinition.FileFormat.XLSX
-      : path.endsWith( ".parquet" ) ? DatasetDefinition.FileFormat.PARQUET : DatasetDefinition.FileFormat.CSV;
   }
 
   /**
@@ -1545,6 +2422,10 @@ public class DatasetService {
     record.setUser( currentUser.get() );
     record.setFile( load.newFile == null ? null : load.newFile.getOriginalName() );
     record.setStarted( java.time.Instant.now().toString() );
+    FileSource loaded = load.definition.getSource() == null ? null : load.definition.getSource().getFile();
+    if ( loaded != null && loaded.getRemote() != null && loaded.getRemote().getTransformation() != null && loaded.getRemote().getLastFile() != null ) {
+      record.setRunLog( loaded.getRemote().getLastFile().getRunLog() );
+    }
     try {
       DatasetDefinition d = load.definition;
       Source source = d.getSource();
@@ -1735,6 +2616,17 @@ public class DatasetService {
     }
     boolean sameFile = path != null && path.equals( stored );
     file.setOriginalName( sameFile ? wasFile.getOriginalName() : null );
+    if ( DataServices.isLive( in ) ) {
+      // Queried live through a data service (CWBA-197): read through its connection, nothing staged.
+      in.setConnection( file.getRemote().getDataServiceConnection().trim() );
+      file.setStagingTable( null );
+      file.setStagedColumns( null );
+      file.setAppended( null );
+      return;
+    }
+    if ( wasFile != null && DataServices.isLive( was ) ) {
+      in.setConnection( null ); // the data service's connection isn't a staging connection
+    }
     file.setStagingTable( wasFile == null ? null : wasFile.getStagingTable() );
     file.setStagedColumns( wasFile == null ? null : wasFile.getStagedColumns() );
     file.setAppended( wasFile == null ? null : wasFile.getAppended() );

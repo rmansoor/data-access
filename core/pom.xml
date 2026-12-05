@@ -196,6 +196,14 @@
       </exclusions>
     </dependency>
     <!-- Mondrian's messages, for the tests that query a generated schema (CWBA-74); the server has it. -->
+    <!-- Running transformations in tests (CWBA-78): Kettle's password encoder plugin comes with its tests jar. -->
+    <dependency>
+      <groupId>pentaho-kettle</groupId>
+      <artifactId>kettle-core</artifactId>
+      <version>${pdi.version}</version>
+      <classifier>tests</classifier>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>eigenbase</groupId>
       <artifactId>eigenbase-resgen</artifactId>

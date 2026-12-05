@@ -37,6 +37,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetFormatException;
 import org.pentaho.platform.dataaccess.dataset.DatasetJson;
 import org.pentaho.platform.dataaccess.dataset.DatasetProblem;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
+import org.pentaho.platform.dataaccess.dataset.service.RunLogs;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetRefresh;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
@@ -245,10 +246,12 @@ public class DatasetsResource {
   /** Deletes the dataset. Requires If-Match with the version last read. */
   @DELETE
   @Path( "{id}" )
-  public Response delete( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch ) {
+  public Response delete( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch,
+                          @QueryParam( "confirm" ) boolean confirm ) {
     return handle( () -> {
       DatasetService s = service.get();
-      s.delete( id, expected( s, id, ifMatch ) );
+      // Reports that use it: 409 IN_USE naming them, unless confirmed (CWBA-80).
+      s.delete( id, expected( s, id, ifMatch ), confirm );
       return Response.noContent().build();
     } );
   }
@@ -577,6 +580,78 @@ public class DatasetsResource {
       throw new DatasetApiException( Code.INVALID_REQUEST, "note", "Send {\"note\": \"…\"}, or nothing", null, null );
     }
     return n.hasNonNull( "note" ) ? n.get( "note" ).asText() : null;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Remote files (CWBA-77)
+
+  /**
+   * Fetches a remote file dataset's file now (If-Match): {@code {"file": {name, modified, size, fetchedAt},
+   * "unchanged": bool}} with the dataset's new ETag. With {@code onlyNew=true}, a file no newer than the last is left.
+   */
+  @POST
+  @Path( "{id}/pull" )
+  public Response pull( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch,
+                        @QueryParam( "onlyNew" ) boolean onlyNew ) {
+    return handle( () -> {
+      DatasetService s = service.get();
+      DatasetService.Pulled p = s.pull( id, expected( s, id, ifMatch ), onlyNew );
+      return Response.ok( mapper.writeValueAsString( java.util.Map.of( "file", p.getFile(), "unchanged", p.isUnchanged() ) ) )
+        .tag( etag( p.dataset ) ).build();
+    } );
+  }
+
+  /** A transformation dataset's run log (CWBA-78), as text: GET {id}/runlogs/{logId}, linked from its refreshes. */
+  @GET
+  @Path( "{id}/runlogs/{logId}" )
+  @Produces( { MediaType.TEXT_PLAIN, MediaType.APPLICATION_JSON } )
+  public Response runLog( @PathParam( "id" ) String id, @PathParam( "logId" ) String logId ) {
+    return handle( () -> {
+      RunLogs.RunLog log = service.get().runLog( id, logId );
+      String head = "Transformation " + log.transformation + ", run " + log.at + ": " + ( log.ok ? "succeeded" : "failed" ) + ", " + log.rows
+        + " rows\n\n";
+      return Response.ok( head + ( log.log == null ? "" : log.log ), MediaType.TEXT_PLAIN_TYPE.withCharset( "UTF-8" ) ).build();
+    } );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Lineage (CWBA-80)
+
+  /**
+   * {@code {upstream, published, domainId?, catalogName?, downstream: [{path, title, type, via?, references}], hidden,
+   * scannedAt?}}: what feeds the dataset and the reports that use it. With {@code refresh=true}, the repository is scanned
+   * for changed reports first.
+   */
+  @GET
+  @Path( "{id}/lineage" )
+  public Response lineage( @PathParam( "id" ) String id, @QueryParam( "refresh" ) boolean refresh ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().lineage( id, refresh ) ) ).build() );
+  }
+
+  /**
+   * Which reports publishing a changed definition would break: {@code {"definition": …}} -> {@code {removed, affected:
+   * [{path, title, type, via?, missing}], hidden}}.
+   */
+  @POST
+  @Path( "{id}/impact" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response impact( @PathParam( "id" ) String id, String body ) {
+    return handle( () -> {
+      com.fasterxml.jackson.databind.JsonNode req = body == null || body.trim().isEmpty() ? null : mapper.readTree( body );
+      if ( req == null || !req.hasNonNull( "definition" ) ) {
+        throw new DatasetApiException( DatasetApiException.Code.INVALID_REQUEST, "definition", "Send {\"definition\": …}: the changed "
+          + "dataset", null, null );
+      }
+      DatasetDefinition draft = parse( mapper.writeValueAsString( req.get( "definition" ) ) );
+      return Response.ok( mapper.writeValueAsString( service.get().impact( id, draft ) ) ).build();
+    } );
+  }
+
+  /** Scans the repository's reports for changes now: {@code {scannedAt, scanMillis, scanned, read}}. */
+  @POST
+  @Path( "lineage/scan" )
+  public Response scanLineage() {
+    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().scanLineage() ) ).build() );
   }
 
   // ------------------------------------------------------------------------------------------------

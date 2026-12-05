@@ -56,9 +56,35 @@
     "file": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["format", "path"],
+      "required": ["format"],
+      "anyOf": [{ "required": ["path"] }, { "required": ["remote"] }],
       "properties": {
-        "format": { "enum": ["CSV", "XLSX", "PARQUET"] },
+        "format": { "enum": ["CSV", "XLSX", "PARQUET", "JSON"] },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where the file comes from when it isn't uploaded (CWBA-77): the newest file matching pattern in folder of a PDI VFS connection, or what url answers on a named API connection. Credentials stay in the connections.",
+          "properties": {
+            "connection": { "type": "string", "minLength": 1, "description": "A PDI VFS connection (S3, Azure, GCS…)" },
+            "folder": { "type": "string", "description": "Bucket and prefix under the connection" },
+            "pattern": { "type": "string", "description": "File names to consider, such as orders-*.csv; the newest is read" },
+            "apiConnection": { "type": "string", "minLength": 1, "description": "A named API connection: base URL and headers" },
+            "url": { "type": "string", "description": "Path and query under the API connection's base URL" },
+            "transformation": { "type": "string", "minLength": 1, "description": "A PDI transformation's repository path (CWBA-78); each load runs it" },
+            "step": { "type": "string", "description": "The transformation's step whose rows the dataset reads" },
+            "parameters": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values for the transformation's parameters" },
+            "dataServiceConnection": { "type": "string", "description": "CWBA-197: for a transformation, a PDI Data Services connection to query it through live; nothing is fetched, loaded or scheduled, and parameters are not allowed. Administrators only. Every report query runs the transformation (a dashboard with 8 widgets runs it 8 times at once), so live mode is for small, fast transformations; stage anything heavier." },
+            "transformationVersion": { "type": "string", "description": "The transformation file's version an administrator approved by saving the dataset; set by the server. A run of another version is refused." },
+            "onlyNew": { "type": "boolean", "description": "Scheduled reloads load only when a newer file arrived" },
+            "lastFile": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The file the last fetch read; set by the server",
+              "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" }, "fetchedAt": { "type": "string" }, "rows": { "type": "integer" }, "runLog": { "type": "string" } }
+            }
+          }
+        },
+        "jsonPath": { "type": "string", "description": "JSON: where the rows are, such as data.items[*] or orders[*].lines[*]" },
         "path": { "type": "string", "minLength": 1 },
         "originalName": { "type": "string" },
         "encoding": { "type": "string" },

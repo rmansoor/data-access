@@ -96,4 +96,99 @@ public class DatasetSettingsResource {
       return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setAssistantSettings( settings ) ) ).build();
     } );
   }
+
+  /**
+   * Named API connections for REST sources (CWBA-77): {@code [{name, baseUrl, headers: [names]}]}. Header values are
+   * never returned. Anyone who manages datasets reads them.
+   */
+  @GET
+  @Path( "api-connections" )
+  public Response getApiConnections() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().apiConnections() ) ).build() );
+  }
+
+  /**
+   * Administrators: {@code [{name, baseUrl, headers: {name: value}}]} replaces them. A header whose value is null keeps
+   * the value saved for that connection and header.
+   */
+  @PUT
+  @Path( "api-connections" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response setApiConnections( String body ) {
+    return DatasetsResource.respond( () -> {
+      if ( body == null || body.trim().isEmpty() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "Send the API connections as a JSON array" );
+      }
+      java.util.List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection> list;
+      try {
+        list = DatasetsResource.MAPPER.readValue( body, new com.fasterxml.jackson.core.type.TypeReference<
+          java.util.List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection>>() { } );
+      } catch ( JsonProcessingException e ) {
+        DatasetFormatException f = DatasetJson.explain( e );
+        throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setApiConnections( list ) ) ).build();
+    } );
+  }
+
+  /**
+   * Administrators: every VFS connection, whether datasets may use it and under which folder:
+   * {@code [{name, type, allowed, root?}]}.
+   */
+  @GET
+  @Path( "file-connections" )
+  public Response getFileConnectionAccess() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().fileConnectionAccess() ) )
+      .build() );
+  }
+
+  /** Administrators: {@code [{name, root?}]}, the VFS connections datasets may use; any other is refused. */
+  @PUT
+  @Path( "file-connections" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response setFileConnectionAccess( String body ) {
+    return DatasetsResource.respond( () -> {
+      if ( body == null || body.trim().isEmpty() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "Send the allowed file connections as a JSON array" );
+      }
+      java.util.List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> list;
+      try {
+        list = DatasetsResource.MAPPER.readValue( body, new com.fasterxml.jackson.core.type.TypeReference<
+          java.util.List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed>>() { } );
+      } catch ( JsonProcessingException e ) {
+        DatasetFormatException f = DatasetJson.explain( e );
+        throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setFileConnectionAccess( list ) ) ).build();
+    } );
+  }
+
+  /**
+   * Administrators: where datasets' transformations come from, and whether steps that run code are allowed:
+   * {@code {folder, allowCodeSteps}}.
+   */
+  @GET
+  @Path( "transformations" )
+  public Response getTransformationSettings() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().transformationSettings() ) )
+      .build() );
+  }
+
+  /** Administrators: {@code {folder, allowCodeSteps}}. The folder must be writable by administrators only; each run checks. */
+  @PUT
+  @Path( "transformations" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response setTransformationSettings( String body ) {
+    return DatasetsResource.respond( () -> {
+      org.pentaho.platform.dataaccess.dataset.source.TransformationSettings settings;
+      try {
+        settings = DatasetsResource.MAPPER.readValue( body == null || body.isBlank() ? "{}" : body,
+          org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.class );
+      } catch ( JsonProcessingException e ) {
+        DatasetFormatException f = DatasetJson.explain( e );
+        throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setTransformationSettings( settings ) ) ).build();
+    } );
+  }
 }
