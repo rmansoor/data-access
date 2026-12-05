@@ -55,6 +55,14 @@ public class TransformationSourceTest {
   private Connection db;
   private DatasetService service;
   private final DatasetJson json = new DatasetJson();
+  private boolean admin = true;
+  private boolean manage = true;
+  private final java.util.Map<String, byte[]> repo = new java.util.HashMap<>();
+  /** The transformation files' versions and who else may write them, as the repository would say. */
+  private final java.util.Map<String, String> stamps = new java.util.HashMap<>();
+  private final java.util.Map<String, String> writers = new java.util.HashMap<>();
+  private final org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.InMemory policy =
+    new org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.InMemory( "/public/etl", false );
 
   private static byte[] ktr( String name ) throws IOException {
     try ( InputStream in = TransformationSourceTest.class.getResourceAsStream( name ) ) {
@@ -71,7 +79,10 @@ public class TransformationSourceTest {
     StagingConfig config = new StagingConfig( new StagingSettings.InMemoryStore(), () -> "Staging", () -> null );
     AtomicLong clock = new AtomicLong( 1_800_000_000_000L );
     CsvStager stager = new CsvStager( csv, connections, config::connection, config::schema, 1_000_000, clock::incrementAndGet );
-    Map<String, byte[]> repo = Map.of( "/public/etl/orders.ktr", ktr( "orders.ktr" ), "/public/etl/broken.ktr", ktr( "broken.ktr" ) );
+    repo.put( "/public/etl/orders.ktr", ktr( "orders.ktr" ) );
+    repo.put( "/public/etl/broken.ktr", ktr( "broken.ktr" ) );
+    repo.put( "/home/suzy/orders.ktr", ktr( "orders.ktr" ) );
+    repo.keySet().forEach( p -> stamps.put( p, "v1" ) );
     SourceAdapters sources = new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections )
       .withPublisher( new InMemoryModelPublisher() ).withTransformations( new TransformationRunner.Kettle(), path -> {
         byte[] b = repo.get( path );
@@ -79,6 +90,16 @@ public class TransformationSourceTest {
           throw new IOException( "No transformation you can open is at " + path );
         }
         return b;
+      } ).withTransformationPolicy( policy, new org.pentaho.platform.dataaccess.dataset.source.TransformationFiles() {
+        @Override
+        public String stamp( String path ) {
+          return stamps.get( path );
+        }
+
+        @Override
+        public String writableByOthers( String path ) {
+          return writers.get( path );
+        }
       } );
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
@@ -88,7 +109,12 @@ public class TransformationSourceTest {
 
       @Override
       public boolean canManage() {
-        return true;
+        return manage;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return admin;
       }
     }, () -> "suzy", new InMemoryDatasetSharing( () -> "suzy", List::of ), sources );
   }
@@ -177,5 +203,96 @@ public class TransformationSourceTest {
     assertEquals( "must be a transformation's path in the repository, such as /public/etl/orders.ktr",
       problems.get( "source.file.remote.transformation" ) );
     assertEquals( "is required: the step whose rows the dataset reads", problems.get( "source.file.remote.step" ) );
+  }
+
+  private void refused( Runnable r, String expected ) {
+    try {
+      r.run();
+      fail( "not refused: " + expected );
+    } catch ( DatasetApiException e ) {
+      assertTrue( e.getMessage(), e.getMessage().contains( expected ) );
+    }
+  }
+
+  @Test
+  public void onlyAdministratorsChooseWhatADatasetRuns() {
+    admin = false;
+    refused( () -> service.create( fedBy( "/public/etl/orders.ktr" ) ), "Only administrators may choose the transformation" );
+    refused( () -> service.describeTransformation( "/public/etl/orders.ktr" ), "Only administrators" );
+    admin = true;
+    StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
+    assertEquals( "the version an administrator approved", "v1", s.getDefinition().getSource().getFile().getRemote().getTransformationVersion() );
+    // Someone who manages data sources may rename it, and it still runs; not change what it runs.
+    admin = false;
+    DatasetDefinition renamed = json.read( json.write( s.getDefinition() ) );
+    renamed.setName( "Orders (renamed)" );
+    s = service.update( "orders", renamed, s.getVersion() );
+    assertEquals( "v1", s.getDefinition().getSource().getFile().getRemote().getTransformationVersion() );
+    assertEquals( Long.valueOf( 3 ), service.pull( "orders", s.getVersion(), false ).file.getRows() );
+    s = service.get( "orders" );
+    for ( java.util.function.Consumer<DatasetDefinition.RemoteSource> change : List.<java.util.function.Consumer<DatasetDefinition.RemoteSource>>of(
+      r -> r.setTransformation( "/public/etl/broken.ktr" ), r -> r.setStep( "Rows" ), r -> r.getParameters().put( "TAG", "other" ) ) ) {
+      DatasetDefinition d = json.read( json.write( s.getDefinition() ) );
+      change.accept( d.getSource().getFile().getRemote() );
+      StoredDataset at = s;
+      refused( () -> service.update( "orders", d, at.getVersion() ), "Only administrators may choose" );
+    }
+  }
+
+  @Test
+  public void aTransformationRunsOnlyFromTheAdministratorsFolderAndOnlyIfOnlyTheyCanChangeIt() {
+    refused( () -> service.create( fedBy( "/home/suzy/orders.ktr" ) ), "must be in /public/etl" );
+    StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
+    writers.put( "/public/etl/orders.ktr", "the role Authenticated may write /public/etl" );
+    StoredDataset at = s;
+    refused( () -> service.pull( "orders", at.getVersion(), false ), "the role Authenticated may write /public/etl" );
+    writers.clear();
+    // The folder moved by an administrator: the dataset's file is outside it now.
+    policy.set( new org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.InMemory( "/public/other", false ).get() );
+    refused( () -> service.pull( "orders", at.getVersion(), false ), "isn't in /public/other" );
+  }
+
+  @Test
+  public void aFileChangedSinceAnAdministratorSavedTheDatasetDoesntRun() {
+    StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
+    stamps.put( "/public/etl/orders.ktr", "v2" );
+    StoredDataset at = s;
+    refused( () -> service.pull( "orders", at.getVersion(), false ), "changed since an administrator saved this dataset" );
+    // A scheduled reload of it fails, with the reason, as a failed refresh (the dataset's warning).
+    refused( () -> service.reload( "orders", DatasetRefresh.Trigger.SCHEDULE ), "changed since" );
+    DatasetRefresh r = service.refreshes( "orders" ).get( 0 );
+    assertEquals( DatasetRefresh.State.FAILED, r.getState() );
+    assertTrue( r.getError(), r.getError().contains( "changed since" ) );
+    // An administrator reviews it and saves again: it runs.
+    s = service.get( "orders" );
+    s = service.update( "orders", s.getDefinition(), s.getVersion() );
+    assertEquals( "v2", s.getDefinition().getSource().getFile().getRemote().getTransformationVersion() );
+    assertEquals( Long.valueOf( 3 ), service.pull( "orders", s.getVersion(), false ).file.getRows() );
+  }
+
+  @Test
+  public void stepsThatRunCodeAreRefusedUnlessAnAdministratorAllowsThem() throws Exception {
+    String code = new String( ktr( "orders.ktr" ), java.nio.charset.StandardCharsets.UTF_8 ).replace( "<type>Dummy</type>",
+      "<type>ExecProcess</type>" );
+    repo.put( "/public/etl/orders.ktr", code.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
+    assertEquals( List.of( "Out (ExecProcess)" ), org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps(
+      code.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) ) );
+    StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
+    refused( () -> service.pull( "orders", s.getVersion(), false ), "its steps Out (ExecProcess) run code" );
+    admin = false;
+    refused( () -> service.setTransformationSettings( policy.get() ), "Only administrators" );
+  }
+
+  @Test
+  public void runLogsAreForThoseWhoMayChangeTheDataset() {
+    StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
+    DatasetService.Pulled p = service.pull( "orders", s.getVersion(), false );
+    manage = false;
+    try {
+      service.runLog( "orders", p.file.getRunLog() );
+      fail( "a viewer read a run log" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
   }
 }

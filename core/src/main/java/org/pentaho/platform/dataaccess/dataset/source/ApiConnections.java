@@ -20,6 +20,7 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData;
 import org.pentaho.platform.dataaccess.dataset.DatasetPaths;
+import org.pentaho.platform.dataaccess.dataset.SecureFiles;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
 
@@ -137,8 +138,14 @@ public final class ApiConnections {
   }
 
   /** In the repository at {@code /etc/datasets/api-connections.json} (administrators and the system only), as the system. */
+  /**
+   * In {@code /etc/datasets/secure/api-connections.json}: administrator-only, checked before use, header values
+   * encrypted (see {@link SecureFiles}). One saved at the old path, {@code /etc/datasets/api-connections.json}, is read
+   * until the next save moves it.
+   */
   public static final class InRepository implements Store {
     static final String NAME = "api-connections.json";
+    static final String LEGACY_PATH = DatasetPaths.ROOT + "/" + NAME;
     private final Supplier<IUnifiedRepository> repository;
 
     public InRepository() {
@@ -152,34 +159,31 @@ public final class ApiConnections {
     @Override
     public List<ApiConnection> get() {
       return asSystem( () -> {
-        IUnifiedRepository repo = repository.get();
-        RepositoryFile file = repo.getFile( DatasetPaths.ROOT + "/" + NAME );
-        if ( file == null ) {
+        String json;
+        try {
+          json = SecureFiles.read( repository.get(), NAME, LEGACY_PATH );
+        } catch ( IllegalStateException untrusted ) {
+          return new ArrayList<>(); // none used until an administrator saves them again
+        }
+        if ( json == null ) {
           return new ArrayList<>();
         }
-        try ( InputStream in = repo.getDataForRead( file.getId(), SimpleRepositoryFileData.class ).getInputStream() ) {
-          return MAPPER.readValue( in, LIST );
-        }
+        List<ApiConnection> list = MAPPER.readValue( json, LIST );
+        list.forEach( c -> c.getHeaders().replaceAll( ( k, v ) -> SecureFiles.unseal( v ) ) );
+        return list;
       } );
     }
 
     @Override
     public void set( List<ApiConnection> connections ) {
       asSystem( () -> {
-        IUnifiedRepository repo = repository.get();
-        SimpleRepositoryFileData data = new SimpleRepositoryFileData( new ByteArrayInputStream( MAPPER.writeValueAsBytes( connections ) ),
-          StandardCharsets.UTF_8.name(), "application/json" );
-        RepositoryFile file = repo.getFile( DatasetPaths.ROOT + "/" + NAME );
-        if ( file != null ) {
-          repo.updateFile( file, data, "Change the datasets' API connections" );
-          return null;
+        List<ApiConnection> stored = new ArrayList<>();
+        for ( ApiConnection c : connections ) {
+          Map<String, String> sealed = new LinkedHashMap<>();
+          c.getHeaders().forEach( ( k, v ) -> sealed.put( k, SecureFiles.seal( v ) ) );
+          stored.add( new ApiConnection( c.getName(), c.getBaseUrl(), sealed ) );
         }
-        RepositoryFile root = repo.getFile( DatasetPaths.ROOT );
-        if ( root == null ) {
-          root = repo.createFolder( repo.getFile( "/etc" ).getId(), new RepositoryFile.Builder( "datasets" ).folder( true ).build(),
-            "Create the datasets folder" );
-        }
-        repo.createFile( root.getId(), new RepositoryFile.Builder( NAME ).build(), data, "Save the datasets' API connections" );
+        SecureFiles.write( repository.get(), NAME, MAPPER.writeValueAsBytes( stored ), "Change the datasets' API connections", LEGACY_PATH );
         return null;
       } );
     }

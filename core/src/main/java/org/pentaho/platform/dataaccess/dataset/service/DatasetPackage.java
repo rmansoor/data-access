@@ -90,6 +90,7 @@ public final class DatasetPackage {
         // Which remote file was last fetched is this server's business; the connection names stay (no secrets in them).
         if ( f.getRemote() != null ) {
           f.getRemote().setLastFile( null );
+          f.getRemote().setTransformationVersion( null );
         }
       }
     }

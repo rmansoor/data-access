@@ -26,6 +26,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 public final class ClaudeDescriptionModel implements DescriptionModel {
 
+  private static final org.apache.commons.logging.Log LOG = org.apache.commons.logging.LogFactory.getLog( ClaudeDescriptionModel.class );
+
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private final AnthropicClient client;
   private final String model;
@@ -54,6 +56,8 @@ public final class ClaudeDescriptionModel implements DescriptionModel {
       .fallbacksDefault()
       .build();
     StructuredMessage<Output> response = client.beta().messages().create( params );
+    // Which model answered: a server-side fallback may have routed the request to another one.
+    LOG.info( "Dataset descriptions answered by " + response.model().asString() + " (asked " + model + ")" );
     if ( response.stopReason().map( r -> r.equals( BetaStopReason.REFUSAL ) ).orElse( false ) ) {
       throw new IllegalStateException( "Claude declined to describe this dataset" );
     }

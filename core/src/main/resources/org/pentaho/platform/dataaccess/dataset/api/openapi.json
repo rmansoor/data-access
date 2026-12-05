@@ -93,7 +93,7 @@
         "tags": ["Datasets"],
         "operationId": "deleteDataset",
         "summary": "Delete a dataset",
-        "description": "The dataset goes to the repository trash and can be restored from there. When reports use what it published (CWBA-80), the repository is scanned for changes and the delete is refused with 409 `in-use`, each report in `problems`, unless `confirm=true`.",
+        "description": "The dataset goes to the repository trash and can be restored from there. When reports use what it published (CWBA-80), the repository is scanned for changes and the delete is refused with 409 `in-use`, each report in `problems`, unless `confirm=true`. That scan is time-boxed (5 s): when report files are left to read, the delete is refused with 409 `in-use` too (\"still being worked out\"), never treated as unused.",
         "parameters": [
           { "$ref": "#/components/parameters/IfMatch" },
           { "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false }, "description": "Delete even though reports use it." }
@@ -638,7 +638,7 @@
         "tags": ["Datasets"],
         "operationId": "getDatasetRunLog",
         "summary": "A transformation dataset's run log",
-        "description": "CWBA-78. The PDI log of one run of the dataset's transformation, as text; each refresh of such a dataset names its run log (`runLog`). The last 20 are kept.",
+        "description": "CWBA-78. The PDI log of one run of the dataset's transformation, as text; each refresh of such a dataset names its run log (`runLog`). The last 20 are kept. Only those who may change the dataset: a Kettle log can print parameter values and database URLs.",
         "responses": {
           "200": { "description": "The log", "content": { "text/plain": { "schema": { "type": "string" } } } },
           "403": { "$ref": "#/components/responses/Forbidden" },
@@ -756,6 +756,36 @@
         }
       }
     },
+    "/data-access/api/v2/settings/file-connections": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "Which VFS connections datasets may use",
+        "description": "Administrators. Every VFS connection on the server, whether datasets may use it, and the folder they're limited to: `[{name, type, allowed, root?}]`. A connection not allowed is refused (403) for listing and fetching.",
+        "responses": { "200": { "description": "The connections" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["Settings"],
+        "summary": "Choose the VFS connections datasets may use",
+        "description": "Administrators. `[{name, root?}]` replaces the list; `root` limits a connection to folders under it (no `..`). Kept in /etc/datasets/secure, administrator-only.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "root": { "type": "string" } }, "required": ["name"] } } } } },
+        "responses": { "200": { "description": "The connections, as GET answers" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
+    "/data-access/api/v2/settings/transformations": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "Where datasets' transformations come from",
+        "description": "Administrators. `{folder, allowCodeSteps}`. Only administrators choose a dataset's transformation, step and parameters; their save records the file's version. Each run checks that the file is in `folder`, that only administrators can write it (its permissions and the folders it inherits from), that it is the version saved, and, unless `allowCodeSteps`, that it has no step that runs code (Execute a process, User Defined Java Class or Expression, JavaScript, Script, SSH, XSLT, rules, or steps running other transformations or jobs). A refused run answers 403, and a refused scheduled reload is a failed refresh.",
+        "responses": { "200": { "description": "The settings" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["Settings"],
+        "summary": "Choose where datasets' transformations come from",
+        "description": "Administrators. `{folder, allowCodeSteps}`; the folder (default /public/datasets/transformations) must be writable by administrators only. Kept in /etc/datasets/secure.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "folder": { "type": "string" }, "allowCodeSteps": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "The settings" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
     "/data-access/api/v2/settings/api-connections": {
       "get": {
         "tags": ["Datasets"],
@@ -790,7 +820,7 @@
         "tags": ["Datasets"],
         "operationId": "getDatasetLineage",
         "summary": "What feeds the dataset and which reports use it",
-        "description": "CWBA-80. Upstream: the source (connection, tables or SQL, file and staging table), its scheduled reload and the wizard source it came from. Downstream: the .prpt, .prpti, .xanalyzer, .cda, .xdash and Studio (.xview, .xtable, .xboard) files that read the metadata domain or Mondrian catalog the dataset published, and dashboards showing one of those (`via`). From the lineage index, scanned nightly at 02:00 and before a delete; `refresh=true` scans for changed files first. Reports the caller can't open are counted in `hidden`, not named.",
+        "description": "CWBA-80. Upstream: the source (connection, tables or SQL, file and staging table), its scheduled reload and the wizard source it came from. Downstream: the .prpt, .prpti, .xanalyzer, .cda, .xdash and Studio (.xview, .xtable, .xboard) files that read the metadata domain or Mondrian catalog the dataset published, and dashboards showing one of those (`via`). From the lineage index, scanned nightly at 02:00 and before a delete; `refresh=true` scans for changed files first. Reports the caller can't open are counted in `hidden`, not named. Best-effort: report files are read for the names they use (decoding XML escapes, CDATA and either quote); a file over 50 MB is skipped and listed in the index's `skipped`, a zip is read for at most 10,000 entries.",
         "parameters": [{ "name": "refresh", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
         "responses": {
           "200": { "description": "The lineage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Lineage" } } } },

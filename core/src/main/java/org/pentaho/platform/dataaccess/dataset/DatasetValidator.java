@@ -218,6 +218,15 @@ public final class DatasetValidator {
     }
     if ( vfs && blank( r.getFolder() ) ) {
       run.add( "source.file.remote.folder", "is required: the bucket and prefix to look in" );
+    } else if ( vfs && org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( r.getFolder() ) ) {
+      run.add( "source.file.remote.folder", "may not contain .." );
+    }
+    if ( vfs && r.getPattern() != null ) {
+      try {
+        org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.glob( r.getPattern() );
+      } catch ( IllegalArgumentException e ) {
+        run.add( "source.file.remote.pattern", e.getMessage() );
+      }
     }
     if ( vfs && r.getPattern() != null && ( r.getPattern().contains( "/" ) || r.getPattern().contains( "\\" ) ) ) {
       run.add( "source.file.remote.pattern", "matches file names, without folders" );

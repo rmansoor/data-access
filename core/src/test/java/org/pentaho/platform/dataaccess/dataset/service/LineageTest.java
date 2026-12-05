@@ -73,9 +73,12 @@ public class LineageTest {
       changed.merge( path, 1L, Long::sum );
     }
 
+    final Map<String, Long> sizes = new TreeMap<>();
+
     @Override
     public List<File> list() {
-      return content.keySet().stream().map( p -> new File( p, changed.get( p ), null ) ).collect( Collectors.toList() );
+      return content.keySet().stream().map( p -> new File( p, changed.get( p ), null, sizes.getOrDefault( p, 0L ) ) )
+        .collect( Collectors.toList() );
     }
 
     @Override
@@ -299,5 +302,28 @@ public class LineageTest {
     // 2,500 PIRs + 1,250 views on Orders + 2,500 xview + the 1,250 dashboards showing an Orders view.
     assertEquals( 7_500, lineage.downstream( "orders.xmi", "Orders" ).size() );
     System.out.println( "Lineage: 10,000 files scanned in " + millis + " ms" );
+  }
+
+  @Test
+  public void aTimeBoxedScanLeavesWhatItDidntReadForTheNextOne() {
+    files.put( "/a/1.xanalyzer", "<report catalog=\"One\"/>" );
+    files.put( "/a/2.xanalyzer", "<report catalog=\"Two\"/>" );
+    LineageIndex partial = lineage.refresh( java.time.Duration.ofMillis( -1 ) );
+    assertEquals( 2, partial.getPending() );
+    assertEquals( 0, files.reads );
+    LineageIndex full = lineage.refresh();
+    assertEquals( 0, full.getPending() );
+    assertEquals( 2, full.getFiles().size() );
+  }
+
+  @Test
+  public void aReportTooLargeToReadIsSkippedAndNamed() {
+    files.put( "/a/huge.prpt", new byte[ 0 ] );
+    files.sizes.put( "/a/huge.prpt", Lineage.MAX_FILE_BYTES + 1 );
+    files.put( "/a/1.xanalyzer", "<report catalog=\"One\"/>" );
+    LineageIndex index = lineage.refresh();
+    assertEquals( List.of( "/a/huge.prpt" ), index.getSkipped() );
+    assertEquals( 1, files.reads );
+    assertEquals( "still named on the next scan", List.of( "/a/huge.prpt" ), lineage.refresh().getSkipped() );
   }
 }

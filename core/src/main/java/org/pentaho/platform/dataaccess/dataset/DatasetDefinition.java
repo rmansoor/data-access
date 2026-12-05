@@ -402,8 +402,8 @@ public class DatasetDefinition {
    * API connection. Credentials stay in those connections, never here. Each load fetches it first.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "transformation", "step", "parameters", "dataServiceConnection",
-    "onlyNew", "lastFile" } )
+  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "transformation", "step", "parameters", "transformationVersion",
+    "dataServiceConnection", "onlyNew", "lastFile" } )
   public static class RemoteSource {
     /** A PDI VFS connection's name. */
     private String connection;
@@ -426,6 +426,11 @@ public class DatasetDefinition {
      * staged or loaded: reports read the step's current rows through a data service on each query.
      */
     private String dataServiceConnection;
+    /**
+     * The transformation's version when an administrator last saved the dataset; set by the server. A run is refused
+     * when the file has changed since, so editing the file can't change what the server runs.
+     */
+    private String transformationVersion;
     /** Scheduled reloads load only when a newer file arrived since the last load (reload on arrival). */
     private boolean onlyNew;
     /** The file the last fetch read; set by the server. */
@@ -485,6 +490,14 @@ public class DatasetDefinition {
 
     public void setStep( String step ) {
       this.step = step;
+    }
+
+    public String getTransformationVersion() {
+      return transformationVersion;
+    }
+
+    public void setTransformationVersion( String transformationVersion ) {
+      this.transformationVersion = transformationVersion;
     }
 
     public java.util.Map<String, String> getParameters() {

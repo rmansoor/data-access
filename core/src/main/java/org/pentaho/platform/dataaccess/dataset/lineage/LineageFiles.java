@@ -33,11 +33,18 @@ public interface LineageFiles {
     public final long lastModified;
     /** Its title as people see it, when known. */
     public final String title;
+    /** Its size in bytes; 0 when not known. */
+    public final long size;
 
     public File( String path, long lastModified, String title ) {
+      this( path, lastModified, title, 0 );
+    }
+
+    public File( String path, long lastModified, String title, long size ) {
       this.path = path;
       this.lastModified = lastModified;
       this.title = title;
+      this.size = size;
     }
   }
 
@@ -79,7 +86,7 @@ public interface LineageFiles {
       RepositoryFile f = tree.getFile();
       if ( f != null && !f.isFolder() && ReportScanner.TYPES.contains( ReportScanner.type( f.getName() ) ) && !f.getPath().startsWith( "/etc/" ) ) {
         long changed = f.getLastModifiedDate() != null ? f.getLastModifiedDate().getTime() : f.getCreatedDate() != null ? f.getCreatedDate().getTime() : 0;
-        out.add( new File( f.getPath(), changed, f.getTitle() ) );
+        out.add( new File( f.getPath(), changed, f.getTitle(), f.getFileSize() ) );
       }
       if ( tree.getChildren() != null ) {
         tree.getChildren().forEach( c -> walk( c, out ) );
