@@ -93,7 +93,7 @@
         "tags": ["Datasets"],
         "operationId": "deleteDataset",
         "summary": "Delete a dataset",
-        "description": "The dataset goes to the repository trash and can be restored from there. When reports use what it published (CWBA-80), the repository is scanned for changes and the delete is refused with 409 `in-use`, each report in `problems`, unless `confirm=true`.",
+        "description": "The dataset goes to the repository trash and can be restored from there. When reports use what it published (CWBA-80), the repository is scanned for changes and the delete is refused with 409 `in-use`, each report in `problems`, unless `confirm=true`. That scan is time-boxed (5 s): when report files are left to read, the delete is refused with 409 `in-use` too (\"still being worked out\"), never treated as unused.",
         "parameters": [
           { "$ref": "#/components/parameters/IfMatch" },
           { "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false }, "description": "Delete even though reports use it." }
@@ -638,7 +638,7 @@
         "tags": ["Datasets"],
         "operationId": "getDatasetLineage",
         "summary": "What feeds the dataset and which reports use it",
-        "description": "CWBA-80. Upstream: the source (connection, tables or SQL, file and staging table), its scheduled reload and the wizard source it came from. Downstream: the .prpt, .prpti, .xanalyzer, .cda, .xdash and Studio (.xview, .xtable, .xboard) files that read the metadata domain or Mondrian catalog the dataset published, and dashboards showing one of those (`via`). From the lineage index, scanned nightly at 02:00 and before a delete; `refresh=true` scans for changed files first. Reports the caller can't open are counted in `hidden`, not named.",
+        "description": "CWBA-80. Upstream: the source (connection, tables or SQL, file and staging table), its scheduled reload and the wizard source it came from. Downstream: the .prpt, .prpti, .xanalyzer, .cda, .xdash and Studio (.xview, .xtable, .xboard) files that read the metadata domain or Mondrian catalog the dataset published, and dashboards showing one of those (`via`). From the lineage index, scanned nightly at 02:00 and before a delete; `refresh=true` scans for changed files first. Reports the caller can't open are counted in `hidden`, not named. Best-effort: report files are read for the names they use (decoding XML escapes, CDATA and either quote); a file over 50 MB is skipped and listed in the index's `skipped`, a zip is read for at most 10,000 entries.",
         "parameters": [{ "name": "refresh", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
         "responses": {
           "200": { "description": "The lineage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Lineage" } } } },

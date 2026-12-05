@@ -237,7 +237,13 @@ public class DatasetService {
     requireVersion( expectedVersion );
     DatasetDefinition d = writable( id ).getDefinition();
     if ( !confirmed && PublishedIds.published( d ) ) {
-      refreshLineageQuietly();
+      // Time-boxed: after a long downtime a big repository could make the delete time out. Unread files mean "not known
+      // yet", never "unused", so the delete waits for them (or is confirmed).
+      org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex scanned = refreshLineageQuietly( DELETE_SCAN_BUDGET );
+      if ( scanned != null && scanned.getPending() > 0 ) {
+        throw new DatasetApiException( Code.IN_USE, "", "Which reports use this dataset is still being worked out (" + scanned.getPending()
+          + " report files left to read). Try again in a minute, or confirm to delete it anyway.", List.of(), null );
+      }
       Downstream used = downstream( d );
       if ( !used.reports.isEmpty() || used.hidden > 0 ) {
         List<DatasetProblem> problems = new ArrayList<>();
@@ -441,11 +447,19 @@ public class DatasetService {
     return new Downstream( visible, hidden );
   }
 
+  /** How long a delete waits for the lineage scan of changed reports. */
+  static final java.time.Duration DELETE_SCAN_BUDGET = java.time.Duration.ofSeconds( 5 );
+
   private void refreshLineageQuietly() {
+    refreshLineageQuietly( null );
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex refreshLineageQuietly( java.time.Duration budget ) {
     try {
-      sources.lineage().refresh();
+      return sources.lineage().refresh( budget );
     } catch ( RuntimeException e ) {
       LOG.warn( "The lineage scan failed; what reports use is as of the last scan", e );
+      return null;
     }
   }
 
