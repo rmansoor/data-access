@@ -12,9 +12,13 @@
 
 package org.pentaho.platform.dataaccess.dataset.api;
 
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -22,7 +26,7 @@ import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
 
 import java.util.function.Supplier;
 
-/** What dataset authors need to know about connections: for now, the tables to pick from. */
+/** What dataset authors need to know about connections: a database's tables; the file connections and their folders. */
 @Path( "/data-access/api/v2/connections" )
 @Produces( MediaType.APPLICATION_JSON )
 public class ConnectionsResource {
@@ -38,5 +42,66 @@ public class ConnectionsResource {
   @Path( "{name}/tables" )
   public Response tables( @PathParam( "name" ) String name ) {
     return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().connectionTables( name ) ) ).build() );
+  }
+
+  /** PDI's VFS connections (CWBA-77): {@code {"connections": [{name, type}]}}; their settings stay in PDI. */
+  @GET
+  @Path( "files" )
+  public Response fileConnections() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      java.util.Map.of( "connections", service.get().fileConnections() ) ) ).build() );
+  }
+
+  /**
+   * The files in a folder of a VFS connection matching a pattern, newest first: {@code {"files": [{name, modified,
+   * size}]}}. The first is the one a remote file dataset reads.
+   */
+  @GET
+  @Path( "files/{name}" )
+  public Response files( @PathParam( "name" ) String name, @QueryParam( "folder" ) String folder, @QueryParam( "pattern" ) String pattern ) {
+    return DatasetsResource.respond( () -> {
+      java.util.List<java.util.Map<String, Object>> files = new java.util.ArrayList<>();
+      for ( org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found f : service.get().remoteFiles( name, folder == null ? "" : folder,
+        pattern ) ) {
+        files.add( java.util.Map.of( "name", f.name, "modified", f.modified.toString(), "size", f.size ) );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( java.util.Map.of( "files", files ) ) ).build();
+    } );
+  }
+
+  /** The connection types this server can create: {@code {"types": [{name: key, type: label}]}}. */
+  @GET
+  @Path( "file-types" )
+  public Response fileConnectionTypes() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      java.util.Map.of( "types", service.get().fileConnectionTypes() ) ) ).build() );
+  }
+
+  /**
+   * Administrators: creates or replaces a VFS connection, {@code {"type": "s3", "properties": {endpoint, accessKey,
+   * secretKey, pathStyleAccess, …}}}, tested first unless {@code test=false}. Answers 204; settings are never returned.
+   */
+  @PUT
+  @Path( "files/{name}" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response saveFileConnection( @PathParam( "name" ) String name, @QueryParam( "test" ) @jakarta.ws.rs.DefaultValue( "true" ) boolean test,
+                                      String body ) {
+    return DatasetsResource.respond( () -> {
+      com.fasterxml.jackson.databind.JsonNode req = DatasetsResource.MAPPER.readTree( body == null || body.isBlank() ? "{}" : body );
+      java.util.Map<String, String> props = new java.util.LinkedHashMap<>();
+      req.path( "properties" ).fields().forEachRemaining( e -> props.put( e.getKey(), e.getValue().isNull() ? null : e.getValue().asText() ) );
+      service.get().saveFileConnection( req.path( "type" ).asText( null ), name, props, test );
+      return Response.noContent().build();
+    } );
+  }
+
+  /** Administrators: deletes a VFS connection. */
+  @DELETE
+  @Path( "files/{name}" )
+  public Response deleteFileConnection( @PathParam( "name" ) String name ) {
+    return DatasetsResource.respond( () -> {
+      service.get().deleteFileConnection( name );
+      return Response.noContent().build();
+    } );
   }
 }

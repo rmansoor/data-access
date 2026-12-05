@@ -155,8 +155,18 @@ public final class DatasetValidator {
     if ( f.getFormat() == null ) {
       run.add( "source.file.format", "is required" );
     }
-    if ( blank( f.getPath() ) ) {
+    if ( blank( f.getPath() ) && f.getRemote() == null ) {
       run.add( "source.file.path", "is required" );
+    }
+    if ( f.getRemote() != null ) {
+      remote( f.getRemote(), run );
+    }
+    if ( f.getFormat() == DatasetDefinition.FileFormat.JSON && f.getJsonPath() != null ) {
+      try {
+        org.pentaho.platform.dataaccess.dataset.source.JsonRows.check( f.getJsonPath() );
+      } catch ( IllegalArgumentException e ) {
+        run.add( "source.file.jsonPath", e.getMessage() );
+      }
     }
     if ( f.getEncoding() != null ) {
       try {
@@ -172,6 +182,37 @@ public final class DatasetValidator {
     }
     if ( f.getEnclosure() != null && f.getEnclosure().length() > 1 ) {
       run.add( "source.file.enclosure", "must be a single character or empty" );
+    }
+  }
+
+  /** A remote file (CWBA-77): a VFS connection and folder, or an API connection and a path under it; never both. */
+  private static void remote( DatasetDefinition.RemoteSource r, Run run ) {
+    boolean vfs = !blank( r.getConnection() );
+    boolean api = !blank( r.getApiConnection() );
+    if ( vfs == api ) {
+      run.add( "source.file.remote", "needs either a file connection or an API connection" );
+      return;
+    }
+    if ( vfs && blank( r.getFolder() ) ) {
+      run.add( "source.file.remote.folder", "is required: the bucket and prefix to look in" );
+    } else if ( vfs && org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( r.getFolder() ) ) {
+      run.add( "source.file.remote.folder", "may not contain .." );
+    }
+    if ( vfs && r.getPattern() != null ) {
+      try {
+        org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.glob( r.getPattern() );
+      } catch ( IllegalArgumentException e ) {
+        run.add( "source.file.remote.pattern", e.getMessage() );
+      }
+    }
+    if ( vfs && r.getPattern() != null && ( r.getPattern().contains( "/" ) || r.getPattern().contains( "\\" ) ) ) {
+      run.add( "source.file.remote.pattern", "matches file names, without folders" );
+    }
+    if ( api && ( blank( r.getUrl() ) || r.getUrl().contains( "://" ) || r.getUrl().startsWith( "//" ) ) ) {
+      run.add( "source.file.remote.url", "must be a path under the API connection's address, such as /v1/orders" );
+    }
+    if ( vfs && r.getUrl() != null || api && ( r.getFolder() != null || r.getPattern() != null ) ) {
+      run.add( "source.file.remote", "mixes a file connection's folder with an API connection's path" );
     }
   }
 

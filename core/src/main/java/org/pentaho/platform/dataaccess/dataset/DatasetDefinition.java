@@ -175,7 +175,7 @@ public class DatasetDefinition {
 
   public enum SourceType { TABLES, SQL, FILE }
 
-  public enum FileFormat { CSV, XLSX, PARQUET }
+  public enum FileFormat { CSV, XLSX, PARQUET, JSON }
 
   /** Where the rows come from: database tables, a SQL query, or a file staged into a table. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
@@ -253,10 +253,17 @@ public class DatasetDefinition {
 
   /** A file the dataset was loaded from, and how to read it. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "format", "path", "originalName", "encoding", "delimiter", "enclosure", "headerRow", "sheet",
-    "startRow", "appended", "stagingTable", "stagedColumns" } )
+  @JsonPropertyOrder( { "format", "remote", "path", "originalName", "encoding", "delimiter", "enclosure", "headerRow", "sheet",
+    "startRow", "jsonPath", "appended", "stagingTable", "stagedColumns" } )
   public static class FileSource {
     private FileFormat format;
+    /** Where the file comes from when it isn't uploaded: cloud storage or a REST endpoint (CWBA-77). */
+    private RemoteSource remote;
+    /**
+     * JSON: where the rows are, such as {@code data.items[*]} or {@code orders[*].lines[*]} (a row per line, with its
+     * order's fields as {@code orders.<field>}); the whole document (an array, or one object) when not set.
+     */
+    private String jsonPath;
     /** Repository or staging path of the uploaded file. */
     private String path;
     /** The file's name on the uploader's computer, for display; set by the server on upload. */
@@ -278,6 +285,22 @@ public class DatasetDefinition {
 
     public FileFormat getFormat() {
       return format;
+    }
+
+    public RemoteSource getRemote() {
+      return remote;
+    }
+
+    public void setRemote( RemoteSource remote ) {
+      this.remote = remote;
+    }
+
+    public String getJsonPath() {
+      return jsonPath;
+    }
+
+    public void setJsonPath( String jsonPath ) {
+      this.jsonPath = jsonPath;
     }
 
     public void setFormat( FileFormat format ) {
@@ -370,6 +393,138 @@ public class DatasetDefinition {
 
     public void setAppended( List<AppendedFile> appended ) {
       this.appended = appended == null ? new ArrayList<>() : appended;
+    }
+  }
+
+  /**
+   * Where a file dataset's file comes from when it isn't uploaded (CWBA-77): the newest file matching {@code pattern} in
+   * {@code folder} of a PDI VFS connection (S3, Azure, Google Cloud Storage…), or what {@code url} answers on a named
+   * API connection. Credentials stay in those connections, never here. Each load fetches it first.
+   */
+  @JsonInclude( JsonInclude.Include.NON_DEFAULT )
+  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "onlyNew", "lastFile" } )
+  public static class RemoteSource {
+    /** A PDI VFS connection's name. */
+    private String connection;
+    /** Under the connection: a bucket and prefix, such as {@code sales/daily}. */
+    private String folder;
+    /** File names to consider, such as {@code orders-*.csv}; any when not set. The newest by modification time is read. */
+    private String pattern;
+    /** A named API connection (its base URL and headers, kept by administrators). */
+    private String apiConnection;
+    /** Under the API connection's base URL: the path and query to GET, such as {@code /v1/orders?status=open}. */
+    private String url;
+    /** Scheduled reloads load only when a newer file arrived since the last load (reload on arrival). */
+    private boolean onlyNew;
+    /** The file the last fetch read; set by the server. */
+    private RemoteFile lastFile;
+
+    public String getConnection() {
+      return connection;
+    }
+
+    public void setConnection( String connection ) {
+      this.connection = connection;
+    }
+
+    public String getFolder() {
+      return folder;
+    }
+
+    public void setFolder( String folder ) {
+      this.folder = folder;
+    }
+
+    public String getPattern() {
+      return pattern;
+    }
+
+    public void setPattern( String pattern ) {
+      this.pattern = pattern;
+    }
+
+    public String getApiConnection() {
+      return apiConnection;
+    }
+
+    public void setApiConnection( String apiConnection ) {
+      this.apiConnection = apiConnection;
+    }
+
+    public String getUrl() {
+      return url;
+    }
+
+    public void setUrl( String url ) {
+      this.url = url;
+    }
+
+    public boolean isOnlyNew() {
+      return onlyNew;
+    }
+
+    public void setOnlyNew( boolean onlyNew ) {
+      this.onlyNew = onlyNew;
+    }
+
+    public RemoteFile getLastFile() {
+      return lastFile;
+    }
+
+    public void setLastFile( RemoteFile lastFile ) {
+      this.lastFile = lastFile;
+    }
+  }
+
+  /** A remote file as last fetched: its name, when it last changed, its size. */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "name", "modified", "size", "fetchedAt" } )
+  public static class RemoteFile {
+    private String name;
+    private String modified;
+    private Long size;
+    private String fetchedAt;
+
+    public RemoteFile() {
+    }
+
+    public RemoteFile( String name, String modified, Long size, String fetchedAt ) {
+      this.name = name;
+      this.modified = modified;
+      this.size = size;
+      this.fetchedAt = fetchedAt;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    public void setName( String name ) {
+      this.name = name;
+    }
+
+    public String getModified() {
+      return modified;
+    }
+
+    public void setModified( String modified ) {
+      this.modified = modified;
+    }
+
+    public Long getSize() {
+      return size;
+    }
+
+    public void setSize( Long size ) {
+      this.size = size;
+    }
+
+    public String getFetchedAt() {
+      return fetchedAt;
+    }
+
+    public void setFetchedAt( String fetchedAt ) {
+      this.fetchedAt = fetchedAt;
     }
   }
 
