@@ -71,6 +71,11 @@ public class LiveTransformationTest {
   private DatasetService service;
   private InMemoryModelPublisher publisher;
   private final DatasetJson json = new DatasetJson();
+  private boolean admin = true;
+  private final java.util.Map<String, byte[]> repo = new java.util.HashMap<>();
+  private final java.util.Map<String, String> stamps = new java.util.HashMap<>();
+  private final org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.InMemory policy =
+    new org.pentaho.platform.dataaccess.dataset.source.TransformationSettings.InMemory( "/public/etl", false );
 
   private static byte[] ktr( String name ) throws IOException {
     try ( InputStream in = LiveTransformationTest.class.getResourceAsStream( name ) ) {
@@ -93,7 +98,8 @@ public class LiveTransformationTest {
     StagingConfig config = new StagingConfig( new StagingSettings.InMemoryStore(), () -> "Staging", () -> null );
     AtomicLong clock = new AtomicLong( 1_800_000_000_000L );
     CsvStager stager = new CsvStager( csv, connections, config::connection, config::schema, 1_000_000, clock::incrementAndGet );
-    Map<String, byte[]> repo = Map.of( "/public/etl/orders.ktr", ktr( "orders.ktr" ) );
+    repo.put( "/public/etl/orders.ktr", ktr( "orders.ktr" ) );
+    stamps.put( "/public/etl/orders.ktr", "v1" );
     publisher = new InMemoryModelPublisher();
     SourceAdapters sources = new SourceAdapters( List.of( csv, new SqlSourceAdapter( connections, SourceLimits.standard() ) ), stager, files )
       .withStaging( config, connections ).withPublisher( publisher ).withTransformations( new TransformationRunner.Kettle(), path -> {
@@ -102,6 +108,16 @@ public class LiveTransformationTest {
           throw new IOException( "No transformation you can open is at " + path );
         }
         return b;
+      } ).withTransformationPolicy( policy, new org.pentaho.platform.dataaccess.dataset.source.TransformationFiles() {
+        @Override
+        public String stamp( String path ) {
+          return stamps.get( path );
+        }
+
+        @Override
+        public String writableByOthers( String path ) {
+          return null;
+        }
       } );
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
@@ -112,6 +128,11 @@ public class LiveTransformationTest {
       @Override
       public boolean canManage() {
         return true;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return admin;
       }
     }, () -> "suzy", new InMemoryDatasetSharing( () -> "suzy", List::of ), sources );
   }
@@ -241,6 +262,45 @@ public class LiveTransformationTest {
   private boolean exists( String table ) throws Exception {
     try ( ResultSet rs = db.getMetaData().getTables( null, null, table, null ) ) {
       return rs.next();
+    }
+  }
+
+  @Test
+  public void onlyAdministratorsTakeADatasetLiveOrChangeItsConnection() {
+    DatasetDefinition staged = live( "" );
+    staged.getSource().getFile().getRemote().setDataServiceConnection( null );
+    StoredDataset s = service.create( staged );
+    admin = false;
+    DatasetDefinition goLive = json.read( json.write( s.getDefinition() ) );
+    goLive.getSource().getFile().getRemote().setDataServiceConnection( DS );
+    try {
+      service.update( "orders", goLive, s.getVersion() );
+      fail( "a non-administrator made every report query run a transformation" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  @Test
+  public void aLiveTransformationIsCheckedBeforeEachQueryThisServerSends() throws Exception {
+    StoredDataset s = service.create( live( "" ) );
+    stamps.put( "/public/etl/orders.ktr", "v2" );
+    for ( Runnable r : List.<Runnable>of( () -> service.sample( "orders", 10, null ), () -> service.publish( "orders", s.getVersion() ) ) ) {
+      try {
+        r.run();
+        fail( "queried a transformation changed since an administrator saved the dataset" );
+      } catch ( DatasetApiException e ) {
+        assertTrue( e.getMessage(), e.getMessage().contains( "changed since" ) );
+      }
+    }
+    stamps.put( "/public/etl/orders.ktr", "v1" );
+    repo.put( "/public/etl/orders.ktr", new String( ktr( "orders.ktr" ), StandardCharsets.UTF_8 ).replace( "<type>Dummy</type>",
+      "<type>UserDefinedJavaClass</type>" ).getBytes( StandardCharsets.UTF_8 ) );
+    try {
+      service.publish( "orders", s.getVersion() );
+      fail( "published a live model over a transformation that runs Java" );
+    } catch ( DatasetApiException e ) {
+      assertTrue( e.getMessage(), e.getMessage().contains( "UserDefinedJavaClass" ) );
     }
   }
 }

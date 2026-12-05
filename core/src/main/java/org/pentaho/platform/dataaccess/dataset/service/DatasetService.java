@@ -372,6 +372,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
         "The dataset can't be published: " + problems.get( 0 ), problems, null );
     }
+    requireLiveRunnable( d );
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
     if ( connection == null || connection.trim().isEmpty() ) {
@@ -484,7 +485,30 @@ public class DatasetService {
   static boolean sameRun( DatasetDefinition.RemoteSource a, DatasetDefinition.RemoteSource b ) {
     return java.util.Objects.equals( a.getTransformation() == null ? null : a.getTransformation().trim(),
       b.getTransformation() == null ? null : b.getTransformation().trim() )
-      && java.util.Objects.equals( a.getStep(), b.getStep() ) && java.util.Objects.equals( a.getParameters(), b.getParameters() );
+      && java.util.Objects.equals( a.getStep(), b.getStep() ) && java.util.Objects.equals( a.getParameters(), b.getParameters() )
+      && java.util.Objects.equals( blankToNull( a.getDataServiceConnection() ), blankToNull( b.getDataServiceConnection() ) );
+  }
+
+  private static String blankToNull( String s ) {
+    return s == null || s.isBlank() ? null : s.trim();
+  }
+
+  /**
+   * A live dataset's transformation runs in the server for every query through its data service (CWBA-197): before
+   * this server sends one (sample, profile, preview, publish), the same checks as a staged run. After publishing,
+   * report queries run the file as it is then; the trust boundary is the administrator-only folder.
+   */
+  private void requireLiveRunnable( DatasetDefinition d ) {
+    if ( !DataServices.isLive( d.getSource() ) ) {
+      return;
+    }
+    DatasetDefinition.RemoteSource r = d.getSource().getFile().getRemote();
+    requireTrustedTransformation( r );
+    try {
+      requireNoCodeSteps( r.getTransformation().trim(), sources.repositoryFiles().read( r.getTransformation().trim() ) );
+    } catch ( java.io.IOException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.transformation", e.getMessage(), null, e );
+    }
   }
 
   /**
@@ -1255,6 +1279,7 @@ public class DatasetService {
         java.util.Map<String, DatasetDefinition.Column> bySource = new java.util.HashMap<>();
         d.getColumns().forEach( c -> bySource.put( ( c.getTable() == null ? "" : c.getTable() ) + "\u0000"
           + ( c.getSourceName() == null ? c.getName() : c.getSourceName() ), c ) );
+        requireLiveRunnable( d );
         for ( String table : tables ) {
           for ( org.pentaho.platform.dataaccess.dataset.source.ColumnProfiler.ColumnProfile p
             : sources.forSource( DataServices.readable( d.getSource() ) ).profile( DataServices.readable( d.getSource() ), 1000, table ).getColumns() ) {
@@ -1883,6 +1908,7 @@ public class DatasetService {
         null, null );
     }
     requireReadableSource( d );
+    requireLiveRunnable( d );
     Source read = DataServices.readable( d.getSource() );
     return sources.forSource( read ).sample( read, n, table );
   }
@@ -1910,6 +1936,11 @@ public class DatasetService {
       if ( d.getLegacy() == null ) {
         d.setLegacy( stored.getLegacy() );
       }
+      if ( DataServices.isLive( d.getSource() ) || DataServices.isLive( stored.getSource() ) ) {
+        // A live draft runs its transformation: only what an administrator approved, through the server-set connection.
+        keepServerFields( d, stored );
+        guardTransformation( d, stored );
+      }
     } else {
       d = json.read( json.write( readable( id ).getDefinition() ) );
     }
@@ -1918,6 +1949,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
         "The dataset can't be previewed: " + problems.get( 0 ), problems, null );
     }
+    requireLiveRunnable( d );
     String connection = d.getSource().getConnection();
     if ( connection == null || connection.trim().isEmpty() ) {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
@@ -1962,6 +1994,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "limit must be between 1 and " + MAX_PROFILE_ROWS, null, null );
     }
     requireReadableSource( d );
+    requireLiveRunnable( d );
     Source read = DataServices.readable( d.getSource() );
     return sources.forSource( read ).profile( read, n, table );
   }

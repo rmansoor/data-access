@@ -23,6 +23,11 @@ import java.util.Locale;
  * A transformation queried live (CWBA-197) through PDI Data Services: its step is a transient data service, one PDI
  * builds from the transformation when queried, so nothing has to be saved in the transformation or the repository.
  * Its name is the table SQL selects from through a Data Services (thin JDBC) connection.
+ * <p>
+ * Every report query on a live dataset runs the transformation in the server (a dashboard with 8 widgets runs it 8
+ * times at once), and PDI Data Services has no per-service concurrency limit this plugin could set: live mode is for
+ * small, fast transformations; anything heavier is staged. Who may choose one, and which file versions run, are as
+ * for staged runs (DatasetService.requireLiveRunnable).
  */
 public final class DataServices {
 
