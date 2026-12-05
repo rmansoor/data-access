@@ -16,16 +16,12 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
-import org.pentaho.platform.api.repository2.unified.RepositoryFile;
-import org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData;
 import org.pentaho.platform.dataaccess.dataset.DatasetPaths;
+import org.pentaho.platform.dataaccess.dataset.SecureFiles;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
 
-import java.io.ByteArrayInputStream;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Callable;
 import java.util.function.Supplier;
 
@@ -157,9 +153,14 @@ public class AssistantSettings {
     }
   }
 
-  /** In the repository at {@code /etc/datasets/assistant.json}, written and read as the system. */
+  /**
+   * In the repository at {@code /etc/datasets/secure/assistant.json} (administrator-only, checked before use; see
+   * {@link SecureFiles}), the API key encrypted; written and read as the system. One saved at the old path,
+   * {@code /etc/datasets/assistant.json}, is read until the next save moves it.
+   */
   public static final class InRepository implements Store {
-    static final String PATH = DatasetPaths.ROOT + "/assistant.json";
+    static final String NAME = "assistant.json";
+    static final String LEGACY_PATH = DatasetPaths.ROOT + "/assistant.json";
     private final Supplier<IUnifiedRepository> repository;
 
     public InRepository() {
@@ -173,35 +174,28 @@ public class AssistantSettings {
     @Override
     public AssistantSettings get() {
       return asSystem( () -> {
-        IUnifiedRepository repo = repository.get();
-        RepositoryFile file = repo.getFile( PATH );
-        if ( file == null ) {
+        String json;
+        try {
+          json = SecureFiles.read( repository.get(), NAME, LEGACY_PATH );
+        } catch ( IllegalStateException untrusted ) {
+          return new AssistantSettings(); // off, with no key, until an administrator saves the settings again
+        }
+        if ( json == null ) {
           return new AssistantSettings();
         }
-        try ( InputStream in = repo.getDataForRead( file.getId(), SimpleRepositoryFileData.class ).getInputStream() ) {
-          return MAPPER.readValue( in, AssistantSettings.class );
-        }
+        AssistantSettings s = MAPPER.readValue( json, AssistantSettings.class );
+        s.setApiKey( SecureFiles.unseal( s.getApiKey() ) );
+        return s;
       } );
     }
 
     @Override
     public void set( AssistantSettings settings ) {
       asSystem( () -> {
-        IUnifiedRepository repo = repository.get();
-        SimpleRepositoryFileData data = new SimpleRepositoryFileData( new ByteArrayInputStream( MAPPER.writeValueAsBytes( settings ) ),
-          StandardCharsets.UTF_8.name(), "application/json" );
-        RepositoryFile file = repo.getFile( PATH );
-        if ( file != null ) {
-          repo.updateFile( file, data, "Change the modeling assistant's settings" );
-          return null;
-        }
-        RepositoryFile root = repo.getFile( DatasetPaths.ROOT );
-        if ( root == null ) {
-          root = repo.createFolder( repo.getFile( "/etc" ).getId(), new RepositoryFile.Builder( "datasets" ).folder( true ).build(),
-            "Create the datasets folder" );
-        }
-        repo.createFile( root.getId(), new RepositoryFile.Builder( "assistant.json" ).build(), data,
-          "Save the modeling assistant's settings" );
+        AssistantSettings stored = copy( settings );
+        stored.setApiKey( SecureFiles.seal( settings.getApiKey() ) );
+        SecureFiles.write( repository.get(), NAME, MAPPER.writeValueAsBytes( stored ), "Change the modeling assistant's settings",
+          LEGACY_PATH );
         return null;
       } );
     }
