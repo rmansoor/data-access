@@ -150,6 +150,8 @@ public class CsvSourceAdapter implements SourceAdapter {
     final int startRow;
     /** A Parquet file: read through {@link ParquetRows}, its column types from its schema. */
     final List<ColumnType> parquetTypes;
+    /** A JSON file: read through {@link JsonRows}, its rows where this path says (CWBA-77); null for other files. */
+    final String jsonPath;
 
     CsvFile( Path path, String encoding, String delimiter, String enclosure, int header, int detectLines ) {
       this( path, encoding, delimiter, enclosure, header, detectLines, false, null, 1, null );
@@ -157,6 +159,11 @@ public class CsvSourceAdapter implements SourceAdapter {
 
     CsvFile( Path path, String encoding, String delimiter, String enclosure, int header, int detectLines, boolean workbook,
              String sheet, int startRow, List<ColumnType> parquetTypes ) {
+      this( path, encoding, delimiter, enclosure, header, detectLines, workbook, sheet, startRow, parquetTypes, null );
+    }
+
+    CsvFile( Path path, String encoding, String delimiter, String enclosure, int header, int detectLines, boolean workbook,
+             String sheet, int startRow, List<ColumnType> parquetTypes, String jsonPath ) {
       this.path = path;
       this.encoding = encoding;
       this.delimiter = delimiter;
@@ -167,6 +174,7 @@ public class CsvSourceAdapter implements SourceAdapter {
       this.sheet = sheet;
       this.startRow = startRow;
       this.parquetTypes = parquetTypes;
+      this.jsonPath = jsonPath;
     }
   }
 
@@ -222,6 +230,16 @@ public class CsvSourceAdapter implements SourceAdapter {
       }
       return new CsvFile( path, null, null, null, header, Math.max( limits.getTypeDetectionRows(), header + 1 ), true, sheet,
         Math.max( 1, f.getStartRow() ), null );
+    }
+    if ( f.getFormat() == FileFormat.JSON ) {
+      try {
+        JsonRows.parse( f.getJsonPath() );
+      } catch ( IllegalArgumentException e ) {
+        throw JdbcSourceSupport.invalid( FILE + ".jsonPath", e.getMessage() );
+      }
+      // The column names come first, from every record's fields.
+      return new CsvFile( path, null, null, null, 1, limits.getTypeDetectionRows() + 1, false, null, 1, null,
+        f.getJsonPath() == null ? "" : f.getJsonPath() );
     }
     if ( f.getFormat() == FileFormat.PARQUET ) {
       try {
@@ -408,6 +426,10 @@ public class CsvSourceAdapter implements SourceAdapter {
     }
     if ( f.parquetTypes != null ) {
       ParquetRows.each( f.path, handler );
+      return;
+    }
+    if ( f.jsonPath != null ) {
+      JsonRows.each( f.path, f.jsonPath, handler );
       return;
     }
     int fileType = new CsvInspector().determineFileFormat( firstLine( f.path, f.encoding ) );

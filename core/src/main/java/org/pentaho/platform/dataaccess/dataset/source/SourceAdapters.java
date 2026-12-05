@@ -73,6 +73,18 @@ public final class SourceAdapters {
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
     adapters.versions = new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InRepository();
     adapters.assistant = new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InRepository();
+    adapters.lineage = new org.pentaho.platform.dataaccess.dataset.lineage.Lineage(
+      new org.pentaho.platform.dataaccess.dataset.lineage.LineageFiles.InRepository(),
+      new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InRepository() );
+    adapters.lineage.scanNightly( java.time.LocalTime.of( 2, 0 ) );
+    adapters.remote = new RemoteFiles.Vfs();
+    adapters.apiConnections = new ApiConnections.InRepository();
+    adapters.transformations = new TransformationRunner.Kettle();
+    adapters.runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InRepository();
+    adapters.repositoryFiles = SourceAdapters::readRepositoryFile;
+    adapters.transformationSettings = new TransformationSettings.InRepository();
+    adapters.transformationFiles = new TransformationFiles.InRepository();
+    adapters.fileAccess = new FileConnectionAccess.InRepository();
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -158,6 +170,173 @@ public final class SourceAdapters {
   private org.pentaho.platform.dataaccess.dataset.model.ModelPublisher publisher;
   private org.pentaho.platform.dataaccess.dataset.service.RefreshHistory history =
     new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InMemory();
+
+  private org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage = new org.pentaho.platform.dataaccess.dataset.lineage.Lineage(
+    new org.pentaho.platform.dataaccess.dataset.lineage.LineageFiles() {
+      @Override
+      public java.util.List<File> list() {
+        return java.util.List.of();
+      }
+
+      @Override
+      public byte[] read( String path ) {
+        return new byte[ 0 ];
+      }
+
+      @Override
+      public boolean visible( String path ) {
+        return true;
+      }
+    }, new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InMemory() );
+
+  private RemoteFiles remote = new RemoteFiles() {
+    @Override
+    public java.util.List<Connection> connections() {
+      return java.util.List.of();
+    }
+
+    @Override
+    public java.util.List<Found> list( String connection, String folder, String pattern ) throws java.io.IOException {
+      throw new java.io.IOException( "No file connections on this server" );
+    }
+
+    @Override
+    public java.io.InputStream open( String connection, String folder, String name ) throws java.io.IOException {
+      throw new java.io.IOException( "No file connections on this server" );
+    }
+  };
+  private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
+  private FileConnectionAccess.Store fileAccess = new FileConnectionAccess.InMemory();
+
+  /** Which VFS connections datasets may use, and under which folders (chosen by administrators). */
+  public FileConnectionAccess.Store fileAccess() {
+    return fileAccess;
+  }
+
+  public SourceAdapters withFileAccess( FileConnectionAccess.Store fileAccess ) {
+    this.fileAccess = fileAccess;
+    return this;
+  }
+
+  private TransformationRunner transformations = new TransformationRunner.Kettle();
+  private org.pentaho.platform.dataaccess.dataset.service.RunLogs runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InMemory();
+  /** A repository file's bytes as the caller may read it; refused (IOException) otherwise. */
+  private RepositoryReader repositoryFiles = path -> {
+    throw new java.io.IOException( "No repository" );
+  };
+
+  /** Reads a repository file, as the caller. */
+  @FunctionalInterface
+  public interface RepositoryReader {
+    byte[] read( String path ) throws java.io.IOException;
+  }
+
+  /** Runs PDI transformations (CWBA-78). */
+  public TransformationRunner transformations() {
+    return transformations;
+  }
+
+  public org.pentaho.platform.dataaccess.dataset.service.RunLogs runLogs() {
+    return runLogs;
+  }
+
+  public RepositoryReader repositoryFiles() {
+    return repositoryFiles;
+  }
+
+  public SourceAdapters withTransformations( TransformationRunner transformations, RepositoryReader files ) {
+    this.transformations = transformations;
+    this.repositoryFiles = files;
+    return this;
+  }
+
+  private TransformationSettings.Store transformationSettings = new TransformationSettings.InMemory();
+  /** Without a repository nothing is trusted: a run is refused. */
+  private TransformationFiles transformationFiles = new TransformationFiles() {
+    @Override
+    public String stamp( String path ) {
+      return null;
+    }
+
+    @Override
+    public String writableByOthers( String path ) {
+      return "no repository to check " + path + " in";
+    }
+  };
+
+  /** Where datasets' transformations may come from, and whether code steps are allowed (administrators). */
+  public TransformationSettings.Store transformationSettings() {
+    return transformationSettings;
+  }
+
+  /** Transformation files' versions and who may write them, as the system sees them. */
+  public TransformationFiles transformationFiles() {
+    return transformationFiles;
+  }
+
+  public SourceAdapters withTransformationPolicy( TransformationSettings.Store settings, TransformationFiles files ) {
+    this.transformationSettings = settings;
+    this.transformationFiles = files;
+    return this;
+  }
+
+  private static byte[] readRepositoryFile( String path ) throws java.io.IOException {
+    org.pentaho.platform.api.repository2.unified.IUnifiedRepository repo =
+      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.repository2.unified.IUnifiedRepository.class );
+    org.pentaho.platform.api.repository2.unified.RepositoryFile f = repo.getFile( path );
+    if ( f == null || f.isFolder() ) {
+      throw new java.io.IOException( "No transformation you can open is at " + path );
+    }
+    // A transformation is kept as repository nodes, not bytes: PDI's converter for its extension gives its XML back.
+    String name = f.getName();
+    String ext = name.contains( "." ) ? name.substring( name.lastIndexOf( '.' ) + 1 ).toLowerCase( java.util.Locale.ROOT ) : "";
+    org.pentaho.platform.api.repository2.unified.IRepositoryContentConverterHandler handler =
+      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.repository2.unified.IRepositoryContentConverterHandler.class );
+    org.pentaho.platform.api.repository2.unified.Converter converter = handler == null ? null : handler.getConverter( ext );
+    if ( converter != null ) {
+      try ( java.io.InputStream in = converter.convert( f.getId() ) ) {
+        if ( in != null ) {
+          return in.readAllBytes();
+        }
+      } catch ( RuntimeException e ) {
+        throw new java.io.IOException( "The transformation at " + path + " couldn't be read: " + e.getMessage(), e );
+      }
+    }
+    try ( java.io.InputStream in = repo.getDataForRead( f.getId(),
+      org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData.class ).getInputStream() ) {
+      return in.readAllBytes();
+    }
+  }
+
+  /** Cloud storage through PDI's VFS connections (CWBA-77); none unless set (the platform's are PDI's). */
+  public RemoteFiles remote() {
+    return remote;
+  }
+
+  public SourceAdapters withRemote( RemoteFiles remote ) {
+    this.remote = remote;
+    return this;
+  }
+
+  /** The administrators' named API connections, for REST sources (CWBA-77). */
+  public ApiConnections.Store apiConnections() {
+    return apiConnections;
+  }
+
+  public SourceAdapters withApiConnections( ApiConnections.Store apiConnections ) {
+    this.apiConnections = apiConnections;
+    return this;
+  }
+
+  /** Which reports use what datasets publish (CWBA-80); none known unless set (the platform scans its repository). */
+  public org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage() {
+    return lineage;
+  }
+
+  public SourceAdapters withLineage( org.pentaho.platform.dataaccess.dataset.lineage.Lineage lineage ) {
+    this.lineage = lineage;
+    return this;
+  }
 
   private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant =
     new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InMemory();
