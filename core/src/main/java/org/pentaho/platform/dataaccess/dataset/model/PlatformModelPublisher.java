@@ -71,7 +71,12 @@ public class PlatformModelPublisher implements ModelPublisher {
     meta.setAccessType( DatabaseMeta.TYPE_ACCESS_JNDI );
     meta.setDBName( connection );
     meta.setName( connection );
-    meta.setDatabaseType( dialect( product ) );
+    try {
+      meta.setDatabaseType( dialect( product ) );
+    } catch ( RuntimeException e ) {
+      // A database Kettle has no type for: generic SQL, every field quoted.
+      meta.setDatabaseType( "GENERIC" );
+    }
     meta.setQuoteAllFields( true );
     return ThinModelConverter.convertFromLegacy( meta );
   }
@@ -84,6 +89,8 @@ public class PlatformModelPublisher implements ModelPublisher {
       return "Hypersonic";
     } else if ( product.contains( "Microsoft SQL" ) ) {
       return "MSSQLNATIVE";
+    } else if ( product.equals( "PDI" ) ) {
+      return "KettleThin"; // PDI Data Services' thin driver (CWBA-197)
     }
     return product;
   }
