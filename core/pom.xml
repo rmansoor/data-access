@@ -627,10 +627,11 @@
       <version>1.6</version>
       <scope>test</scope>
     </dependency>
+    <!-- The server's own (WEB-INF/lib): cloud connections (CWBA-367) are read through an in-memory metastore. -->
     <dependency>
       <groupId>pentaho</groupId>
       <artifactId>metastore</artifactId>
-      <scope>test</scope>
+      <scope>provided</scope>
     </dependency>
     <dependency>
       <groupId>org.owasp.encoder</groupId>

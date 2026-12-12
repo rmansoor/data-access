@@ -44,7 +44,10 @@ public class ConnectionsResource {
     return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().connectionTables( name ) ) ).build() );
   }
 
-  /** PDI's VFS connections (CWBA-77): {@code {"connections": [{name, type}]}}; their settings stay in PDI. */
+  /**
+   * The file connections the caller may use (CWBA-77, CWBA-367): cloud connections shared with them, then PDI's VFS
+   * connections an administrator allowed: {@code {"connections": [{name, type}]}}. No settings, never secrets.
+   */
   @GET
   @Path( "files" )
   public Response fileConnections() {
@@ -67,6 +70,14 @@ public class ConnectionsResource {
       }
       return Response.ok( DatasetsResource.MAPPER.writeValueAsString( java.util.Map.of( "files", files ) ) ).build();
     } );
+  }
+
+  /** The subfolders of a folder of a file connection, to browse under its root (CWBA-367): {@code {"folders": [names]}}. */
+  @GET
+  @Path( "files/{name}/folders" )
+  public Response folders( @PathParam( "name" ) String name, @QueryParam( "folder" ) String folder ) {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      java.util.Map.of( "folders", service.get().remoteFolders( name, folder == null ? "" : folder ) ) ) ).build() );
   }
 
   /** The connection types this server can create: {@code {"types": [{name: key, type: label}]}}. */

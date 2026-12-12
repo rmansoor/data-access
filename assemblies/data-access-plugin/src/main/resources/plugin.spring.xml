@@ -51,6 +51,10 @@
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetSettingsResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <!-- Cloud storage connections administrators make in the console (CWBA-367). -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudConnectionsResource">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />

@@ -91,6 +91,11 @@ public interface RemoteFiles {
 
   InputStream open( String connection, String folder, String name ) throws IOException;
 
+  /** The subfolders of {@code folder}, by name (CWBA-367: browsing). */
+  default List<String> folders( String connection, String folder ) throws IOException {
+    throw new IOException( "This server can't list folders of file connections" );
+  }
+
   /** The most wildcards a pattern may have: more, matched against long names, backtracks badly. */
   int MAX_WILDCARDS = 10;
 
@@ -219,6 +224,22 @@ public interface RemoteFiles {
     @Override
     public InputStream open( String connection, String folder, String name ) throws IOException {
       return resolve( connection, folder + "/" + name ).getContent().getInputStream();
+    }
+
+    @Override
+    public List<String> folders( String connection, String folder ) throws IOException {
+      List<String> out = new ArrayList<>();
+      FileObject dir = resolve( connection, folder );
+      if ( !dir.exists() || dir.getType() != org.apache.commons.vfs2.FileType.FOLDER ) {
+        throw new IOException( "No folder " + folder + " in " + connection );
+      }
+      for ( FileObject f : dir.getChildren() ) {
+        if ( f.getType() == org.apache.commons.vfs2.FileType.FOLDER ) {
+          out.add( f.getName().getBaseName() );
+        }
+      }
+      out.sort( String::compareTo );
+      return out;
     }
 
     private static FileObject resolve( String connection, String path ) throws IOException {

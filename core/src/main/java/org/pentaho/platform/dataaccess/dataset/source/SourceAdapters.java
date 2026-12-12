@@ -85,9 +85,37 @@ public final class SourceAdapters {
     adapters.transformationSettings = new TransformationSettings.InRepository();
     adapters.transformationFiles = new TransformationFiles.InRepository();
     adapters.fileAccess = new FileConnectionAccess.InRepository();
+    adapters.cloudConnections = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.InRepository();
+    adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile );
+    adapters.cloudFiles = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles.Pdi();
+    adapters.rolesOf = SourceAdapters::platformRolesOf;
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
+  }
+
+  /**
+   * Where the key for cloud connections' secrets is kept (CWBA-367): {@code pentaho.datasets.secretKeyFile} if set, else
+   * {@code system/data-access/secrets.key} in the solution folder, which is on the server's disk, not in the repository.
+   */
+  private static java.nio.file.Path secretKeyFile() {
+    String set = System.getProperty( org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets.KEY_FILE_PROPERTY );
+    if ( set != null && !set.isBlank() ) {
+      return java.nio.file.Paths.get( set.trim() );
+    }
+    return java.nio.file.Paths.get( org.pentaho.platform.engine.core.system.PentahoSystem.getApplicationContext()
+      .getSolutionPath( "system/data-access/secrets.key" ) );
+  }
+
+  /** A user's roles, from the platform's user and role list (for a dataset's owner, who isn't the caller). */
+  private static java.util.List<String> platformRolesOf( String user ) {
+    org.pentaho.platform.api.engine.IUserRoleListService roles =
+      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.engine.IUserRoleListService.class );
+    if ( roles == null ) {
+      return java.util.List.of();
+    }
+    java.util.List<String> got = roles.getRolesForUser( null, user );
+    return got == null ? java.util.List.of() : got;
   }
 
   /** {@code system/data-access/uploads} in the solution folder: not served to browsers. */
@@ -207,6 +235,74 @@ public final class SourceAdapters {
   };
   private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
   private FileConnectionAccess.Store fileAccess = new FileConnectionAccess.InMemory();
+
+  private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store cloudConnections =
+    new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.InMemory();
+  private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets cloudSecrets =
+    new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( () -> {
+      throw new IllegalStateException( "This server can't keep secrets: no key is configured" );
+    } );
+  private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles cloudFiles;
+  private java.util.function.Function<String, java.util.List<String>> rolesOf = user -> java.util.List.of();
+
+  /** Cloud connections administrators made in the console (CWBA-367), their secrets encrypted. */
+  public org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store cloudConnections() {
+    return cloudConnections;
+  }
+
+  /** What encrypts their secrets; without a key unless set, so no secret can be saved or read. */
+  public org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets cloudSecrets() {
+    return cloudSecrets;
+  }
+
+  /** What reads their files; none unless set (no types offered, nothing read). */
+  public org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles cloudFiles() {
+    return cloudFiles != null ? cloudFiles : NO_CLOUD;
+  }
+
+  private static final org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles NO_CLOUD =
+    new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles() {
+      @Override
+      public java.util.List<String> pdiTypes() {
+        return java.util.List.of();
+      }
+
+      @Override
+      public java.util.List<RemoteFiles.Found> list( Opened c, String folder, String pattern ) throws java.io.IOException {
+        throw new java.io.IOException( "This server can't read cloud storage" );
+      }
+
+      @Override
+      public java.util.List<String> folders( Opened c, String folder ) throws java.io.IOException {
+        throw new java.io.IOException( "This server can't read cloud storage" );
+      }
+
+      @Override
+      public java.io.InputStream open( Opened c, String folder, String name ) throws java.io.IOException {
+        throw new java.io.IOException( "This server can't read cloud storage" );
+      }
+
+      @Override
+      public void test( Opened c ) throws java.io.IOException {
+        throw new java.io.IOException( "This server can't read cloud storage" );
+      }
+    };
+
+  /** A user's roles, for checking a dataset owner's access; none known unless set. */
+  public java.util.function.Function<String, java.util.List<String>> rolesOf() {
+    return rolesOf;
+  }
+
+  public SourceAdapters withCloud( org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store store,
+                                   org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets secrets,
+                                   org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles files,
+                                   java.util.function.Function<String, java.util.List<String>> rolesOf ) {
+    this.cloudConnections = store;
+    this.cloudSecrets = secrets;
+    this.cloudFiles = files;
+    this.rolesOf = rolesOf;
+    return this;
+  }
 
   /** Which VFS connections datasets may use, and under which folders (chosen by administrators). */
   public FileConnectionAccess.Store fileAccess() {
