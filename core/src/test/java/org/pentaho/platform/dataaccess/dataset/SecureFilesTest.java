@@ -67,7 +67,42 @@ public class SecureFilesTest {
     assertFalse( SecureFiles.isAdminOnly( acl( false, ADMIN, new RepositoryFileSid( "Authenticated", RepositoryFileSid.Type.ROLE ) ),
       "Administrator" ) );
     assertFalse( SecureFiles.isAdminOnly( acl( false, new RepositoryFileSid( "suzy" ) ), "Administrator" ) );
-    assertFalse( SecureFiles.isAdminOnly( acl( false ), "Administrator" ) );
+    assertTrue( "Pentaho's stored form: no entries, nothing inherited (CWBA-206)", SecureFiles.isAdminOnly( acl( false ), "Administrator" ) );
+  }
+
+  @Test
+  public void pentahosStoredFormCountsOnlyWhenAnAdministratorOwnsIt() {
+    // CWBA-206: Pentaho stores an administrators-only ACL with no entries; administrators get in implicitly
+    RepositoryFileAcl stored = new RepositoryFileAcl.Builder( "f", "admin", RepositoryFileSid.Type.USER ).entriesInheriting( false ).build();
+    assertTrue( stored.getAces().isEmpty() );
+    assertTrue( SecureFiles.isAdminOnly( stored, "Administrator" ) );
+    assertTrue( "the repository's own admin user", SecureFiles.isAdminOnly(
+      new RepositoryFileAcl.Builder( stored ).owner( new RepositoryFileSid( "pentahoRepoAdmin" ) ).build(), "Administrator" ) );
+    assertTrue( "the administrator role", SecureFiles.isAdminOnly(
+      new RepositoryFileAcl.Builder( stored ).owner( ADMIN ).build(), "Administrator" ) );
+
+    // the owner keeps full rights with no entries, so a non-administrator owner can't be trusted
+    RepositoryFileAcl suzys = new RepositoryFileAcl.Builder( stored ).owner( new RepositoryFileSid( "suzy" ) ).build();
+    assertFalse( SecureFiles.isAdminOnly( suzys, "Administrator" ) );
+    assertTrue( "suzy in the administrator role", SecureFiles.isAdminOnly( suzys, "Administrator", o -> "suzy".equals( o.getName() ) ) );
+    assertFalse( "inheriting", SecureFiles.isAdminOnly( new RepositoryFileAcl.Builder( stored ).entriesInheriting( true ).build(), "Administrator" ) );
+    RepositoryFileAcl shared = new RepositoryFileAcl.Builder( stored ).ace( "suzy", RepositoryFileSid.Type.USER, RepositoryFilePermission.READ ).build();
+    assertFalse( "another recipient", SecureFiles.isAdminOnly( shared, "Administrator" ) );
+
+    assertEquals( "owner USER admin, own entries", SecureFiles.describe( stored ) );
+    assertEquals( "owner USER admin, own entries, USER suzy", SecureFiles.describe( shared ) );
+    assertEquals( "none", SecureFiles.describe( null ) );
+  }
+
+  @Test
+  public void lockingDownHandsANonAdministratorsFileToTheAdministrator() {
+    RepositoryFileAcl suzys = new RepositoryFileAcl.Builder( "f", "suzy", RepositoryFileSid.Type.USER )
+      .ace( "suzy", RepositoryFileSid.Type.USER, RepositoryFilePermission.ALL ).build();
+    RepositoryFileAcl locked = SecureFiles.adminOnly( suzys, "Administrator" );
+    assertEquals( "admin", locked.getOwner().getName() );
+    assertTrue( SecureFiles.isAdminOnly( locked, "Administrator" ) );
+    RepositoryFileAcl repoAdmins = new RepositoryFileAcl.Builder( suzys ).owner( new RepositoryFileSid( "pentahoRepoAdmin" ) ).build();
+    assertEquals( "an administrator owner stays", "pentahoRepoAdmin", SecureFiles.adminOnly( repoAdmins, "Administrator" ).getOwner().getName() );
   }
 
   @Test

@@ -15,6 +15,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.di.core.encryption.Encr;
 import org.pentaho.di.core.encryption.KettleTwoWayPasswordEncoder;
+import org.pentaho.platform.api.engine.IUserRoleListService;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAce;
@@ -27,6 +28,8 @@ import org.pentaho.platform.engine.core.system.PentahoSystem;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Settings files that hold secrets (the assistant's API key, API connections' header values): kept in
@@ -128,7 +131,29 @@ public final class SecureFiles {
   static boolean trusted( IUnifiedRepository repo, RepositoryFile f ) {
     String role = adminRole();
     RepositoryFile folder = repo.getFile( FOLDER );
-    return folder != null && isAdminOnly( repo.getAcl( f.getId() ), role ) && isAdminOnly( repo.getAcl( folder.getId() ), role );
+    RepositoryFileAcl fileAcl = repo.getAcl( f.getId() );
+    RepositoryFileAcl folderAcl = folder == null ? null : repo.getAcl( folder.getId() );
+    boolean ok = isAdminOnly( fileAcl, role ) && isAdminOnly( folderAcl, role );
+    if ( !ok ) {
+      // say why, never what is in it (CWBA-206)
+      LOG.warn( FOLDER + "/" + f.getName() + " is not administrators-only (file: " + describe( fileAcl ) + "; folder: "
+        + describe( folderAcl ) + "; administrator role: " + role + ")" );
+    }
+    return ok;
+  }
+
+  /** An ACL in a log line: its owner, whether it inherits, and its entries' recipients; nothing else. */
+  static String describe( RepositoryFileAcl acl ) {
+    if ( acl == null ) {
+      return "none";
+    }
+    RepositoryFileSid owner = acl.getOwner();
+    StringBuilder b = new StringBuilder( "owner " ).append( owner == null ? "none" : owner.getType() + " " + owner.getName() )
+      .append( acl.isEntriesInheriting() ? ", inherits" : ", own entries" );
+    for ( RepositoryFileAce ace : acl.getAces() ) {
+      b.append( ", " ).append( ace.getSid().getType() ).append( ' ' ).append( ace.getSid().getName() );
+    }
+    return b.toString();
   }
 
   private static String text( IUnifiedRepository repo, RepositoryFile f ) throws Exception {
@@ -155,15 +180,70 @@ public final class SecureFiles {
     return r == null || r.isBlank() ? "Administrator" : r;
   }
 
-  /** {@code current} with every entry replaced by full control for the administrator role, nothing inherited. */
-  static RepositoryFileAcl adminOnly( RepositoryFileAcl current, String role ) {
-    return new RepositoryFileAcl.Builder( current ).entriesInheriting( false ).clearAces()
-      .ace( new RepositoryFileSid( role, RepositoryFileSid.Type.ROLE ), RepositoryFilePermission.ALL ).build();
+  /** The platform's administrator user, who owns what is written as the system. */
+  static String adminUser() {
+    return bean( "singleTenantAdminUserName", "admin" );
   }
 
-  /** Whether an ACL lets only the administrator role in: no inherited entries, and only that role's. */
+  private static String bean( String name, String fallback ) {
+    String v = null;
+    try {
+      v = PentahoSystem.get( String.class, name, null );
+    } catch ( RuntimeException e ) {
+      // no such bean: the default
+    }
+    return v == null || v.isBlank() ? fallback : v;
+  }
+
+  /**
+   * Whether an ACL's owner is an administrator: the platform's administrator user, the repository's own admin user,
+   * the administrator role, or a user in that role. With no entries, the owner alone still has full rights.
+   */
+  static boolean adminOwner( RepositoryFileSid owner ) {
+    if ( owner == null || owner.getName() == null ) {
+      return false;
+    }
+    String role = adminRole();
+    if ( owner.getType() == RepositoryFileSid.Type.ROLE ) {
+      return role.equals( owner.getName() );
+    }
+    if ( owner.getName().equals( adminUser() ) || owner.getName().equals( bean( "repositoryAdminUsername", "pentahoRepoAdmin" ) ) ) {
+      return true;
+    }
+    try {
+      IUserRoleListService users = PentahoSystem.get( IUserRoleListService.class );
+      List<String> roles = users == null ? null : users.getRolesForUser( null, owner.getName() );
+      return roles != null && roles.contains( role );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Couldn't look up the roles of " + owner.getName() + ", who owns a file in " + FOLDER + ": it is not trusted", e );
+      return false;
+    }
+  }
+
+  /**
+   * {@code current} with every entry replaced by full control for the administrator role, nothing inherited, and
+   * owned by the administrator user unless an administrator already owns it.
+   */
+  static RepositoryFileAcl adminOnly( RepositoryFileAcl current, String role ) {
+    RepositoryFileAcl.Builder b = new RepositoryFileAcl.Builder( current ).entriesInheriting( false ).clearAces()
+      .ace( new RepositoryFileSid( role, RepositoryFileSid.Type.ROLE ), RepositoryFilePermission.ALL );
+    if ( !adminOwner( current.getOwner() ) ) {
+      b.owner( new RepositoryFileSid( adminUser(), RepositoryFileSid.Type.USER ) );
+    }
+    return b.build();
+  }
+
+  /**
+   * Whether an ACL lets only administrators in: owned by an administrator, no inherited entries, and no entries but
+   * the administrator role's. No entries at all counts (CWBA-206): that is how Pentaho stores an
+   * administrators-only ACL; administrators get in implicitly, and its REST view adds their role's entry for show.
+   */
   public static boolean isAdminOnly( RepositoryFileAcl acl, String role ) {
-    if ( acl == null || acl.isEntriesInheriting() || acl.getAces().isEmpty() ) {
+    return isAdminOnly( acl, role, SecureFiles::adminOwner );
+  }
+
+  static boolean isAdminOnly( RepositoryFileAcl acl, String role, Predicate<RepositoryFileSid> adminOwner ) {
+    if ( acl == null || acl.isEntriesInheriting() || !adminOwner.test( acl.getOwner() ) ) {
       return false;
     }
     for ( RepositoryFileAce ace : acl.getAces() ) {
