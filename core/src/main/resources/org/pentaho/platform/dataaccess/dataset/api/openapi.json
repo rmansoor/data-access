@@ -406,6 +406,158 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/detach": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "operationId": "detachDataset",
+        "summary": "Make what the dataset published independent of it",
+        "description": "Makes the metadata domain, the Mondrian catalog or both that the dataset published independent of it (CWBA-348), so they can be changed in a model designer: publishing and refreshing the dataset then leave them as they are (the publish answer warns), and deleting the dataset leaves them in place. Recorded in `legacy` (`domainDetached`, `catalogDetached`: when, and by whom). For those who may change the dataset; only once it has been published (422 before). Detaching what is detached already changes nothing.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "artifact"
+                ],
+                "properties": {
+                  "artifact": {
+                    "enum": [
+                      "domain",
+                      "catalog",
+                      "both"
+                    ],
+                    "description": "The metadata domain, the Mondrian catalog, or both."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dataset, with the change in `legacy`",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "412": {
+            "$ref": "#/components/responses/StaleVersion"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/reattach": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "operationId": "reattachDataset",
+        "summary": "Give independent models back to the dataset",
+        "description": "Undoes a detach (CWBA-348): the next publish replaces the domain and/or catalog with what the dataset generates, and changes made to them meanwhile are lost then.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "artifact"
+                ],
+                "properties": {
+                  "artifact": {
+                    "enum": [
+                      "domain",
+                      "catalog",
+                      "both"
+                    ],
+                    "description": "The metadata domain, the Mondrian catalog, or both."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dataset, with the change in `legacy`",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "412": {
+            "$ref": "#/components/responses/StaleVersion"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/model/suggestion": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": {

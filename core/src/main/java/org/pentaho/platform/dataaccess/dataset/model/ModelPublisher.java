@@ -30,8 +30,21 @@ public interface ModelPublisher {
    * Stores the domain, replacing an earlier version, and the Mondrian catalog over {@code connection}
    * (or removes the catalog when the model has nothing to analyse).
    */
-  void publish( String connection, DatasetModelGenerator.Generated generated );
+  default void publish( String connection, DatasetModelGenerator.Generated generated ) {
+    publish( connection, generated, true, true );
+  }
+
+  /**
+   * As {@link #publish(String, DatasetModelGenerator.Generated)}, storing only the domain and/or the catalog: one made
+   * independent of the dataset (CWBA-348) is left as it is.
+   */
+  void publish( String connection, DatasetModelGenerator.Generated generated, boolean domain, boolean catalog );
 
   /** Removes the domain and the catalog, if they exist. */
-  void unpublish( PublishedIds ids );
+  default void unpublish( PublishedIds ids ) {
+    unpublish( ids, true, true );
+  }
+
+  /** Removes the domain and/or the catalog, if they exist. */
+  void unpublish( PublishedIds ids, boolean domain, boolean catalog );
 }

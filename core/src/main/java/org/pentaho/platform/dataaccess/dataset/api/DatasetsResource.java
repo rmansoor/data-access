@@ -103,8 +103,15 @@ public class DatasetsResource {
         item.put( "version", s.getVersion() );
         item.put( "updated", s.getUpdated().toString() );
         if ( org.pentaho.platform.dataaccess.dataset.model.PublishedIds.published( d ) ) {
-          item.putObject( "published" ).put( "domainId", d.getLegacy().getDomainId() )
+          ObjectNode published = item.putObject( "published" ).put( "domainId", d.getLegacy().getDomainId() )
             .put( "catalogName", d.getLegacy().getCatalogName() );
+          // made independent of the dataset (CWBA-348): no longer replaced when it publishes
+          if ( d.getLegacy().getDomainDetached() != null ) {
+            published.set( "domainDetached", mapper.valueToTree( d.getLegacy().getDomainDetached() ) );
+          }
+          if ( d.getLegacy().getCatalogDetached() != null ) {
+            published.set( "catalogDetached", mapper.valueToTree( d.getLegacy().getCatalogDetached() ) );
+          }
         }
         if ( d.getLegacy() != null && d.getLegacy().getUpgradedFrom() != null ) {
           // CWBA-64: upgraded from a Data Source Wizard source
@@ -568,6 +575,35 @@ public class DatasetsResource {
       DatasetService.Published p = s.publish( id, expected( s, id, ifMatch ), note( request ), null );
       return published( p );
     } );
+  }
+
+  /**
+   * Makes the domain, the catalog or both that the dataset published independent of it (CWBA-348): publishing then
+   * leaves them as they are. Body {@code {"artifact": "domain"|"catalog"|"both"}}; If-Match with the version last
+   * read. Answers the dataset, with its new ETag.
+   */
+  @POST
+  @Path( "{id}/detach" )
+  public Response detach( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch, String request ) {
+    return handle( () -> {
+      DatasetService s = service.get();
+      return definition( Response.ok(), s.detach( id, expected( s, id, ifMatch ), artifact( request ) ) );
+    } );
+  }
+
+  /** Gives detached artifacts back to the dataset (as {@link #detach}): its next publish replaces them. */
+  @POST
+  @Path( "{id}/reattach" )
+  public Response reattach( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch, String request ) {
+    return handle( () -> {
+      DatasetService s = service.get();
+      return definition( Response.ok(), s.reattach( id, expected( s, id, ifMatch ), artifact( request ) ) );
+    } );
+  }
+
+  private DatasetService.Artifact artifact( String body ) throws JsonProcessingException {
+    com.fasterxml.jackson.databind.JsonNode n = body == null || body.trim().isEmpty() ? null : mapper.readTree( body );
+    return DatasetService.Artifact.parse( n != null && n.path( "artifact" ).isTextual() ? n.get( "artifact" ).asText() : null );
   }
 
   /** The body {@code {"note": "why"}} of a publish or restore, optional: its note, or null. */

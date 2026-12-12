@@ -1201,7 +1201,8 @@ public class DatasetDefinition {
    * which saved reports name; publishing keeps them.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "cubeName", "upgradedFrom", "upgradedAt", "publishedAt", "categoryIds", "columnIds" } )
+  @JsonPropertyOrder( { "domainId", "modelId", "catalogName", "cubeName", "upgradedFrom", "upgradedAt", "publishedAt", "domainDetached",
+    "catalogDetached", "categoryIds", "columnIds" } )
   public static class LegacyIds {
     private String domainId;
     private String modelId;
@@ -1210,6 +1211,8 @@ public class DatasetDefinition {
     private String cubeName;
     private String upgradedAt;
     private String publishedAt;
+    private Detached domainDetached;
+    private Detached catalogDetached;
     private List<LegacyCategoryId> categoryIds = new ArrayList<>();
     private List<LegacyColumnId> columnIds = new ArrayList<>();
 
@@ -1271,6 +1274,27 @@ public class DatasetDefinition {
       this.publishedAt = publishedAt;
     }
 
+    /**
+     * Set when the metadata domain was made independent of the dataset (CWBA-348): publishing no longer replaces it,
+     * and deleting the dataset leaves it.
+     */
+    public Detached getDomainDetached() {
+      return domainDetached;
+    }
+
+    public void setDomainDetached( Detached domainDetached ) {
+      this.domainDetached = domainDetached;
+    }
+
+    /** As {@link #getDomainDetached()}, for the Mondrian catalog. */
+    public Detached getCatalogDetached() {
+      return catalogDetached;
+    }
+
+    public void setCatalogDetached( Detached catalogDetached ) {
+      this.catalogDetached = catalogDetached;
+    }
+
     public List<LegacyCategoryId> getCategoryIds() {
       return categoryIds;
     }
@@ -1285,6 +1309,39 @@ public class DatasetDefinition {
 
     public void setColumnIds( List<LegacyColumnId> columnIds ) {
       this.columnIds = columnIds == null ? new ArrayList<>() : columnIds;
+    }
+  }
+
+  /** When a published artifact was made independent of its dataset, and by whom (CWBA-348). */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "at", "by" } )
+  public static class Detached {
+    private String at;
+    private String by;
+
+    public Detached() {
+    }
+
+    public Detached( String at, String by ) {
+      this.at = at;
+      this.by = by;
+    }
+
+    /** ISO-8601 instant. */
+    public String getAt() {
+      return at;
+    }
+
+    public void setAt( String at ) {
+      this.at = at;
+    }
+
+    public String getBy() {
+      return by;
+    }
+
+    public void setBy( String by ) {
+      this.by = by;
     }
   }
 

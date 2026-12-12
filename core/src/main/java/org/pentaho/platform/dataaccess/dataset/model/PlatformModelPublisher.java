@@ -107,9 +107,14 @@ public class PlatformModelPublisher implements ModelPublisher {
   }
 
   @Override
-  public void publish( String connection, DatasetModelGenerator.Generated g ) {
+  public void publish( String connection, DatasetModelGenerator.Generated g, boolean domain, boolean replaceCatalog ) {
     asSystem( () -> {
-      metadata().storeDomain( g.getDomain(), true );
+      if ( domain ) {
+        metadata().storeDomain( g.getDomain(), true );
+      }
+      if ( !replaceCatalog ) {
+        return null;
+      }
       IPentahoSession session = PentahoSessionHolder.getSession();
       IMondrianCatalogService catalogs = mondrian();
       String name = g.getIds().getCatalogName();
@@ -129,14 +134,14 @@ public class PlatformModelPublisher implements ModelPublisher {
   }
 
   @Override
-  public void unpublish( PublishedIds ids ) {
+  public void unpublish( PublishedIds ids, boolean domain, boolean removeCatalog ) {
     asSystem( () -> {
       IMetadataDomainRepository repo = metadata();
-      if ( repo.getDomainIds().contains( ids.getDomainId() ) ) {
+      if ( domain && repo.getDomainIds().contains( ids.getDomainId() ) ) {
         repo.removeDomain( ids.getDomainId() );
       }
       IPentahoSession session = PentahoSessionHolder.getSession();
-      if ( mondrian().getCatalog( ids.getCatalogName(), session ) != null ) {
+      if ( removeCatalog && mondrian().getCatalog( ids.getCatalogName(), session ) != null ) {
         flushSchema( ids.getCatalogName() );
         mondrian().removeCatalog( ids.getCatalogName(), session );
       }

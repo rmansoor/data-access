@@ -61,6 +61,16 @@ public final class PublishedIds {
     return assigned( d ) && ( l.getUpgradedFrom() == null || notBlank( l.getPublishedAt() ) );
   }
 
+  /** Whether the metadata domain was made independent of the dataset (CWBA-348): publishing leaves it alone. */
+  public static boolean domainDetached( DatasetDefinition d ) {
+    return d.getLegacy() != null && d.getLegacy().getDomainDetached() != null;
+  }
+
+  /** Whether the Mondrian catalog was made independent of the dataset (CWBA-348). */
+  public static boolean catalogDetached( DatasetDefinition d ) {
+    return d.getLegacy() != null && d.getLegacy().getCatalogDetached() != null;
+  }
+
   /** Keeps these ids in the definition. */
   public void keepIn( DatasetDefinition d ) {
     LegacyIds l = d.getLegacy() == null ? new LegacyIds() : d.getLegacy();

@@ -51,6 +51,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -75,11 +76,12 @@ public class DatasetPublishTest {
     CsvStager stager = new CsvStager( csv, connections, config::connection, config::schema, 1000, clock::incrementAndGet );
     published = new InMemoryModelPublisher() {
       @Override
-      public void publish( String connection, org.pentaho.platform.dataaccess.dataset.model.DatasetModelGenerator.Generated g ) {
+      public void publish( String connection, org.pentaho.platform.dataaccess.dataset.model.DatasetModelGenerator.Generated g,
+                           boolean domain, boolean catalog ) {
         if ( failPublish ) {
           throw new IllegalStateException( "repository unavailable" );
         }
-        super.publish( connection, g );
+        super.publish( connection, g, domain, catalog );
       }
     };
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
@@ -375,5 +377,71 @@ public class DatasetPublishTest {
     // Deleting the dataset deletes its versions.
     service.delete( id, service.get( id ).getVersion() );
     assertTrue( versionStore.list( id ).isEmpty() );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Independent models (CWBA-348)
+
+  @Test
+  public void aDetachedCatalogIsntReplacedOrRemoved() {
+    StoredDataset s = service.publish( "orders", loadedOrders().getVersion() ).getDataset();
+    s = service.detach( "orders", s.getVersion(), DatasetService.Artifact.CATALOG );
+    assertNotNull( s.getDefinition().getLegacy().getCatalogDetached() );
+    assertEquals( "suzy", s.getDefinition().getLegacy().getCatalogDetached().getBy() );
+    assertNull( s.getDefinition().getLegacy().getDomainDetached() );
+
+    // edited in a model designer
+    published.catalogs.put( "Orders", "<edited in Studio Models/>" );
+    published.domains.put( "orders.xmi", "<stale/>" );
+    DatasetService.Published again = service.publish( "orders", s.getVersion() );
+    assertEquals( "<edited in Studio Models/>", published.catalogs.get( "Orders" ) );
+    assertNotEquals( "the domain is still the dataset's", "<stale/>", published.domains.get( "orders.xmi" ) );
+    assertFalse( again.isAnalysis() );
+    assertTrue( again.getWarnings().toString(), again.getWarnings().stream().anyMatch( w -> w.contains( "Orders is independent" ) ) );
+
+    // a later change to the dataset keeps it detached
+    DatasetDefinition d = again.getDataset().getDefinition();
+    d.setDescription( "changed" );
+    s = service.update( "orders", d, again.getDataset().getVersion() );
+    assertNotNull( service.get( "orders" ).getDefinition().getLegacy().getCatalogDetached() );
+
+    service.delete( "orders", s.getVersion() );
+    assertFalse( published.domains.containsKey( "orders.xmi" ) );
+    assertEquals( "deleting the dataset leaves an independent model", "<edited in Studio Models/>", published.catalogs.get( "Orders" ) );
+  }
+
+  @Test
+  public void reattachingLetsTheNextPublishReplaceIt() {
+    StoredDataset s = service.publish( "orders", loadedOrders().getVersion() ).getDataset();
+    String generated = published.catalogs.get( "Orders" );
+    s = service.detach( "orders", s.getVersion(), DatasetService.Artifact.BOTH );
+    published.catalogs.put( "Orders", "<edited/>" );
+    published.domains.put( "orders.xmi", "<edited/>" );
+    s = service.reattach( "orders", s.getVersion(), DatasetService.Artifact.BOTH );
+    assertNull( s.getDefinition().getLegacy().getCatalogDetached() );
+    assertNull( s.getDefinition().getLegacy().getDomainDetached() );
+    service.publish( "orders", s.getVersion() );
+    assertEquals( generated, published.catalogs.get( "Orders" ) );
+    assertNotEquals( "<edited/>", published.domains.get( "orders.xmi" ) );
+  }
+
+  @Test
+  public void onlyWhatWasPublishedCanBeDetached() {
+    StoredDataset s = loadedOrders();
+    DatasetApiException e = assertThrows( DatasetApiException.class, () -> service.detach( "orders", s.getVersion(), DatasetService.Artifact.DOMAIN ) );
+    assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+  }
+
+  @Test
+  public void detachingNeedsTheCurrentVersionAndAKnownArtifact() {
+    StoredDataset s = service.publish( "orders", loadedOrders().getVersion() ).getDataset();
+    assertEquals( DatasetApiException.Code.STALE_VERSION,
+      assertThrows( DatasetApiException.class, () -> service.detach( "orders", "not-the-version", DatasetService.Artifact.DOMAIN ) ).getCode() );
+    assertEquals( DatasetApiException.Code.INVALID_REQUEST,
+      assertThrows( DatasetApiException.class, () -> DatasetService.Artifact.parse( "cube" ) ).getCode() );
+    assertEquals( DatasetService.Artifact.CATALOG, DatasetService.Artifact.parse( " Catalog " ) );
+    // detaching what is detached already changes nothing
+    StoredDataset once = service.detach( "orders", s.getVersion(), DatasetService.Artifact.DOMAIN );
+    assertEquals( once.getVersion(), service.detach( "orders", once.getVersion(), DatasetService.Artifact.DOMAIN ).getVersion() );
   }
 }
