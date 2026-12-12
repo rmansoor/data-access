@@ -301,7 +301,8 @@ public class DatasetService {
     }
     if ( PublishedIds.published( d ) && sources.canPublish() ) {
       try {
-        sources.publisher().unpublish( PublishedIds.of( d ) );
+        // what was made independent (CWBA-348) is no longer the dataset's: it stays
+        sources.publisher().unpublish( PublishedIds.of( d ), !PublishedIds.domainDetached( d ), !PublishedIds.catalogDetached( d ) );
       } catch ( RuntimeException e ) {
         LOG.warn( "Dataset " + id + " was deleted but what it published could not be removed", e );
       }
@@ -383,7 +384,9 @@ public class DatasetService {
     boolean fixedNow = !PublishedIds.assigned( d );
     PublishedIds ids = fixedNow ? unique( PublishedIds.of( d ), publisher ) : PublishedIds.of( d );
     DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
-    publisher.publish( connection, g );
+    boolean domain = !PublishedIds.domainDetached( d );
+    boolean catalog = !PublishedIds.catalogDetached( d );
+    publisher.publish( connection, g, domain, catalog );
     StoredDataset stored = current;
     boolean firstOverWizardSource = !fixedNow && !PublishedIds.published( d );
     if ( fixedNow ) {
@@ -397,8 +400,9 @@ public class DatasetService {
     }
     List<String> warnings = new ArrayList<>( g.getWarnings() );
     warnings.addAll( joinWarnings( d ) );
+    warnings.addAll( detachedWarnings( d ) );
     recordVersion( stored.getDefinition(), note, restoredFrom, warnings );
-    return new Published( stored, ids, g.getMondrianSchema() != null, warnings );
+    return new Published( stored, ids, catalog && g.getMondrianSchema() != null, warnings );
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -1002,13 +1006,16 @@ public class DatasetService {
 
   /** A dataset's lineage: what feeds it, and the reports that use what it published. */
   @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
-  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "upstream", "published", "domainId", "catalogName", "downstream", "hidden",
-    "scannedAt", "scanned", "scanMillis" } )
+  @com.fasterxml.jackson.annotation.JsonPropertyOrder( { "upstream", "published", "domainId", "catalogName", "domainDetached",
+    "catalogDetached", "downstream", "hidden", "scannedAt", "scanned", "scanMillis" } )
   public static final class LineageView {
     public Upstream upstream;
     public boolean published;
     public String domainId;
     public String catalogName;
+    /** When the domain or the catalog was made independent of the dataset (CWBA-348): it is no longer published from it. */
+    public DatasetDefinition.Detached domainDetached;
+    public DatasetDefinition.Detached catalogDetached;
     public List<org.pentaho.platform.dataaccess.dataset.lineage.Lineage.Report> downstream;
     /** Reports the caller may not open that use it too: counted, not named. */
     public int hidden;
@@ -1099,6 +1106,8 @@ public class DatasetService {
       PublishedIds ids = PublishedIds.of( d );
       v.domainId = ids.getDomainId();
       v.catalogName = ids.getCatalogName();
+      v.domainDetached = d.getLegacy().getDomainDetached();
+      v.catalogDetached = d.getLegacy().getCatalogDetached();
     }
     Downstream used = downstream( d );
     v.downstream = used.reports;
@@ -2557,7 +2566,94 @@ public class DatasetService {
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
     PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
-    publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ), reportAccess( d ) ) );
+    publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ), reportAccess( d ) ),
+      !PublishedIds.domainDetached( d ), !PublishedIds.catalogDetached( d ) );
+  }
+
+  /** What publishing left alone because it was made independent (CWBA-348). */
+  private static List<String> detachedWarnings( DatasetDefinition d ) {
+    List<String> out = new ArrayList<>();
+    PublishedIds ids = PublishedIds.of( d );
+    if ( PublishedIds.domainDetached( d ) ) {
+      out.add( "The metadata domain " + ids.getDomainId() + " is independent of this dataset, so publishing didn't replace it" );
+    }
+    if ( PublishedIds.catalogDetached( d ) ) {
+      out.add( "The analysis model " + ids.getCatalogName() + " is independent of this dataset, so publishing didn't replace it" );
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Independent models (CWBA-348)
+
+  /** Which published artifacts a detach or reattach is about. */
+  public enum Artifact {
+    DOMAIN, CATALOG, BOTH;
+
+    /** "domain", "catalog" or "both", in any case. */
+    public static Artifact parse( String s ) {
+      if ( s != null ) {
+        for ( Artifact a : values() ) {
+          if ( a.name().equalsIgnoreCase( s.trim() ) ) {
+            return a;
+          }
+        }
+      }
+      throw new DatasetApiException( Code.INVALID_REQUEST, "artifact", "Say which: \"domain\", \"catalog\" or \"both\"", null, null );
+    }
+
+    boolean domain() {
+      return this != CATALOG;
+    }
+
+    boolean catalog() {
+      return this != DOMAIN;
+    }
+  }
+
+  /**
+   * Makes what the dataset published independent of it (CWBA-348): its metadata domain, its Mondrian catalog, or both.
+   * Publishing then leaves that artifact as it is, so it can be changed in a model designer without being replaced,
+   * and deleting the dataset leaves it in place. For the dataset's owner, an administrator, or someone it is shared
+   * with for changing; only once the dataset has been published.
+   */
+  public StoredDataset detach( String id, String expectedVersion, Artifact artifact ) {
+    return setDetached( id, expectedVersion, artifact, true );
+  }
+
+  /**
+   * Gives the artifact back to the dataset: the next publish replaces it with what the dataset generates, and
+   * changes made to it meanwhile are lost then.
+   */
+  public StoredDataset reattach( String id, String expectedVersion, Artifact artifact ) {
+    return setDetached( id, expectedVersion, artifact, false );
+  }
+
+  private StoredDataset setDetached( String id, String expectedVersion, Artifact artifact, boolean detach ) {
+    requireManage();
+    requireValidId( id, "" );
+    requireVersion( expectedVersion );
+    StoredDataset current = writable( id );
+    if ( !current.getVersion().equals( expectedVersion ) ) {
+      throw new DatasetApiException( Code.STALE_VERSION, "The dataset changed since it was read; read it again first" );
+    }
+    DatasetDefinition d = json.read( json.write( current.getDefinition() ) );
+    if ( !PublishedIds.published( d ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "", "The dataset hasn't published anything yet, so there is nothing to "
+        + ( detach ? "make independent" : "give back to it" ), null, null );
+    }
+    DatasetDefinition.LegacyIds l = d.getLegacy();
+    DatasetDefinition.Detached mark = detach ? new DatasetDefinition.Detached( java.time.Instant.now().toString(), currentUser.get() ) : null;
+    boolean changed = false;
+    if ( artifact.domain() && ( l.getDomainDetached() != null ) != detach ) {
+      l.setDomainDetached( mark );
+      changed = true;
+    }
+    if ( artifact.catalog() && ( l.getCatalogDetached() != null ) != detach ) {
+      l.setCatalogDetached( mark );
+      changed = true;
+    }
+    return changed ? store.update( d, expectedVersion ) : current;
   }
 
   /**

@@ -47,8 +47,13 @@ public class InMemoryModelPublisher implements ModelPublisher {
   }
 
   @Override
-  public void publish( String connection, DatasetModelGenerator.Generated g ) {
-    domains.put( g.getIds().getDomainId(), g.getXmi() );
+  public void publish( String connection, DatasetModelGenerator.Generated g, boolean domain, boolean catalog ) {
+    if ( domain ) {
+      domains.put( g.getIds().getDomainId(), g.getXmi() );
+    }
+    if ( !catalog ) {
+      return;
+    }
     if ( g.getMondrianSchema() == null ) {
       catalogs.remove( g.getIds().getCatalogName() );
       catalogConnections.remove( g.getIds().getCatalogName() );
@@ -59,9 +64,13 @@ public class InMemoryModelPublisher implements ModelPublisher {
   }
 
   @Override
-  public void unpublish( PublishedIds ids ) {
-    domains.remove( ids.getDomainId() );
-    catalogs.remove( ids.getCatalogName() );
-    catalogConnections.remove( ids.getCatalogName() );
+  public void unpublish( PublishedIds ids, boolean domain, boolean catalog ) {
+    if ( domain ) {
+      domains.remove( ids.getDomainId() );
+    }
+    if ( catalog ) {
+      catalogs.remove( ids.getCatalogName() );
+      catalogConnections.remove( ids.getCatalogName() );
+    }
   }
 }

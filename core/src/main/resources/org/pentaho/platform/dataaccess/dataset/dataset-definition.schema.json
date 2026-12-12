@@ -235,6 +235,15 @@
       "if": { "properties": { "mode": { "const": "SCHEDULED" } } },
       "then": { "required": ["cron"] }
     },
+    "detached": {
+      "description": "Server-managed. When a published artifact was made independent of the dataset: publishing no longer replaces it and deleting the dataset leaves it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "by": { "type": "string" }
+      }
+    },
     "legacy": {
       "description": "Server-managed. Ids reports use to find the published dataset, kept across republishing; for a dataset upgraded from a Data Source Wizard source also what it was, when, and the wizard's category and field ids, which publishing keeps.",
       "type": "object",
@@ -247,6 +256,8 @@
         "upgradedFrom": { "enum": [ "CSV", "SQL", "MULTI_TABLE" ] },
         "upgradedAt": { "type": "string", "format": "date-time" },
         "publishedAt": { "type": "string", "format": "date-time" },
+        "domainDetached": { "$ref": "#/$defs/detached" },
+        "catalogDetached": { "$ref": "#/$defs/detached" },
         "categoryIds": { "type": "array", "items": { "$ref": "#/$defs/legacyCategoryId" } },
         "columnIds": { "type": "array", "items": { "$ref": "#/$defs/legacyColumnId" } }
       }
