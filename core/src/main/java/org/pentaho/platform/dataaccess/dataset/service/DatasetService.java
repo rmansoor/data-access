@@ -614,11 +614,15 @@ public class DatasetService {
    */
   public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection> fileConnections() {
     requireManage();
+    // The cloud connections shared with the caller (CWBA-367), then PDI's that an administrator allowed.
+    List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Connection> out = new ArrayList<>( cloud().usable() );
     try {
       List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed = sources.fileAccess().get();
-      return sources.remote().connections().stream()
+      sources.remote().connections().stream()
         .filter( c -> org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.find( allowed, c.name ).isPresent() )
-        .collect( Collectors.toList() );
+        .filter( c -> !cloud().isCloud( c.name ) )
+        .forEach( out::add );
+      return out;
     } catch ( RuntimeException e ) {
       LOG.warn( "The file connections couldn't be listed", e );
       throw new DatasetApiException( Code.SOURCE_FAILED, "", "The file connections couldn't be listed: " + e.getMessage(), null, e );
@@ -630,10 +634,13 @@ public class DatasetService {
    * (or one that climbs with {@code ..}).
    */
   private void requireFileAccess( String connection, String folder ) {
+    CloudConnectionsService.requireSafeFolder( folder );
     org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = org.pentaho.platform.dataaccess.dataset.source
       .FileConnectionAccess.find( sources.fileAccess().get(), connection )
-      .orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "Datasets may not use the file "
-        + "connection \"" + connection + "\": an administrator chooses which ones they may (Settings, file connections)", null, null ) );
+      .orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", pdiConnectionNames().contains( connection )
+        ? "Datasets may not use the file connection \"" + connection + "\": an administrator chooses which ones they may (Settings, file connections)"
+        : "There is no cloud or file connection named \"" + connection + "\" any more; an administrator may have deleted or renamed it",
+        null, null ) );
     if ( !org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.within( a.getRoot(), folder ) ) {
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.folder", "Datasets may read only "
         + ( a.getRoot() == null || a.getRoot().isBlank() ? "folders of" : "folders under " + a.getRoot() + " in" ) + " \"" + connection
@@ -733,11 +740,48 @@ public class DatasetService {
   /** The files a remote dataset would choose from, newest first (the first is what a pull reads). */
   public List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> remoteFiles( String connection, String folder, String pattern ) {
     requireManage();
+    if ( cloud().isCloud( connection ) ) {
+      return cloud().list( connection, folder, pattern, null, null );
+    }
     requireFileAccess( connection, folder );
     try {
       return sources.remote().list( connection, folder, pattern );
     } catch ( java.io.IOException | RuntimeException e ) {
       throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "The folder couldn't be read: " + e.getMessage(), null, e );
+    }
+  }
+
+  /** The subfolders of a folder of a file connection (CWBA-367), for browsing under its root. */
+  public List<String> remoteFolders( String connection, String folder ) {
+    requireManage();
+    if ( cloud().isCloud( connection ) ) {
+      return cloud().folders( connection, folder );
+    }
+    requireFileAccess( connection, folder );
+    try {
+      return sources.remote().folders( connection, folder == null ? "" : folder );
+    } catch ( java.io.IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "The folder couldn't be read: " + e.getMessage(), null, e );
+    }
+  }
+
+  private CloudConnectionsService cloud;
+
+  /** Cloud connections administrators make in the console (CWBA-367). */
+  public CloudConnectionsService cloud() {
+    if ( cloud == null ) {
+      cloud = new CloudConnectionsService( permissions, currentUser, sources.cloudConnections(), sources.cloudSecrets(), sources.cloudFiles(),
+        this::pdiConnectionNames, sources.rolesOf(), org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(), store::list );
+    }
+    return cloud;
+  }
+
+  private List<String> pdiConnectionNames() {
+    try {
+      return sources.remote().connections().stream().map( c -> c.name ).collect( Collectors.toList() );
+    } catch ( RuntimeException e ) {
+      LOG.warn( "PDI's file connections couldn't be listed", e );
+      return List.of();
     }
   }
 
@@ -871,9 +915,15 @@ public class DatasetService {
           java.nio.file.Files.deleteIfExists( tmp );
         }
       } else if ( r.getConnection() != null && !r.getConnection().isBlank() ) {
-        requireFileAccess( r.getConnection(), r.getFolder() );
-        List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found =
-          sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
+        // A cloud connection (CWBA-367) is checked for the caller and for the dataset's owner, every time.
+        boolean isCloud = cloud().isCloud( r.getConnection() );
+        String owner = current.getDefinition().getOwner();
+        if ( !isCloud ) {
+          requireFileAccess( r.getConnection(), r.getFolder() );
+        }
+        List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found = isCloud
+          ? cloud().list( r.getConnection(), r.getFolder(), r.getPattern(), owner, d.getName() )
+          : sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
         if ( found.isEmpty() ) {
           throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "No file in " + r.getFolder() + ( r.getPattern() == null
             ? "" : " matches " + r.getPattern() ), null, null );
@@ -890,7 +940,8 @@ public class DatasetService {
           throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", newest.name + " is larger than "
             + files.getMaxBytes() / ( 1024 * 1024 ) + " MB, the most this server accepts", null, null );
         }
-        try ( java.io.InputStream in = sources.remote().open( r.getConnection(), r.getFolder(), newest.name ) ) {
+        try ( java.io.InputStream in = isCloud ? cloud().open( r.getConnection(), r.getFolder(), newest.name, owner, d.getName() )
+          : sources.remote().open( r.getConnection(), r.getFolder(), newest.name ) ) {
           stored = files.store( id, name, in );
         }
       } else {

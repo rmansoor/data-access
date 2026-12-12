@@ -944,6 +944,137 @@
         }
       }
     },
+    "/data-access/api/v2/settings/cloud-connections": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listCloudConnections",
+        "summary": "Cloud storage connections",
+        "description": "CWBA-367. Administrators (Administer Security) only. Secrets are never returned: each shows only whether a value is saved.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CloudConnection" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "createCloudConnection",
+        "summary": "Create a cloud storage connection",
+        "description": "Administrators only. Secrets are stored encrypted (AES-256-GCM, with a key kept on the server outside the repository). Shared with nobody but administrators until roles or users are given.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnectionChange" } } }
+        },
+        "responses": {
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnection" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/cloud-connections/types": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "cloudConnectionTypes",
+        "summary": "The cloud connection types this server can make",
+        "description": "Those whose PDI plugin is installed, with their fields, which of them are secret, and their authentication methods. Administrators only.",
+        "responses": {
+          "200": { "description": "The types", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/cloud-connections/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testCloudConnection",
+        "summary": "Test a cloud connection without saving it",
+        "description": "Lists the connection's root. With id, the saved connection, whose secrets fill those left out of the body. The error never contains a secret. Administrators only.",
+        "parameters": [{ "name": "id", "in": "query", "required": false, "schema": { "type": "string" } }],
+        "requestBody": {
+          "required": false,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnectionChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Whether it works", "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "error": { "type": "string" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/cloud-connections/{id}": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getCloudConnection",
+        "summary": "A cloud storage connection",
+        "responses": {
+          "200": { "description": "The connection", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnection" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "updateCloudConnection",
+        "summary": "Change a cloud storage connection",
+        "description": "Fields left out keep their values; a secret left out or null keeps the saved one. A rename is refused while datasets read from the connection.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnectionChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Changed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnection" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Datasets read from the connection; they are listed in problems", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "deleteCloudConnection",
+        "summary": "Delete a cloud storage connection",
+        "description": "While datasets read from it, answers 409 listing them unless confirm=true; they then fail to fetch with a clear message.",
+        "parameters": [{ "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Datasets read from the connection; they are listed in problems", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/cloud-connections/{id}/usage": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "cloudConnectionUsage",
+        "summary": "The datasets that read from a cloud connection",
+        "responses": {
+          "200": { "description": "The datasets", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "owner": { "type": "string" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/files/{name}/folders": {
+      "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "fileConnectionFolders",
+        "summary": "The subfolders of a folder of a file connection",
+        "description": "CWBA-367. For browsing under a connection's root: only a cloud connection shared with the caller, or a PDI connection an administrator allowed. Paths with .., an absolute path, %, $, backslashes and similar are refused.",
+        "parameters": [{ "name": "folder", "in": "query", "required": false, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The folders", "content": { "application/json": { "schema": { "type": "object", "properties": { "folders": { "type": "array", "items": { "type": "string" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/openapi.json": {
       "get": {
         "tags": ["About this API"],
@@ -1500,6 +1631,37 @@
           "recipient": { "type": "string", "minLength": 1, "maxLength": 255 },
           "type": { "type": "string", "enum": ["USER", "ROLE"] },
           "access": { "type": "string", "enum": ["READ", "WRITE"], "description": "READ: see and use it. WRITE: also change and delete it." }
+        }
+      },
+      "CloudConnection": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["s3", "azure", "gcs"] },
+          "settings": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Non-secret settings, such as auth, accessKey, region, endpoint, accountName" },
+          "secrets": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "Each secret field and whether a value is saved. Values are never returned." },
+          "bucket": { "type": "string" },
+          "prefix": { "type": ["string", "null"] },
+          "roles": { "type": "array", "items": { "type": "string" } },
+          "users": { "type": "array", "items": { "type": "string" } },
+          "createdBy": { "type": "string" },
+          "created": { "type": "string" },
+          "changedBy": { "type": "string" },
+          "changed": { "type": "string" }
+        }
+      },
+      "CloudConnectionChange": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["s3", "azure", "gcs"] },
+          "settings": { "type": "object", "additionalProperties": { "type": ["string", "null"] } },
+          "secrets": { "type": "object", "additionalProperties": { "type": ["string", "null"] }, "description": "Write-only. Left out or null keeps the saved value; an empty string removes it." },
+          "bucket": { "type": "string" },
+          "prefix": { "type": ["string", "null"] },
+          "roles": { "type": "array", "items": { "type": "string" } },
+          "users": { "type": "array", "items": { "type": "string" } }
         }
       },
       "Problem": {
