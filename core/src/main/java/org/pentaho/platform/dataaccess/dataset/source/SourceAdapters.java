@@ -87,8 +87,10 @@ public final class SourceAdapters {
     adapters.fileAccess = new FileConnectionAccess.InRepository();
     adapters.cloudConnections = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.InRepository();
     adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile );
-    adapters.cloudFiles = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles.Pdi();
+    adapters.cloudFiles = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles.Sdk();
     adapters.rolesOf = SourceAdapters::platformRolesOf;
+    adapters.allRoles = () -> platformList( true );
+    adapters.allUsers = () -> platformList( false );
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -115,6 +117,17 @@ public final class SourceAdapters {
       return java.util.List.of();
     }
     java.util.List<String> got = roles.getRolesForUser( null, user );
+    return got == null ? java.util.List.of() : got;
+  }
+
+  /** CWBA-376: the platform's roles or users, for choosing whom a cloud connection is shared with. */
+  private static java.util.List<String> platformList( boolean roles ) {
+    org.pentaho.platform.api.engine.IUserRoleListService list =
+      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.engine.IUserRoleListService.class );
+    if ( list == null ) {
+      return java.util.List.of();
+    }
+    java.util.List<String> got = roles ? list.getAllRoles() : list.getAllUsers();
     return got == null ? java.util.List.of() : got;
   }
 
@@ -244,6 +257,25 @@ public final class SourceAdapters {
     } );
   private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles cloudFiles;
   private java.util.function.Function<String, java.util.List<String>> rolesOf = user -> java.util.List.of();
+  /** CWBA-376: every role and user the platform lists (none unless set). */
+  private java.util.function.Supplier<java.util.List<String>> allRoles = java.util.List::of;
+  private java.util.function.Supplier<java.util.List<String>> allUsers = java.util.List::of;
+
+  public java.util.function.Supplier<java.util.List<String>> allRoles() {
+    return allRoles;
+  }
+
+  public java.util.function.Supplier<java.util.List<String>> allUsers() {
+    return allUsers;
+  }
+
+  /** The platform's roles and users, for sharing cloud connections (tests set their own). */
+  public SourceAdapters withPrincipals( java.util.function.Supplier<java.util.List<String>> roles,
+                                        java.util.function.Supplier<java.util.List<String>> users ) {
+    this.allRoles = roles;
+    this.allUsers = users;
+    return this;
+  }
 
   /** Cloud connections administrators made in the console (CWBA-367), their secrets encrypted. */
   public org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store cloudConnections() {
@@ -263,11 +295,6 @@ public final class SourceAdapters {
   private static final org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles NO_CLOUD =
     new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles() {
       @Override
-      public java.util.List<String> pdiTypes() {
-        return java.util.List.of();
-      }
-
-      @Override
       public java.util.List<RemoteFiles.Found> list( Opened c, String folder, String pattern ) throws java.io.IOException {
         throw new java.io.IOException( "This server can't read cloud storage" );
       }
@@ -280,6 +307,12 @@ public final class SourceAdapters {
       @Override
       public java.io.InputStream open( Opened c, String folder, String name ) throws java.io.IOException {
         throw new java.io.IOException( "This server can't read cloud storage" );
+      }
+
+      @Override
+      public Written write( Opened c, String folder, String name, java.nio.file.Path file, String contentType, boolean overwrite )
+        throws java.io.IOException {
+        throw new java.io.IOException( "This server can't write cloud storage" );
       }
 
       @Override

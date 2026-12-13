@@ -80,6 +80,72 @@ public class CloudConnectionsService {
     this.datasets = datasets;
   }
 
+  private Supplier<List<String>> allRoles = List::of;
+  private Supplier<List<String>> allUsers = List::of;
+
+  /** CWBA-376: the platform's roles and users, for the "Shared with" lists and for warning about unknown names. */
+  public CloudConnectionsService withPrincipals( Supplier<List<String>> roles, Supplier<List<String>> users ) {
+    this.allRoles = roles;
+    this.allUsers = users;
+    return this;
+  }
+
+  /** Roles or users matching a search, for the "Shared with" lists: at most {@code limit}, and whether there are more. */
+  public static final class Principals {
+    public final List<String> names;
+    public final boolean more;
+
+    Principals( List<String> names, boolean more ) {
+      this.names = names;
+      this.more = more;
+    }
+  }
+
+  /** CWBA-376: the platform's roles or users whose names contain {@code q} (ignoring case), searched on the server. */
+  public Principals principals( String kind, String q, Integer limit ) {
+    requireAdmin( "share cloud connections" );
+    boolean users = "users".equals( kind );
+    if ( !users && !"roles".equals( kind ) ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "kind", "kind is roles or users", null, null );
+    }
+    int max = limit == null ? 50 : Math.max( 1, Math.min( 100, limit ) );
+    String needle = q == null ? "" : q.trim().toLowerCase( Locale.ROOT );
+    List<String> all;
+    try {
+      all = ( users ? allUsers : allRoles ).get();
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The platform's " + kind + " couldn't be listed", e );
+      all = List.of();
+    }
+    List<String> found = all.stream().filter( n -> n != null && n.toLowerCase( Locale.ROOT ).contains( needle ) )
+      .sorted( String.CASE_INSENSITIVE_ORDER ).distinct().limit( max + 1L ).collect( Collectors.toList() );
+    boolean more = found.size() > max;
+    return new Principals( more ? found.subList( 0, max ) : found, more );
+  }
+
+  /**
+   * Names the connection is shared with that the platform doesn't list. They are kept: LDAP, AD and SSO users and
+   * groups often appear only once they sign in. Nothing is said when the platform can't list them.
+   */
+  List<String> unknownShares( CloudConnection c ) {
+    List<String> out = new ArrayList<>();
+    try {
+      List<String> roles = allRoles.get();
+      if ( !roles.isEmpty() ) {
+        c.getRoles().stream().filter( r -> !roles.contains( r ) )
+          .forEach( r -> out.add( "The role \"" + r + "\" isn't known on this server; it applies once a user with it signs in" ) );
+      }
+      List<String> users = allUsers.get();
+      if ( !users.isEmpty() ) {
+        c.getUsers().stream().filter( u -> !users.contains( u ) )
+          .forEach( u -> out.add( "The user \"" + u + "\" isn't known on this server; it applies once they sign in" ) );
+      }
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The platform's roles and users couldn't be listed", e );
+    }
+    return out.isEmpty() ? null : out;
+  }
+
   // ------------------------------------------------------------------------------------------------
   // What callers send and see
 
@@ -113,6 +179,8 @@ public class CloudConnectionsService {
     public final String created;
     public final String changedBy;
     public final String changed;
+    /** CWBA-376: after a save, names shared with that this server doesn't list (kept; see unknownShares). */
+    public List<String> warnings;
 
     AdminView( CloudConnection c ) {
       id = c.getId();
@@ -155,10 +223,10 @@ public class CloudConnectionsService {
     }
   }
 
-  /** The connection types this server can make: those whose PDI plugin is installed. */
+  /** The connection types this server can make: every provider, each through its own SDK (CWBA-376). */
   public List<CloudTypes.Type> types() {
     requireAdmin( "manage cloud connections" );
-    return CloudTypes.available( files.pdiTypes() );
+    return CloudTypes.ALL;
   }
 
   public List<AdminView> list() {
@@ -186,7 +254,9 @@ public class CloudConnectionsService {
     all.add( c );
     store.set( all );
     audit( "create", c, "type=" + c.getType() + " root=" + root( c ) + shares( c ) );
-    return new AdminView( c );
+    AdminView v = new AdminView( c );
+    v.warnings = unknownShares( c );
+    return v;
   }
 
   /** Changes a connection; a rename is refused while datasets read from it (they name it). */
@@ -207,7 +277,9 @@ public class CloudConnectionsService {
     current.setChanged( Instant.now().toString() );
     store.set( all );
     audit( "change", current, changes( before, current ) );
-    return new AdminView( current );
+    AdminView v = new AdminView( current );
+    v.warnings = unknownShares( current );
+    return v;
   }
 
   /** Deletes a connection; while datasets read from it, only with {@code confirm} (they then fail to fetch). */
@@ -297,9 +369,6 @@ public class CloudConnectionsService {
     }
     String typeKey = r.type == null ? c.getType() : r.type.trim().toLowerCase( Locale.ROOT );
     CloudTypes.Type t = CloudTypes.of( typeKey ).orElseThrow( () -> invalid( "type", "must be one of s3, azure or gcs" ) );
-    if ( ( creating || !t.key.equals( c.getType() ) ) && CloudTypes.available( files.pdiTypes() ).stream().noneMatch( x -> x == t ) ) {
-      throw invalid( "type", "needs PDI's " + t.label + " plugin, which this server doesn't have" );
-    }
     boolean typeChanged = c.getType() != null && !t.key.equals( c.getType() );
 
     Map<String, String> settings = new LinkedHashMap<>( typeChanged ? Map.of() : c.getSettings() );

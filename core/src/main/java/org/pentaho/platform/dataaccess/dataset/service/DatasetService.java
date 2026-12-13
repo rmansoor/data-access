@@ -775,7 +775,8 @@ public class DatasetService {
   public CloudConnectionsService cloud() {
     if ( cloud == null ) {
       cloud = new CloudConnectionsService( permissions, currentUser, sources.cloudConnections(), sources.cloudSecrets(), sources.cloudFiles(),
-        this::pdiConnectionNames, sources.rolesOf(), org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(), store::list );
+        this::pdiConnectionNames, sources.rolesOf(), org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(), store::list )
+        .withPrincipals( sources.allRoles(), sources.allUsers() );
     }
     return cloud;
   }
