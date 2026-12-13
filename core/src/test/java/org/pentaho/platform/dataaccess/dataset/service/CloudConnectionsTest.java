@@ -58,6 +58,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -83,11 +84,6 @@ public class CloudConnectionsTest {
 
   /** Buckets as local folders: {@code cloud/<bucket>/<path>}. */
   private final class LocalCloud implements CloudFiles {
-    @Override
-    public List<String> pdiTypes() {
-      return List.of( "s3", "abfss" );
-    }
-
     private Path dir( Opened c, String folder ) {
       secretsSeen.set( c.secrets );
       return cloudRoot.resolve( c.connection.getBucket() ).resolve( CloudPaths.underRoot( c.connection, folder ) );
@@ -118,6 +114,17 @@ public class CloudConnectionsTest {
     @Override
     public InputStream open( Opened c, String folder, String name ) throws IOException {
       return Files.newInputStream( dir( c, folder ).resolve( name ) );
+    }
+
+    @Override
+    public Written write( Opened c, String folder, String name, Path file, String contentType, boolean overwrite ) throws IOException {
+      Path to = dir( c, folder ).resolve( name );
+      if ( !overwrite && Files.exists( to ) ) {
+        throw new AlreadyExists( name );
+      }
+      Files.createDirectories( to.getParent() );
+      Files.copy( file, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING );
+      return new Written( name, Files.size( to ) );
     }
 
     @Override
@@ -171,7 +178,9 @@ public class CloudConnectionsTest {
     Path key = folder.getRoot().toPath().resolve( "secrets.key" );
     SourceAdapters sources = new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections )
       .withPublisher( new InMemoryModelPublisher() ).withRemote( new Pdi() ).withFileAccess( new FileConnectionAccess.InMemory() )
-      .withCloud( stored, new CloudSecrets( () -> key ), new LocalCloud(), u -> roles.getOrDefault( u, List.of() ) );
+      .withCloud( stored, new CloudSecrets( () -> key ), new LocalCloud(), u -> roles.getOrDefault( u, List.of() ) )
+      .withPrincipals( () -> List.of( "Administrator", "Business Analyst", "Power User", "Report Author" ),
+        () -> java.util.stream.IntStream.range( 0, 300 ).mapToObj( i -> "user" + i ).collect( Collectors.toList() ) );
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
       public boolean canView() {
@@ -344,6 +353,35 @@ public class CloudConnectionsTest {
   }
 
   @Test
+  public void sharedWithIsPickedFromTheServersListsOrTyped() {
+    // CWBA-376: roles and users searched on the server, a page at a time
+    CloudConnectionsService.Principals r = service.cloud().principals( "roles", "an", null );
+    assertEquals( List.of( "Business Analyst" ), r.names );
+    CloudConnectionsService.Principals u = service.cloud().principals( "users", "USER1", 5 );
+    assertEquals( 5, u.names.size() );
+    assertTrue( u.more );
+    assertTrue( u.names.stream().allMatch( n -> n.startsWith( "user1" ) ) );
+    assertEquals( "kind", refused( () -> service.cloud().principals( "groups", "", null ) ).getPath() );
+    // a typed name the server doesn't list is kept, with a warning (an SSO user who hasn't signed in yet)
+    CloudConnectionsService.Request req = s3( "Shared", List.of( "Business Analyst", "Okta Finance" ) );
+    req.users = List.of( "user7", "alice@example.com" );
+    CloudConnectionsService.AdminView v = service.cloud().create( req );
+    assertEquals( List.of( "Business Analyst", "Okta Finance" ), v.roles );
+    assertEquals( List.of( "user7", "alice@example.com" ), v.users );
+    assertEquals( 2, v.warnings.size() );
+    assertTrue( v.warnings.get( 0 ), v.warnings.get( 0 ).contains( "Okta Finance" ) );
+    assertTrue( v.warnings.get( 1 ), v.warnings.get( 1 ).contains( "alice@example.com" ) );
+    // known names only: no warnings
+    req.roles = List.of( "Power User" );
+    req.users = List.of( "user7" );
+    assertNull( service.cloud().update( v.id, req ).warnings );
+    // only administrators search
+    user.set( "suzy" );
+    roles.put( "suzy", List.of( "Power User" ) );
+    assertThrows( DatasetApiException.class, () -> service.cloud().principals( "users", "", null ) );
+  }
+
+  @Test
   public void requestsAreChecked() {
     // A PDI connection's name can't be reused, nor another cloud connection's.
     assertEquals( "name", refused( () -> service.cloud().create( s3( "ETL", List.of() ) ) ).getPath() );
@@ -361,7 +399,11 @@ public class CloudConnectionsTest {
     assertEquals( Map.of(), stored.byId( v.id ).get().getSecrets() );
     CloudConnectionsService.Request gcs = s3( "Google", List.of() );
     gcs.type = "gcs";
-    assertTrue( refused( () -> service.cloud().create( gcs ) ).getMessage().contains( "plugin" ) );
+    // CWBA-376: every provider is offered (its own SDK); a Google connection needs its service account key
+    gcs.settings = Map.of();
+    gcs.secrets = Map.of();
+    assertEquals( "secrets.serviceAccountKey", refused( () -> service.cloud().create( gcs ) ).getPath() );
+    assertEquals( List.of( "s3", "azure", "gcs" ), service.cloud().types().stream().map( t -> t.key ).toList() );
     CloudConnectionsService.Request endpoint = s3( "Minio", List.of() );
     endpoint.settings = Map.of( "auth", "keys", "accessKey", "a", "endpoint", "file:///etc" );
     assertEquals( "settings.endpoint", refused( () -> service.cloud().create( endpoint ) ).getPath() );

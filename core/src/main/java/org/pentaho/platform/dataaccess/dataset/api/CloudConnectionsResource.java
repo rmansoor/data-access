@@ -62,7 +62,17 @@ public class CloudConnectionsResource {
     return DatasetsResource.respond( () -> ok( cloud().list() ) );
   }
 
-  /** The types this server can make (PDI's plugin installed), with their fields: {@code [{key, label, auth, fields}]}. */
+  /**
+   * CWBA-376: roles or users for "Shared with", searched on the server: {@code ?kind=roles|users&q=&limit=} answers
+   * {@code {names, more}} (at most 100). Administrators only.
+   */
+  @GET
+  @Path( "principals" )
+  public Response principals( @QueryParam( "kind" ) String kind, @QueryParam( "q" ) String q, @QueryParam( "limit" ) Integer limit ) {
+    return DatasetsResource.respond( () -> ok( cloud().principals( kind, q, limit ) ) );
+  }
+
+  /** Every type, each through its own SDK, with its fields and S3's presets: {@code [{key, label, auth, fields, presets?}]}. */
   @GET
   @Path( "types" )
   public Response types() {

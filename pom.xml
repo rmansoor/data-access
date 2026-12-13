@@ -25,6 +25,12 @@
     <module>assemblies</module>
   </modules>
   <properties>
+    <!-- Cloud connections' SDKs (CWBA-376) -->
+    <aws-sdk.version>2.42.13</aws-sdk.version>
+    <azure-storage-blob.version>12.33.0</azure-storage-blob.version>
+    <azure-core-http-okhttp.version>1.13.4</azure-core-http-okhttp.version>
+    <azure-identity.version>1.18.2</azure-identity.version>
+    <google-cloud-storage.version>2.62.0</google-cloud-storage.version>
     <pentaho-reporting.version>11.1.0.0-SNAPSHOT</pentaho-reporting.version>
     <mockito.version>5.10.0</mockito.version>
     <objenesis.version>3.3</objenesis.version>

@@ -1124,12 +1124,30 @@
         }
       }
     },
+    "/data-access/api/v2/settings/cloud-connections/principals": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "cloudConnectionPrincipals",
+        "summary": "Roles or users to share a cloud connection with, searched on the server",
+        "description": "The platform's roles or users whose names contain q (ignoring case), at most limit (50, up to 100), and whether there are more. A name the server doesn't list can still be shared with; saving it answers a warning. Administrators only.",
+        "parameters": [
+          {"name": "kind", "in": "query", "required": true, "schema": {"type": "string", "enum": ["roles", "users"]}},
+          {"name": "q", "in": "query", "schema": {"type": "string"}},
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100}}
+        ],
+        "responses": {
+          "200": {"description": "Matching names", "content": {"application/json": {"schema": {"type": "object", "properties": {"names": {"type": "array", "items": {"type": "string"}}, "more": {"type": "boolean"}}}}}},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
     "/data-access/api/v2/settings/cloud-connections/types": {
       "get": {
         "tags": ["Datasets"],
         "operationId": "cloudConnectionTypes",
         "summary": "The cloud connection types this server can make",
-        "description": "Those whose PDI plugin is installed, with their fields, which of them are secret, and their authentication methods. Administrators only.",
+        "description": "Every provider (CWBA-376: each through its vendor's SDK), with its fields, which of them are secret, its authentication methods, and for S3 the S3-compatible presets (MinIO, Wasabi, Cloudflare R2, Backblaze B2, IBM COS, OCI). Administrators only.",
         "responses": {
           "200": { "description": "The types", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
           "403": { "$ref": "#/components/responses/Forbidden" }

@@ -42,6 +42,14 @@
               <exclude>*sources*</exclude>
             </excludes>
           </fileSet>
+          <!-- CWBA-376: the cloud SDKs (core's target/cloud-libs) -->
+          <fileSet>
+            <directory>${project.build.directory}/cloud-libs</directory>
+            <outputDirectory>lib</outputDirectory>
+            <includes>
+              <include>*.jar</include>
+            </includes>
+          </fileSet>
         </fileSets>
       </sources>
     </moduleSet>

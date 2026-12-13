@@ -91,25 +91,11 @@ public class CloudSecretsAndPathsTest {
   }
 
   @Test
-  public void onlyTheChosenAuthenticationMethodsSettingsReachPdi() {
-    CloudConnection c = new CloudConnection();
-    c.setType( "s3" );
-    c.getSettings().put( "auth", "iam" );
-    c.getSettings().put( "region", "us-east-2" );
-    java.util.Map<String, Object> p = CloudTypes.pdiSettings( CloudTypes.S3, c, java.util.Map.of( "secretKey", "unused" ) );
-    assertFalse( p.containsKey( "secretKey" ) );
-    assertEquals( "us-east-2", p.get( "region" ) );
-    assertEquals( "0", p.get( "connectionType" ) );
-
-    c.getSettings().put( "auth", "keys" );
-    c.getSettings().put( "accessKey", "AKIA1" );
-    c.getSettings().put( "endpoint", "http://127.0.0.1:9000" );
-    p = CloudTypes.pdiSettings( CloudTypes.S3, c, java.util.Map.of( "secretKey", "s3cr3t" ) );
-    assertEquals( "s3cr3t", p.get( "secretKey" ) );
-    assertEquals( "1", p.get( "connectionType" ) );
-    assertEquals( "true", p.get( "pathStyleAccess" ) );
-
-    assertEquals( List.of( CloudTypes.S3 ), CloudTypes.available( List.of( "s3", "hdfs" ) ) );
-    assertEquals( 3, CloudTypes.available( List.of( "gs", "abfss", "s3" ) ).size() );
+  public void everyProviderIsOfferedWithTheS3CompatiblePresets() {
+    // CWBA-376: every provider through its own SDK, always available
+    assertEquals( List.of( "s3", "azure", "gcs" ), CloudTypes.ALL.stream().map( t -> t.key ).toList() );
+    assertEquals( List.of( "minio", "wasabi", "r2", "b2", "ibm", "oci" ), CloudTypes.S3.presets.stream().map( p -> p.key ).toList() );
+    assertTrue( CloudTypes.S3.field( "preset" ).get().choices.contains( "r2" ) );
+    assertTrue( CloudTypes.AZURE.field( "endpoint" ).isPresent() && CloudTypes.GCS.field( "endpoint" ).isPresent() );
   }
 }

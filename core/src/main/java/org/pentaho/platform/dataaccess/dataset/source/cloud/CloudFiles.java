@@ -11,39 +11,31 @@
  ******************************************************************************/
 package org.pentaho.platform.dataaccess.dataset.source.cloud;
 
-import org.apache.commons.vfs2.FileObject;
-import org.apache.commons.vfs2.FileType;
-import org.pentaho.di.connections.ConnectionDetails;
-import org.pentaho.di.connections.ConnectionManager;
-import org.pentaho.di.core.bowl.BaseBowl;
-import org.pentaho.di.core.bowl.DefaultBowl;
-import org.pentaho.di.core.variables.VariableSpace;
-import org.pentaho.di.core.variables.Variables;
-import org.pentaho.di.core.vfs.KettleVFS;
-import org.pentaho.di.shared.SharedObjectsIO;
-import org.pentaho.metastore.api.IMetaStore;
-import org.pentaho.metastore.stores.memory.MemoryMetaStore;
 import org.pentaho.platform.dataaccess.dataset.source.RemoteFiles;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
- * Reads the files of a cloud connection (CWBA-367): a folder's files and subfolders, a file's content, and a test that
- * the root can be listed. Every path is relative to the connection's root ({@link CloudPaths}).
+ * Reads and writes the files of a cloud connection (CWBA-367, CWBA-376): a folder's files and subfolders, a file's
+ * content, writing a file, and a test that the root can be listed. Every path is relative to the connection's root
+ * ({@link CloudPaths}); nothing outside it is reachable.
  */
 public interface CloudFiles {
 
-  /** A connection ready to read: as stored, plus its secrets in clear (never kept, logged or returned). */
+  /** A connection ready to use: as stored, plus its secrets in clear (never kept, logged or returned). */
   final class Opened {
     public final CloudConnection connection;
     public final Map<String, String> secrets;
@@ -54,8 +46,23 @@ public interface CloudFiles {
     }
   }
 
-  /** PDI's installed connection types (such as s3, abfss, gs): the cloud types offered are those with a plugin. */
-  List<String> pdiTypes();
+  /** A file written: its key in the bucket and its size. */
+  final class Written {
+    public final String key;
+    public final long size;
+
+    public Written( String key, long size ) {
+      this.key = key;
+      this.size = size;
+    }
+  }
+
+  /** A write refused because a file of that name is there and overwriting wasn't asked for. */
+  final class AlreadyExists extends IOException {
+    public AlreadyExists( String key ) {
+      super( "A file named " + key.substring( key.lastIndexOf( '/' ) + 1 ) + " is already there; it isn't replaced unless overwriting is on" );
+    }
+  }
 
   /** The files in {@code folder} matching {@code pattern} (a glob; any when blank), newest first. */
   List<RemoteFiles.Found> list( Opened c, String folder, String pattern ) throws IOException;
@@ -65,179 +72,187 @@ public interface CloudFiles {
 
   InputStream open( Opened c, String folder, String name ) throws IOException;
 
+  /**
+   * Writes a local file as {@code name} in {@code folder} (CWBA-376, for CWBA-377's scheduled output). An existing
+   * file of that name is replaced only when {@code overwrite}; otherwise {@link AlreadyExists}, checked by the store
+   * itself (a conditional create), so two writers can't both win.
+   */
+  Written write( Opened c, String folder, String name, Path file, String contentType, boolean overwrite ) throws IOException;
+
   /** Lists the root; throws with the reason when it can't. */
   void test( Opened c ) throws IOException;
 
-  /**
-   * Through PDI's own connection types: for each request the connection is made in memory, in a metastore of its own,
-   * and read through {@code pvfs://}. It is never saved where PDI keeps connections, so it isn't one of PDI's named
-   * connections and nothing else on the server can use it.
-   */
-  final class Pdi implements CloudFiles {
+  /** One bucket of one provider, through its SDK; paths are keys in the bucket ("" is the bucket's top). */
+  interface Store extends AutoCloseable {
+    /** The files directly in {@code dir} (no trailing slash; "" for the top) whose names match. */
+    List<RemoteFiles.Found> files( String dir, Pattern match ) throws IOException;
 
-    private static final com.fasterxml.jackson.databind.ObjectMapper SETTER = new com.fasterxml.jackson.databind.ObjectMapper()
-      .configure( com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false )
-      .setVisibility( com.fasterxml.jackson.annotation.PropertyAccessor.ALL, com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.NONE )
-      .setVisibility( com.fasterxml.jackson.annotation.PropertyAccessor.SETTER, com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.PUBLIC_ONLY );
+    List<String> folders( String dir ) throws IOException;
 
-    /** A bowl whose only connection is the one being read. */
-    private static final class OneConnection extends BaseBowl {
-      private final IMetaStore store = new MemoryMetaStore();
+    InputStream read( String key ) throws IOException;
 
-      @Override
-      public IMetaStore getMetastore() {
-        return store;
-      }
+    /** Writes {@code file} at {@code key}; {@link AlreadyExists} unless {@code overwrite} when one is there. */
+    void write( String key, Path file, String contentType, boolean overwrite ) throws IOException;
 
-      @Override
-      public SharedObjectsIO getSharedObjectsIO() {
-        return DefaultBowl.getInstance().getSharedObjectsIO();
-      }
-
-      @Override
-      public VariableSpace getADefaultVariableSpace() {
-        // No server variables: nothing in a path or setting can expand to one.
-        return new Variables();
-      }
-    }
+    /** A request that needs the credentials and the bucket: listing at most one entry in {@code dir}. */
+    void probe( String dir ) throws IOException;
 
     @Override
-    public List<String> pdiTypes() {
-      List<String> out = new ArrayList<>();
-      ConnectionManager.getInstance().getProviders().forEach( p -> out.add( p.getKey() ) );
-      return out;
+    void close();
+  }
+
+  /** The most entries one listing returns (a folder with more lists its first ones). */
+  int MAX_ENTRIES = 10_000;
+
+  /**
+   * Through each vendor's own SDK (CWBA-376): AWS SDK v2 for S3 and S3-compatible stores, Azure Storage Blob, and
+   * Google Cloud Storage. A client is made per connection version (every save changes the "changed" stamp) and kept
+   * while used, the least recently used closed past {@link #MAX_CLIENTS}.
+   */
+  final class Sdk implements CloudFiles {
+    static final int MAX_CLIENTS = 64;
+    private final Function<Opened, Store> factory;
+    private final Map<String, Store> clients = new LinkedHashMap<>( 16, 0.75f, true ) {
+      @Override
+      protected boolean removeEldestEntry( Map.Entry<String, Store> eldest ) {
+        if ( size() > MAX_CLIENTS ) {
+          eldest.getValue().close();
+          return true;
+        }
+        return false;
+      }
+    };
+
+    public Sdk() {
+      this( Sdk::make );
+    }
+
+    /** With another way to make a store (tests). */
+    public Sdk( Function<Opened, Store> factory ) {
+      this.factory = factory;
+    }
+
+    static Store make( Opened c ) {
+      CloudTypes.Type t = CloudTypes.of( c.connection.getType() )
+        .orElseThrow( () -> new IllegalArgumentException( "Unknown connection type " + c.connection.getType() ) );
+      if ( t == CloudTypes.S3 ) {
+        return new S3Store( c );
+      }
+      if ( t == CloudTypes.AZURE ) {
+        return new AzureStore( c );
+      }
+      return new GcsStore( c );
+    }
+
+    private Store store( Opened c ) throws IOException {
+      String bucketProblem = CloudPaths.nameProblem( c.connection.getBucket() );
+      if ( bucketProblem != null ) {
+        throw new IOException( "The connection's bucket " + bucketProblem );
+      }
+      String key = digest( c.connection.getId() + "\n" + c.connection.getChanged() + "\n" + c.connection.getType() );
+      synchronized ( clients ) {
+        Store s = clients.get( key );
+        if ( s != null ) {
+          return s;
+        }
+      }
+      Store made;
+      try {
+        made = factory.apply( c );
+      } catch ( RuntimeException e ) {
+        throw new IOException( scrub( message( e ), c.secrets ), e );
+      }
+      synchronized ( clients ) {
+        Store raced = clients.putIfAbsent( key, made );
+        if ( raced != null ) {
+          made.close();
+          return raced;
+        }
+        return made;
+      }
     }
 
     @Override
     public List<RemoteFiles.Found> list( Opened c, String folder, String pattern ) throws IOException {
       Pattern p = RemoteFiles.glob( pattern );
-      List<RemoteFiles.Found> out = new ArrayList<>();
-      for ( FileObject f : children( c, folder ) ) {
-        String name = f.getName().getBaseName();
-        if ( f.getType() == FileType.FILE && p.matcher( name ).matches() ) {
-          out.add( new RemoteFiles.Found( name, Instant.ofEpochMilli( f.getContent().getLastModifiedTime() ), f.getContent().getSize() ) );
-        }
-      }
+      List<RemoteFiles.Found> out = call( c, s -> s.files( dir( c, folder ), p ) );
+      out = new ArrayList<>( out );
       out.sort( RemoteFiles.NEWEST );
       return out;
     }
 
     @Override
     public List<String> folders( Opened c, String folder ) throws IOException {
-      List<String> out = new ArrayList<>();
-      for ( FileObject f : children( c, folder ) ) {
-        if ( f.getType() == FileType.FOLDER ) {
-          out.add( f.getName().getBaseName() );
-        }
-      }
+      List<String> out = new ArrayList<>( call( c, s -> s.folders( dir( c, folder ) ) ) );
       out.sort( String::compareTo );
       return out;
     }
 
     @Override
     public InputStream open( Opened c, String folder, String name ) throws IOException {
-      String problem = CloudPaths.nameProblem( name );
-      if ( problem != null ) {
-        throw new IOException( "The file name " + problem );
-      }
-      String path = CloudPaths.underRoot( c.connection, folder );
-      FileObject f = resolve( c, path.isEmpty() ? name : path + "/" + name );
-      if ( f.getType() != FileType.FILE ) {
-        throw new IOException( "No file " + name + " in " + ( folder == null || folder.isEmpty() ? "the root folder" : folder ) );
-      }
-      return f.getContent().getInputStream();
+      String key = key( c, folder, name );
+      return call( c, s -> s.read( key ) );
+    }
+
+    @Override
+    public Written write( Opened c, String folder, String name, Path file, String contentType, boolean overwrite ) throws IOException {
+      String key = key( c, folder, name );
+      long size = Files.size( file );
+      call( c, s -> {
+        s.write( key, file, contentType, overwrite );
+        return null;
+      } );
+      return new Written( key, size );
     }
 
     @Override
     public void test( Opened c ) throws IOException {
-      children( c, "" );
+      call( c, s -> {
+        s.probe( dir( c, "" ) );
+        return null;
+      } );
     }
 
-    private FileObject[] children( Opened c, String folder ) throws IOException {
-      FileObject dir = resolve( c, CloudPaths.underRoot( c.connection, folder ) );
-      if ( !dir.exists() ) {
-        throw new IOException( "No folder " + ( folder == null || folder.isEmpty() ? "at the connection's root" : folder ) );
-      }
-      if ( dir.getType() != FileType.FOLDER ) {
-        throw new IOException( ( folder == null || folder.isEmpty() ? "The connection's root" : folder ) + " isn't a folder" );
-      }
-      return dir.getChildren();
-    }
-
-    private FileObject resolve( Opened c, String pathInBucket ) throws IOException {
-      CloudTypes.Type t = CloudTypes.of( c.connection.getType() )
-        .orElseThrow( () -> new IOException( "Unknown connection type " + c.connection.getType() ) );
-      String bucket = c.connection.getBucket();
-      String bucketProblem = CloudPaths.nameProblem( bucket );
-      if ( bucketProblem != null ) {
-        throw new IOException( "The connection's bucket " + bucketProblem );
-      }
-      Bound b = bind( t, c );
-      String url = "pvfs://" + b.name + "/" + bucket + ( pathInBucket.isEmpty() ? "" : "/" + pathInBucket );
+    /** The folder's key under the connection's root; a path that would leave it is an IOException like any other. */
+    private static String dir( Opened c, String folder ) throws IOException {
       try {
-        return KettleVFS.getInstance( b.bowl ).getFileObject( url );
-      } catch ( Exception e ) {
-        throw new IOException( scrub( e.getMessage(), c.secrets ), e );
+        return CloudPaths.underRoot( c.connection, folder );
+      } catch ( IllegalArgumentException e ) {
+        throw new IOException( e.getMessage() );
       }
     }
 
-    /** A connection made in memory, kept while PDI may use it: PDI holds its manager only weakly. */
-    private static final class Bound {
-      final OneConnection bowl;
-      final ConnectionManager manager;
-      final String name;
-
-      Bound( OneConnection bowl, ConnectionManager manager, String name ) {
-        this.bowl = bowl;
-        this.manager = manager;
-        this.name = name;
+    private static String key( Opened c, String folder, String name ) throws IOException {
+      String problem = CloudPaths.nameProblem( name );
+      if ( problem != null ) {
+        throw new IOException( "The file name " + problem );
       }
+      String path = dir( c, folder );
+      return path.isEmpty() ? name : path + "/" + name;
     }
 
-    private static final int MAX_BOUND = 128;
-    private static final java.util.concurrent.atomic.AtomicLong GENERATION = new java.util.concurrent.atomic.AtomicLong();
-    /** By connection version, most recently used last. */
-    private static final Map<String, Bound> BOUND = new java.util.LinkedHashMap<>( 16, 0.75f, true ) {
-      @Override
-      protected boolean removeEldestEntry( Map.Entry<String, Bound> eldest ) {
-        return size() > MAX_BOUND;
-      }
-    };
+    private interface Call<T> {
+      T on( Store s ) throws IOException;
+    }
 
-    private Bound bind( CloudTypes.Type t, Opened c ) throws IOException {
-      Map<String, Object> settings = CloudTypes.pdiSettings( t, c.connection, c.secrets );
-      // Every save changes the connection's "changed" stamp (and each test has its own), so this names one version.
-      String key = digest( c.connection.getId() + "\n" + c.connection.getChanged() + "\n" + t.pdiType );
-      synchronized ( BOUND ) {
-        Bound b = BOUND.get( key );
-        if ( b != null ) {
-          return b;
-        }
-      }
-      OneConnection bowl = new OneConnection();
-      ConnectionManager manager = ConnectionManager.getInstance( bowl );
-      ConnectionDetails details = manager.createConnectionDetails( t.pdiType );
-      if ( details == null ) {
-        throw new IOException( "This server has no " + t.label + " support (PDI's " + t.pdiType + " plugin isn't installed)" );
-      }
+    /** A store call whose failures never carry a secret. */
+    private <T> T call( Opened c, Call<T> call ) throws IOException {
+      Store s = store( c );
       try {
-        SETTER.updateValue( details, settings );
-      } catch ( com.fasterxml.jackson.databind.JsonMappingException e ) {
-        throw new IOException( "The settings don't fit a " + t.label + " connection", e );
-      }
-      // A name never used before: PDI caches file systems by connection name, and one cached for a bowl that was let go
-      // can't be used again.
-      String name = "cloud-" + key.substring( 0, 12 ) + "-" + GENERATION.incrementAndGet();
-      details.setName( name );
-      manager.save( details );
-      Bound b = new Bound( bowl, manager, name );
-      synchronized ( BOUND ) {
-        Bound raced = BOUND.putIfAbsent( key, b );
-        return raced != null ? raced : b;
+        return call.on( s );
+      } catch ( AlreadyExists e ) {
+        throw e;
+      } catch ( IOException | RuntimeException e ) {
+        throw new IOException( scrub( message( e ), c.secrets ), e );
       }
     }
 
-    private static String digest( String s ) {
+    private static String message( Throwable e ) {
+      String m = e.getMessage();
+      return m == null || m.isBlank() ? e.getClass().getSimpleName() : m;
+    }
+
+    static String digest( String s ) {
       try {
         byte[] d = MessageDigest.getInstance( "SHA-256" ).digest( s.getBytes( StandardCharsets.UTF_8 ) );
         return HexFormat.of().formatHex( d, 0, 12 );
@@ -259,5 +274,10 @@ public interface CloudFiles {
       }
     }
     return m;
+  }
+
+  /** The folder prefix of {@code dir} for a listing: "" for the top, else "dir/". */
+  static String prefix( String dir ) {
+    return dir == null || dir.isEmpty() ? "" : dir + "/";
   }
 }
