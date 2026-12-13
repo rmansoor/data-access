@@ -55,6 +55,14 @@
   <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudConnectionsResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <!-- Scheduled output to cloud connections (CWBA-377): the schedule dialog's targets, and the platform's hook
+       (registered only on a platform that has ICloudOutputTarget). -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudOutputResource">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
+  <bean class="org.pentaho.platform.dataaccess.dataset.output.CloudOutputRegistrar" init-method="register" destroy-method="unregister">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />

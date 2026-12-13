@@ -160,6 +160,8 @@ public class CloudConnectionsService {
     public String prefix;
     public List<String> roles = new ArrayList<>();
     public List<String> users = new ArrayList<>();
+    /** CWBA-377: allow scheduled output; null keeps the saved choice. */
+    public Boolean allowOutput;
   }
 
   /** A connection as administrators see it: everything but secrets, which show only whether one is saved. */
@@ -179,6 +181,8 @@ public class CloudConnectionsService {
     public final String created;
     public final String changedBy;
     public final String changed;
+    /** CWBA-377: whether scheduled reports may write their output here. */
+    public final boolean allowOutput;
     /** CWBA-376: after a save, names shared with that this server doesn't list (kept; see unknownShares). */
     public List<String> warnings;
 
@@ -198,6 +202,7 @@ public class CloudConnectionsService {
       created = c.getCreated();
       changedBy = c.getChangedBy();
       changed = c.getChanged();
+      allowOutput = c.isAllowOutput();
     }
   }
 
@@ -466,6 +471,9 @@ public class CloudConnectionsService {
     c.setPrefix( prefix );
     c.setRoles( roles );
     c.setUsers( users );
+    if ( r.allowOutput != null ) {
+      c.setAllowOutput( r.allowOutput );
+    }
   }
 
   private static List<String> cleanNames( List<String> names, String path ) {
@@ -592,6 +600,212 @@ public class CloudConnectionsService {
     }
   }
 
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-377: scheduled output to a cloud connection
+
+  /** Why output can't go to a folder of a connection for a user (the platform's ICloudOutputTarget.Check names). */
+  public enum OutputCheck { OK, NO_CONNECTION, OUTPUT_NOT_ALLOWED, NOT_SHARED, BAD_PATH }
+
+  /** A connection a user may send scheduled output to: what the schedule dialog shows (never a secret). */
+  public static final class OutputTarget {
+    public final String id;
+    public final String name;
+    public final String type;
+    public final String bucket;
+    public final String prefix;
+
+    OutputTarget( CloudConnection c ) {
+      id = c.getId();
+      name = c.getName();
+      type = c.getType();
+      bucket = c.getBucket();
+      prefix = c.getPrefix();
+    }
+  }
+
+  private static final Log OUTPUT_AUDIT = LogFactory.getLog( "org.pentaho.platform.dataaccess.dataset.audit.CloudOutput" );
+
+  /** The connections {@code owner} (the caller unless an administrator asks for someone else) may send output to. */
+  public List<OutputTarget> outputTargets( String owner ) {
+    String who = ownerFor( owner );
+    List<String> roles = rolesOfUser( who );
+    boolean admin = roles.contains( adminRole );
+    return store.get().stream().filter( c -> c.isAllowOutput() && mayUse( c, who, roles, admin ) )
+      .sorted( ( a, b ) -> a.getName().compareToIgnoreCase( b.getName() ) ).map( OutputTarget::new ).collect( Collectors.toList() );
+  }
+
+  /** The subfolders of a folder of an output target, for the schedule dialog; the same rights as {@link #outputTargets}. */
+  public List<String> outputFolders( String id, String folder, String owner ) {
+    String who = ownerFor( owner );
+    String f = folder == null ? "" : folder;
+    OutputCheck check = checkOutput( id, f, who );
+    if ( check != OutputCheck.OK ) {
+      throw outputRefused( check, id, who );
+    }
+    CloudFiles.Opened c = opened( store.byId( id ).orElseThrow() );
+    try {
+      return files.folders( c, f );
+    } catch ( IOException | RuntimeException e ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "folder", "The folder couldn't be read: " + reason( e, c ), null, null );
+    }
+  }
+
+  /**
+   * Whether {@code user} may write output under {@code folder} of connection {@code id}: it exists, allows output, is
+   * shared with them (their roles read now, not from a session), and the folder stays under the root.
+   */
+  public OutputCheck checkOutput( String id, String folder, String user ) {
+    if ( folder == null || CloudPaths.problem( folder ) != null || folder.startsWith( "/" ) ) {
+      return OutputCheck.BAD_PATH;
+    }
+    CloudConnection c = id == null ? null : store.byId( id ).orElse( null );
+    if ( c == null ) {
+      return OutputCheck.NO_CONNECTION;
+    }
+    if ( !c.isAllowOutput() ) {
+      return OutputCheck.OUTPUT_NOT_ALLOWED;
+    }
+    List<String> roles = rolesOfUser( user );
+    return mayUse( c, user, roles, roles.contains( adminRole ) ) ? OutputCheck.OK : OutputCheck.NOT_SHARED;
+  }
+
+  /** A check's reason in words, for the run's history and the schedule dialog. */
+  public String outputMessage( OutputCheck check, String id, String user ) {
+    String name = describeOutput( id );
+    String which = name == null ? "The cloud connection" : "The cloud connection \"" + name + "\"";
+    switch ( check ) {
+      case NO_CONNECTION:
+        return "There is no cloud connection " + ( id == null ? "" : id ) + " any more; an administrator may have deleted it";
+      case OUTPUT_NOT_ALLOWED:
+        return which + " doesn't allow scheduled output; an administrator allows it (Administration › Cloud connections)";
+      case NOT_SHARED:
+        return which + " isn't shared with " + user + "; an administrator shares it (Administration › Cloud connections)";
+      case BAD_PATH:
+        return "The output folder isn't under the connection's root folder";
+      default:
+        return "OK";
+    }
+  }
+
+  /** A connection's name, or null; never a secret. */
+  public String describeOutput( String id ) {
+    return id == null ? null : store.byId( id ).map( CloudConnection::getName ).orElse( null );
+  }
+
+  /** Whether an output object is already there (for a no-overwrite run, before it renders). */
+  public boolean outputExists( String id, String objectKey, String user ) throws IOException {
+    String[] fn = splitKey( objectKey );
+    CloudFiles.Opened c = checkedForOutput( id, fn[ 0 ], user );
+    return files.list( c, fn[ 0 ], fn[ 1 ] ).stream().anyMatch( f -> f.name.equals( fn[ 1 ] ) );
+  }
+
+  /**
+   * Writes a run's output (CWBA-377) as {@code <root>/<objectKey>} after checking again, as {@code user}; refuses to
+   * replace an object unless {@code overwrite} ({@link CloudFiles.AlreadyExists}). Each write is audited.
+   */
+  public CloudFiles.Written writeOutput( String id, String objectKey, String user, String schedule, java.nio.file.Path file, boolean overwrite )
+    throws IOException {
+    String[] fn = splitKey( objectKey );
+    CloudFiles.Opened c = checkedForOutput( id, fn[ 0 ], user );
+    CloudFiles.Written w;
+    try {
+      w = files.write( c, fn[ 0 ], fn[ 1 ], file, contentType( fn[ 1 ] ), overwrite );
+    } catch ( CloudFiles.AlreadyExists e ) {
+      OUTPUT_AUDIT.info( "cloud-output refused by=" + user + " schedule=\"" + schedule + "\" id=" + id + " name=\"" + c.connection.getName()
+        + "\" key=" + objectKey + " reason=exists" );
+      throw e;
+    } catch ( IOException | RuntimeException e ) {
+      throw new IOException( "The output couldn't be written to the cloud connection \"" + c.connection.getName() + "\": " + reason( e, c ) );
+    }
+    OUTPUT_AUDIT.info( "cloud-output write by=" + user + " schedule=\"" + schedule + "\" id=" + id + " name=\"" + c.connection.getName()
+      + "\" key=" + w.key + " size=" + w.size + ( overwrite ? " overwrite" : "" ) );
+    return w;
+  }
+
+  private CloudFiles.Opened checkedForOutput( String id, String folder, String user ) throws IOException {
+    OutputCheck check = checkOutput( id, folder, user );
+    if ( check != OutputCheck.OK ) {
+      throw new IOException( outputMessage( check, id, user ) );
+    }
+    return opened( store.byId( id ).orElseThrow() );
+  }
+
+  /** An object key relative to the root, as {folder, name}; refused when it could leave the root. */
+  private static String[] splitKey( String objectKey ) throws IOException {
+    String key = objectKey == null ? "" : objectKey;
+    int slash = key.lastIndexOf( '/' );
+    String folder = slash < 0 ? "" : key.substring( 0, slash );
+    String name = key.substring( slash + 1 );
+    if ( key.startsWith( "/" ) || CloudPaths.problem( folder ) != null || CloudPaths.nameProblem( name ) != null ) {
+      throw new IOException( "The output's name or folder isn't under the connection's root folder" );
+    }
+    return new String[] { folder, name };
+  }
+
+  /** A content type from the extension (what reports produce); octet-stream otherwise. */
+  static String contentType( String name ) {
+    String ext = name.contains( "." ) ? name.substring( name.lastIndexOf( '.' ) + 1 ).toLowerCase( Locale.ROOT ) : "";
+    switch ( ext ) {
+      case "pdf":
+        return "application/pdf";
+      case "csv":
+        return "text/csv";
+      case "html":
+      case "htm":
+        return "text/html";
+      case "txt":
+        return "text/plain";
+      case "xml":
+        return "application/xml";
+      case "json":
+        return "application/json";
+      case "xlsx":
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      case "xls":
+        return "application/vnd.ms-excel";
+      case "rtf":
+        return "application/rtf";
+      case "zip":
+        return "application/zip";
+      case "png":
+        return "image/png";
+      default:
+        return "application/octet-stream";
+    }
+  }
+
+  /** The caller, or another user when an administrator schedules as them (CWBA-373). */
+  private String ownerFor( String owner ) {
+    String caller = currentUser.get();
+    if ( owner == null || owner.isBlank() || owner.equals( caller ) ) {
+      return caller;
+    }
+    requireAdmin( "choose output for another user" );
+    return owner;
+  }
+
+  /** A user's roles read now (not a session's), so a revoked role counts at once; the caller's session ones too. */
+  private List<String> rolesOfUser( String user ) {
+    LinkedHashSet<String> roles = new LinkedHashSet<>();
+    try {
+      List<String> got = rolesOf.apply( user );
+      if ( got != null ) {
+        roles.addAll( got );
+      }
+    } catch ( RuntimeException e ) {
+      LOG.warn( "The roles of " + user + " couldn't be read", e );
+    }
+    if ( roles.isEmpty() && user != null && user.equals( currentUser.get() ) ) {
+      roles.addAll( permissions.viewer().getRoles() ); // a user the role list doesn't know (SSO): its session's roles
+    }
+    return new ArrayList<>( roles );
+  }
+
+  private DatasetApiException outputRefused( OutputCheck check, String id, String user ) {
+    Code code = check == OutputCheck.BAD_PATH ? Code.INVALID_REQUEST : check == OutputCheck.NO_CONNECTION ? Code.NOT_FOUND : Code.FORBIDDEN;
+    return new DatasetApiException( code, check == OutputCheck.BAD_PATH ? "folder" : "id", outputMessage( check, id, user ), null, null );
+  }
+
   static void requireSafeFolder( String folder ) {
     String p = CloudPaths.problem( folder );
     if ( p != null ) {
@@ -639,6 +853,9 @@ public class CloudConnectionsService {
     }
     if ( !a.getSettings().equals( b.getSettings() ) ) {
       out.add( "settings=" + b.getSettings().keySet() );
+    }
+    if ( a.isAllowOutput() != b.isAllowOutput() ) {
+      out.add( "allowOutput=" + b.isAllowOutput() );
     }
     LinkedHashSet<String> secretKeys = new LinkedHashSet<>( a.getSecrets().keySet() );
     secretKeys.addAll( b.getSecrets().keySet() );

@@ -40,6 +40,8 @@ public class CloudConnection {
   private String created;
   private String changedBy;
   private String changed;
+  /** CWBA-377: whether scheduled reports may write their output here (off unless an administrator allows it). */
+  private boolean allowOutput;
 
   public CloudConnection() {
   }
@@ -60,7 +62,16 @@ public class CloudConnection {
     c.created = created;
     c.changedBy = changedBy;
     c.changed = changed;
+    c.allowOutput = allowOutput;
     return c;
+  }
+
+  public boolean isAllowOutput() {
+    return allowOutput;
+  }
+
+  public void setAllowOutput( boolean allowOutput ) {
+    this.allowOutput = allowOutput;
   }
 
   public String getId() {
