@@ -382,6 +382,71 @@ public class CloudConnectionsTest {
   }
 
   @Test
+  public void scheduledOutputGoesOnlyWhereAllowedSharedAndUnderTheRoot() throws Exception {
+    // CWBA-377: off by default; an administrator allows it per connection
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    roles.put( "suzy", List.of( "Power User" ) );
+    CloudConnectionsService.AdminView v = service.cloud().create( s3( "Reports bucket", List.of( "Business Analyst" ) ) );
+    assertFalse( v.allowOutput );
+    CloudConnectionsService cloud = service.cloud();
+    assertEquals( CloudConnectionsService.OutputCheck.OUTPUT_NOT_ALLOWED, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
+    CloudConnectionsService.Request allow = s3( "Reports bucket", List.of( "Business Analyst" ) );
+    allow.secrets = null;
+    allow.allowOutput = true;
+    assertTrue( cloud.update( v.id, allow ).allowOutput );
+    assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
+    assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "", "pat" ) );
+    assertEquals( CloudConnectionsService.OutputCheck.NOT_SHARED, cloud.checkOutput( v.id, "reports", "suzy" ) );
+    assertEquals( CloudConnectionsService.OutputCheck.NO_CONNECTION, cloud.checkOutput( "nope", "reports", "pat" ) );
+    for ( String bad : List.of( "../up", "/abs", "a\\b", "a/%2e%2e", "${x}" ) ) {
+      assertEquals( bad, CloudConnectionsService.OutputCheck.BAD_PATH, cloud.checkOutput( v.id, bad, "pat" ) );
+    }
+
+    // what the schedule dialog lists: for the caller; another owner only for administrators
+    user.set( "pat" );
+    assertEquals( List.of( "Reports bucket" ), service.cloud().outputTargets( null ).stream().map( t -> t.name ).collect( Collectors.toList() ) );
+    assertEquals( "forbidden", refused( () -> service.cloud().outputTargets( "suzy" ) ).getCode().name().toLowerCase() );
+    user.set( "suzy" );
+    assertTrue( service.cloud().outputTargets( null ).isEmpty() );
+    assertEquals( "id", refused( () -> service.cloud().outputFolders( v.id, "", null ) ).getPath() );
+    user.set( "admin" );
+    assertEquals( 1, service.cloud().outputTargets( "pat" ).size() );
+
+    // a run writes under the root, never replaces unless asked, and is checked again each time
+    Path out = Files.createTempFile( "report", ".pdf" );
+    Files.writeString( out, "%PDF-1.7 one" );
+    CloudFiles.Written w = service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false );
+    assertEquals( "sales.pdf", w.key );
+    Path landed = cloudRoot.resolve( "data/exports/reports/daily/sales.pdf" );
+    assertEquals( "%PDF-1.7 one", Files.readString( landed ) );
+    assertThrows( CloudFiles.AlreadyExists.class, () -> service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false ) );
+    Files.writeString( out, "%PDF-1.7 two" );
+    service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, true );
+    assertEquals( "%PDF-1.7 two", Files.readString( landed ) );
+    assertThrows( IOException.class, () -> service.cloud().writeOutput( v.id, "../escape.pdf", "pat", "Daily sales", out, true ) );
+
+    // through the platform's hook: the stream uploads on close; an existing object is refused up front
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+    assertEquals( "OK", target.check( v.id, "reports/daily", "pat" ) );
+    assertEquals( "Reports bucket", target.describe( v.id ) );
+    try ( java.io.OutputStream o = target.open( v.id, "reports/daily/stream.csv", "pat", "Daily sales", false ) ) {
+      o.write( "a,b\n1,2\n".getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
+    }
+    assertEquals( "a,b\n1,2\n", Files.readString( cloudRoot.resolve( "data/exports/reports/daily/stream.csv" ) ) );
+    assertThrows( java.nio.file.FileAlreadyExistsException.class, () -> target.open( v.id, "reports/daily/stream.csv", "pat", "Daily sales", false ) );
+
+    // revoked: the next run fails with the reason and writes nothing
+    roles.put( "pat", List.of() );
+    IOException revoked = assertThrows( IOException.class, () -> target.open( v.id, "reports/daily/later.pdf", "pat", "Daily sales", true ).close() );
+    assertTrue( revoked.getMessage(), revoked.getMessage().contains( "isn't shared with pat" ) );
+    assertFalse( Files.exists( cloudRoot.resolve( "data/exports/reports/daily/later.pdf" ) ) );
+    assertEquals( "application/pdf", CloudConnectionsService.contentType( "x.PDF" ) );
+    assertEquals( "application/octet-stream", CloudConnectionsService.contentType( "x" ) );
+    Files.deleteIfExists( out );
+  }
+
+  @Test
   public void requestsAreChecked() {
     // A PDI connection's name can't be reused, nor another cloud connection's.
     assertEquals( "name", refused( () -> service.cloud().create( s3( "ETL", List.of() ) ) ).getPath() );

@@ -1124,6 +1124,38 @@
         }
       }
     },
+    "/data-access/api/v2/cloud-output/targets": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "cloudOutputTargets",
+        "summary": "Cloud connections a schedule's output may go to",
+        "description": "CWBA-377: the connections that allow scheduled output and are shared with the owner (the caller; another user only for administrators). Never a secret.",
+        "parameters": [ {"name": "owner", "in": "query", "schema": {"type": "string"}} ],
+        "responses": {
+          "200": {"description": "The targets", "content": {"application/json": {"schema": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": {"type": "string"}, "bucket": {"type": "string"}, "prefix": {"type": ["string", "null"]}}}}}}},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/data-access/api/v2/cloud-output/targets/{id}/folders": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "cloudOutputFolders",
+        "summary": "The subfolders of a folder of an output target",
+        "description": "CWBA-377: the folder is relative to the connection's root (empty for the root). The same rights as the targets; a folder that would leave the root answers 400.",
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
+          {"name": "folder", "in": "query", "schema": {"type": "string"}},
+          {"name": "owner", "in": "query", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Subfolder names", "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}}},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
     "/data-access/api/v2/settings/cloud-connections/principals": {
       "get": {
         "tags": ["Datasets"],
@@ -1818,7 +1850,9 @@
           "createdBy": { "type": "string" },
           "created": { "type": "string" },
           "changedBy": { "type": "string" },
-          "changed": { "type": "string" }
+          "changed": { "type": "string" },
+          "allowOutput": { "type": "boolean", "description": "CWBA-377: whether scheduled reports may write their output here (off by default)" },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "After a save: shared-with names this server doesn't list (kept)" }
         }
       },
       "CloudConnectionChange": {
@@ -1831,7 +1865,8 @@
           "bucket": { "type": "string" },
           "prefix": { "type": ["string", "null"] },
           "roles": { "type": "array", "items": { "type": "string" } },
-          "users": { "type": "array", "items": { "type": "string" } }
+          "users": { "type": "array", "items": { "type": "string" } },
+          "allowOutput": { "type": ["boolean", "null"], "description": "CWBA-377: allow scheduled output; null keeps the saved choice" }
         }
       },
       "Problem": {
