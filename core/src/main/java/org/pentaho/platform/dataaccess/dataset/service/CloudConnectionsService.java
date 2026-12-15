@@ -258,10 +258,11 @@ public class CloudConnectionsService {
 
   /** Whether an output object is already there (for a no-overwrite run, before it renders). */
   public boolean outputExists( String id, String objectKey, String user ) throws IOException {
+    String key = requireKey( objectKey );
     try {
-      return vfs.outputExists( user, id, requireKey( objectKey ) );
+      return vfs.outputExists( user, id, key );
     } catch ( VfsConnectionException e ) {
-      throw new IOException( e.getMessage() );
+      throw new IOException( refusalMessage( e, id, key, user ) );
     }
   }
 
@@ -283,9 +284,20 @@ public class CloudConnectionsService {
       }
       String name = describeOutput( id );
       throw new IOException( e.getKind() == VfsConnectionException.Kind.FORBIDDEN || e.getKind() == VfsConnectionException.Kind.NOT_FOUND
-        ? e.getMessage()
+        ? refusalMessage( e, id, key, user )
         : "The output couldn't be written to the VFS connection" + ( name == null ? "" : " \"" + name + "\"" ) + ": " + e.getMessage() );
     }
+  }
+
+  /** Why a run was refused, naming the user (the schedule's owner), as the run's history shows it. */
+  private String refusalMessage( VfsConnectionException e, String id, String key, String user ) {
+    if ( e.getKind() == VfsConnectionException.Kind.FORBIDDEN || e.getKind() == VfsConnectionException.Kind.NOT_FOUND ) {
+      OutputCheck check = checkOutput( id, key.contains( "/" ) ? key.substring( 0, key.lastIndexOf( '/' ) ) : "", user );
+      if ( check != OutputCheck.OK ) {
+        return outputMessage( check, id, user );
+      }
+    }
+    return e.getMessage();
   }
 
   /** An object key relative to the root; refused when it could leave the root. */

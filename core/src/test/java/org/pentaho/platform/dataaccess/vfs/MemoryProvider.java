@@ -39,30 +39,32 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link #GOOD_SECRET}. A wrong secret fails <b>with the secret in the message</b>, as a careless provider might, so that
  * tests can check the service masks it. Keys are {@code <container>/<prefix>/<path>}.
  */
-final class MemoryProvider implements VfsProvider {
-  static final String GOOD_SECRET = "wJalrXUtnFEMI-K7MDENG-bPxRfiCYEXAMPLEKEY";
+public final class MemoryProvider implements VfsProvider {
+  public static final String GOOD_SECRET = "wJalrXUtnFEMI-K7MDENG-bPxRfiCYEXAMPLEKEY";
 
   private final String type;
   private final boolean strict;
   /** What the last {@code open} was given: the secrets in clear, to check they arrive intact. */
-  volatile Map<String, String> lastSecrets = Map.of();
-  volatile VfsConnection lastConnection;
+  public volatile Map<String, String> lastSecrets = Map.of();
+  public volatile VfsConnection lastConnection;
 
   /** Type {@code mem}, whose access key and secret key are required and which refuses a secret other than GOOD_SECRET. */
-  MemoryProvider() {
+  public MemoryProvider() {
     this( "mem", true );
   }
 
   /** Another type that accepts any secrets, with every field optional (for connections made elsewhere). */
-  MemoryProvider( String type, boolean strict ) {
+  public MemoryProvider( String type, boolean strict ) {
     this.type = type;
     this.strict = strict;
   }
 
   /** Every object by key; a folder is a key ending in "/". */
-  final Map<String, byte[]> objects = new TreeMap<>();
-  final AtomicInteger opened = new AtomicInteger();
-  final AtomicInteger closed = new AtomicInteger();
+  public final Map<String, byte[]> objects = new TreeMap<>();
+  /** When an object was last modified, by key; the default when none is set. */
+  public final Map<String, Instant> modified = new TreeMap<>();
+  public final AtomicInteger opened = new AtomicInteger();
+  public final AtomicInteger closed = new AtomicInteger();
 
   @Override
   public String type() {
@@ -134,7 +136,7 @@ final class MemoryProvider implements VfsProvider {
             if ( n.endsWith( "/" ) ) {
               out.add( VfsEntry.folder( folder.child( n.substring( 0, n.length() - 1 ) ) ) );
             } else {
-              out.add( VfsEntry.file( folder.child( n ), objects.get( d + n ).length, Instant.parse( "2026-12-01T00:00:00Z" ) ) );
+              out.add( VfsEntry.file( folder.child( n ), objects.get( d + n ).length, modified.getOrDefault( d + n, Instant.parse( "2026-12-01T00:00:00Z" ) ) ) );
             }
           } catch ( VfsException.InvalidPath e ) {
             throw new IllegalStateException( e );
