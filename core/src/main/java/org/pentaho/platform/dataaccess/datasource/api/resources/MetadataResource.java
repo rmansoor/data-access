@@ -274,7 +274,7 @@ public class MetadataResource {
       @FormDataParam( "localeFiles" ) List<FormDataContentDisposition> localeFilesInfo,
       @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
     try {
-      service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overwrite, localeFiles,
+      service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, Boolean.TRUE.equals( overwrite ), localeFiles,
           localeFilesInfo, ConvertMultipartDataToJavaObject.jsonMultipartDataToJava( acl, RepositoryFileAclDto.class ) );
       return Response.status( CREATED ).build();
     } catch ( PentahoAccessControlException e ) {
