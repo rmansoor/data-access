@@ -161,7 +161,7 @@ public class MetadataResourceTest {
     List<FormDataContentDisposition> localeFilesInfo = mock( List.class );
 
     doNothing().when( metadataResource.service )
-      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
+      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, false, localeFiles,
         localeFilesInfo, null );
     Response response = metadataResource.importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo,
       overwrite, localeFiles,
@@ -201,7 +201,7 @@ public class MetadataResourceTest {
     //Test 2
     PlatformImportException mockPlatformImportException = mock( PlatformImportException.class );
     doThrow( mockPlatformImportException ).when( metadataResource.service )
-      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
+      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, false, localeFiles,
         localeFilesInfo, null );
     doReturn( 10 ).when( mockPlatformImportException ).getErrorStatus();
     doReturn( mockFileResource ).when( metadataResource ).createFileResource();
@@ -213,9 +213,9 @@ public class MetadataResourceTest {
     assertEquals( mockResponse, response );
 
     //Test 3
-    RuntimeException mockException = mock( RuntimeException.class );
+    RuntimeException mockException = new RuntimeException( "cause" );
     doThrow( mockPlatformImportException ).when( metadataResource.service )
-      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
+      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, false, localeFiles,
         localeFilesInfo, null );
     doReturn( 1 ).when( mockPlatformImportException ).getErrorStatus();
     doReturn( mockException ).when( mockPlatformImportException ).getCause();
@@ -228,7 +228,7 @@ public class MetadataResourceTest {
 
     //Test
     doThrow( mockException ).when( metadataResource.service )
-      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
+      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, false, localeFiles,
         localeFilesInfo, null );
     doReturn( mockResponse ).when( metadataResource ).buildServerError001Response();
 

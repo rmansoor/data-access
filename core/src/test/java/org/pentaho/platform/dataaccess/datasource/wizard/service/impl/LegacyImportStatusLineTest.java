@@ -45,6 +45,7 @@ import org.pentaho.platform.dataaccess.datasource.api.MetadataService;
 import org.pentaho.platform.dataaccess.datasource.api.resources.MetadataResource;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.web.http.api.resources.FileResource;
+import org.springframework.context.support.GenericApplicationContext;
 
 /**
  * The status lines of the legacy imports as they go over the wire, read raw and by a strict client (CWBA-338).
@@ -90,8 +91,11 @@ public class LegacyImportStatusLineTest extends JerseyTest {
         return analysis;
       }
     };
-    return new ResourceConfig().register( MultiPartFeature.class ).register( metadataEndpoint )
-      .register( analysisEndpoint );
+    // Jersey's Spring support is on the classpath and looks for a context
+    GenericApplicationContext context = new GenericApplicationContext();
+    context.refresh();
+    return new ResourceConfig().property( "contextConfig", context ).register( MultiPartFeature.class )
+      .register( metadataEndpoint ).register( analysisEndpoint );
   }
 
   @Test
