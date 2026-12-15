@@ -356,18 +356,18 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
       }
       opened = open( record );
       T result = body.run( opened, path );
-      record( user, record, op, rawPath, "ok", extra );
+      record( user, record, id, op, rawPath, "ok", extra );
       return result;
     } catch ( VfsConnectionException e ) {
-      record( user, record, op, rawPath, "refused " + e.getKind(), extra );
+      record( user, record, id, op, rawPath, "refused " + e.getKind(), extra );
       throw e;
     } catch ( VfsException e ) {
       VfsConnectionException mapped = map( e, opened == null ? Scrubber.NONE : opened.scrubber );
-      record( user, record, op, rawPath, "failed " + mapped.getKind(), extra );
+      record( user, record, id, op, rawPath, "failed " + mapped.getKind(), extra );
       throw mapped;
     } catch ( RuntimeException e ) {
       String why = ( opened == null ? Scrubber.NONE : opened.scrubber ).describe( e );
-      record( user, record, op, rawPath, "failed " + Kind.UNAVAILABLE, extra );
+      record( user, record, id, op, rawPath, "failed " + Kind.UNAVAILABLE, extra );
       throw new VfsConnectionException( Kind.UNAVAILABLE, why );
     } finally {
       if ( opened != null && !opened.keepOpen ) {
@@ -380,15 +380,17 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
    * The connection's secrets in clear (only for this call), its provider and an open client. Fails with
    * {@code SECRETS_UNREADABLE} when this server can't decrypt them and {@code UNSUPPORTED} when it has no provider.
    */
-  Opened open( VfsConnectionRecord record ) throws VfsConnectionException, VfsException {
+  Opened open( VfsConnectionRecord record ) throws VfsConnectionException, VfsException.InvalidPath {
     Map<String, String> clear = unsealAll( record );
     Opened opened = new Opened( record, Scrubber.of( clear ) );
     VfsProvider provider = providers.apply( record.getType() ).orElseThrow( () -> new VfsConnectionException( Kind.UNSUPPORTED,
       "This server has no storage provider for connections of type \"" + clean( record.getType() ) + "\"" ) );
     try {
       opened.client = provider.open( toVfs( record ), clear );
-    } catch ( VfsException | RuntimeException e ) {
-      throw e;
+    } catch ( VfsException e ) {
+      throw map( e, opened.scrubber ); // before the caller has a scrubber: a provider may put the secret in its message
+    } catch ( RuntimeException e ) {
+      throw new VfsConnectionException( Kind.UNAVAILABLE, opened.scrubber.describe( e ) );
     }
     return opened;
   }
@@ -453,8 +455,8 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
   // ------------------------------------------------------------------------------------------------
   // Audit: one line for each use, allowed or refused. Never a secret or content.
 
-  private void record( String user, VfsConnectionRecord c, String op, String path, String result, String extra ) {
-    audit.accept( "vfs " + op + " by=" + quote( user ) + " id=" + ( c == null ? "-" : quote( c.getId() ) ) + " name="
+  private void record( String user, VfsConnectionRecord c, String id, String op, String path, String result, String extra ) {
+    audit.accept( "vfs " + op + " by=" + quote( user ) + " id=" + ( c == null ? ( blank( id ) ? "-" : quote( id ) ) : quote( c.getId() ) ) + " name="
       + ( c == null ? "-" : quote( c.getName() ) ) + " path=" + quote( path == null ? "" : path ) + extra + " result=" + result );
   }
 

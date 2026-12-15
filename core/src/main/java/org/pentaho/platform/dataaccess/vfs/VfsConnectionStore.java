@@ -20,6 +20,7 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.dataaccess.dataset.SecureFiles;
 import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnection;
 import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections;
+import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
 
@@ -74,14 +75,47 @@ public interface VfsConnectionStore {
     public List<VfsConnectionRecord> connections = new ArrayList<>();
   }
 
+  /** The one file the connections are kept in. */
+  interface Document {
+    /** The file's text, or null when there is none yet. */
+    String read() throws Exception;
+
+    void write( byte[] json ) throws Exception;
+  }
+
+  /** The file in the repository: {@code /etc/datasets/secure/vfs-connections.json}, administrator-only and checked before use ({@link SecureFiles}). */
+  final class SecureDocument implements Document {
+    private static final Log LOG = LogFactory.getLog( SecureDocument.class );
+    private final Supplier<IUnifiedRepository> repository;
+
+    public SecureDocument( Supplier<IUnifiedRepository> repository ) {
+      this.repository = repository;
+    }
+
+    @Override
+    public String read() throws Exception {
+      try {
+        return SecureFiles.read( repository.get(), InRepository.NAME, null );
+      } catch ( IllegalStateException untrusted ) {
+        LOG.error( "The VFS connections aren't used: " + untrusted.getMessage() );
+        return "{\"version\":1,\"connections\":[]}";
+      }
+    }
+
+    @Override
+    public void write( byte[] json ) {
+      SecureFiles.write( repository.get(), InRepository.NAME, json, "Change the VFS connections", null );
+    }
+  }
+
   /**
-   * In {@code /etc/datasets/secure/vfs-connections.json}: administrator-only and checked before use
-   * ({@link SecureFiles}), read and written as the system, so that anyone the service lets use a connection can, while
-   * nobody reads the file itself but administrators.
+   * The connections in one {@link Document}, read and written as the system so that anyone the service lets use a
+   * connection can, while nobody reads the file itself but administrators.
    *
-   * <p><b>Upgrade:</b> when this file does not exist yet and the former {@code cloud-connections.json} does, its
-   * connections are converted ({@link VfsMigration}) and written here, once, keeping ids, sharing and secrets. The former
-   * file is left as it is, so an older server version that is put back still finds its connections.
+   * <p><b>Upgrade:</b> when the document does not exist yet and the former store (CWBA-367's
+   * {@code cloud-connections.json}) has connections, they are converted ({@link VfsMigration}) and written here, once,
+   * keeping ids, sharing and secrets. The former file is left as it is, so an older server version that is put back
+   * still finds its connections (changes made after the upgrade are not carried back).
    */
   final class InRepository implements VfsConnectionStore {
     public static final String NAME = "vfs-connections.json";
@@ -89,16 +123,17 @@ public interface VfsConnectionStore {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Object MIGRATING = new Object();
 
-    private final Supplier<IUnifiedRepository> repository;
+    private final Document document;
     private final CloudConnections.Store former;
     private final Supplier<String> adminRole;
 
     public InRepository() {
-      this( () -> PentahoSystem.get( IUnifiedRepository.class ), new CloudConnections.InRepository(), SecureFiles::adminRole );
+      this( new SecureDocument( () -> PentahoSystem.get( IUnifiedRepository.class ) ), new CloudConnections.InRepository(),
+        SecureFiles::adminRole );
     }
 
-    public InRepository( Supplier<IUnifiedRepository> repository, CloudConnections.Store former, Supplier<String> adminRole ) {
-      this.repository = repository;
+    public InRepository( Document document, CloudConnections.Store former, Supplier<String> adminRole ) {
+      this.document = document;
       this.former = former;
       this.adminRole = adminRole;
     }
@@ -106,12 +141,12 @@ public interface VfsConnectionStore {
     @Override
     public List<VfsConnectionRecord> get() {
       return asSystem( () -> {
-        String json = readOrNull();
+        String json = document.read();
         if ( json != null ) {
           return MAPPER.readValue( json, File.class ).connections;
         }
         synchronized ( MIGRATING ) {
-          json = readOrNull(); // another request may have moved them while this one waited
+          json = document.read(); // another request may have moved them while this one waited
           if ( json != null ) {
             return MAPPER.readValue( json, File.class ).connections;
           }
@@ -131,7 +166,7 @@ public interface VfsConnectionStore {
     public void set( List<VfsConnectionRecord> connections ) {
       for ( VfsConnectionRecord c : connections ) {
         for ( String v : c.getSecrets().values() ) {
-          if ( v != null && !v.isEmpty() && !org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets.isSealed( v ) ) {
+          if ( v != null && !v.isEmpty() && !CloudSecrets.isSealed( v ) ) {
             throw new IllegalStateException( "A secret of " + c.getName() + " would be saved unencrypted" );
           }
         }
@@ -142,19 +177,10 @@ public interface VfsConnectionStore {
       } );
     }
 
-    private String readOrNull() throws Exception {
-      try {
-        return SecureFiles.read( repository.get(), NAME, null );
-      } catch ( IllegalStateException untrusted ) {
-        LOG.error( "The VFS connections aren't used: " + untrusted.getMessage() );
-        return "{\"version\":1,\"connections\":[]}";
-      }
-    }
-
     private void write( List<VfsConnectionRecord> connections ) throws Exception {
       File f = new File();
       f.connections = connections;
-      SecureFiles.write( repository.get(), NAME, MAPPER.writeValueAsBytes( f ), "Change the VFS connections", null );
+      document.write( MAPPER.writeValueAsBytes( f ) );
     }
 
     private static <T> T asSystem( Callable<T> work ) {
