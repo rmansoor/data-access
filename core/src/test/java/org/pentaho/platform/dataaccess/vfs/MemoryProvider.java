@@ -42,6 +42,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class MemoryProvider implements VfsProvider {
   static final String GOOD_SECRET = "wJalrXUtnFEMI-K7MDENG-bPxRfiCYEXAMPLEKEY";
 
+  private final String type;
+  private final boolean strict;
+  /** What the last {@code open} was given: the secrets in clear, to check they arrive intact. */
+  volatile Map<String, String> lastSecrets = Map.of();
+  volatile VfsConnection lastConnection;
+
+  /** Type {@code mem}, whose access key and secret key are required and which refuses a secret other than GOOD_SECRET. */
+  MemoryProvider() {
+    this( "mem", true );
+  }
+
+  /** Another type that accepts any secrets, with every field optional (for connections made elsewhere). */
+  MemoryProvider( String type, boolean strict ) {
+    this.type = type;
+    this.strict = strict;
+  }
+
   /** Every object by key; a folder is a key ending in "/". */
   final Map<String, byte[]> objects = new TreeMap<>();
   final AtomicInteger opened = new AtomicInteger();
@@ -49,7 +66,7 @@ final class MemoryProvider implements VfsProvider {
 
   @Override
   public String type() {
-    return "mem";
+    return type;
   }
 
   @Override
@@ -59,13 +76,18 @@ final class MemoryProvider implements VfsProvider {
 
   @Override
   public List<VfsField> fields() {
+    if ( !strict ) {
+      return List.of( VfsField.string( "accessKey", "Access key" ), VfsField.secret( "secretKey", "Secret key" ),
+        VfsField.secret( "sessionToken", "Session token" ), VfsField.string( "region", "Region" ), VfsField.string( "accountName", "Account" ),
+        VfsField.secret( "sharedKey", "Account key" ) );
+    }
     return List.of( VfsField.string( "accessKey", "Access key" ).asRequired(), VfsField.secret( "secretKey", "Secret key" ).asRequired(),
       VfsField.string( "region", "Region" ) );
   }
 
   @Override
   public List<String> authMethods() {
-    return List.of( "keys" );
+    return strict ? List.of( "keys" ) : List.of( "keys", "sharedKey" );
   }
 
   @Override
@@ -81,7 +103,9 @@ final class MemoryProvider implements VfsProvider {
   @Override
   public VfsClient open( VfsConnection c, Map<String, String> secrets ) throws VfsException {
     String secret = secrets.get( "secretKey" );
-    if ( !GOOD_SECRET.equals( secret ) ) {
+    lastSecrets = Map.copyOf( secrets );
+    lastConnection = c;
+    if ( strict && !GOOD_SECRET.equals( secret ) ) {
       throw new VfsException.AccessDenied( "The request signature does not match (key " + secret + ")" );
     }
     opened.incrementAndGet();

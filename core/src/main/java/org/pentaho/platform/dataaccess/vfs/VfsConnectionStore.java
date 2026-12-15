@@ -24,6 +24,7 @@ import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -78,9 +79,9 @@ public interface VfsConnectionStore {
   /** The one file the connections are kept in. */
   interface Document {
     /** The file's text, or null when there is none yet. */
-    String read() throws Exception;
+    String read() throws IOException;
 
-    void write( byte[] json ) throws Exception;
+    void write( byte[] json ) throws IOException;
   }
 
   /** The file in the repository: {@code /etc/datasets/secure/vfs-connections.json}, administrator-only and checked before use ({@link SecureFiles}). */
@@ -93,18 +94,33 @@ public interface VfsConnectionStore {
     }
 
     @Override
-    public String read() throws Exception {
-      try {
-        return SecureFiles.read( repository.get(), InRepository.NAME, null );
-      } catch ( IllegalStateException untrusted ) {
-        LOG.error( "The VFS connections aren't used: " + untrusted.getMessage() );
-        return "{\"version\":1,\"connections\":[]}";
-      }
+    public String read() {
+      return asSystem( () -> {
+        try {
+          return SecureFiles.read( repository.get(), InRepository.NAME, null );
+        } catch ( IllegalStateException untrusted ) {
+          LOG.error( "The VFS connections aren't used: " + untrusted.getMessage() );
+          return "{\"version\":1,\"connections\":[]}";
+        }
+      } );
     }
 
     @Override
     public void write( byte[] json ) {
-      SecureFiles.write( repository.get(), InRepository.NAME, json, "Change the VFS connections", null );
+      asSystem( () -> {
+        SecureFiles.write( repository.get(), InRepository.NAME, json, "Change the VFS connections", null );
+        return null;
+      } );
+    }
+
+    private static <T> T asSystem( Callable<T> work ) {
+      try {
+        return SecurityHelper.getInstance().runAsSystem( work );
+      } catch ( RuntimeException e ) {
+        throw e;
+      } catch ( Exception e ) {
+        throw new IllegalStateException( "The VFS connections could not be read or written", e );
+      }
     }
   }
 
@@ -140,7 +156,7 @@ public interface VfsConnectionStore {
 
     @Override
     public List<VfsConnectionRecord> get() {
-      return asSystem( () -> {
+      try {
         String json = document.read();
         if ( json != null ) {
           return MAPPER.readValue( json, File.class ).connections;
@@ -152,14 +168,16 @@ public interface VfsConnectionStore {
           }
           List<CloudConnection> old = former.get();
           if ( old.isEmpty() ) {
-            return new ArrayList<VfsConnectionRecord>();
+            return new ArrayList<>();
           }
           List<VfsConnectionRecord> moved = VfsMigration.fromCloud( old, adminRole.get() );
           write( moved );
           LOG.info( "Moved " + moved.size() + " cloud connection(s) to VFS connections (" + NAME + "); the former file is kept" );
           return moved;
         }
-      } );
+      } catch ( IOException e ) {
+        throw new IllegalStateException( "The VFS connections could not be read", e );
+      }
     }
 
     @Override
@@ -171,26 +189,17 @@ public interface VfsConnectionStore {
           }
         }
       }
-      asSystem( () -> {
+      try {
         write( connections );
-        return null;
-      } );
+      } catch ( IOException e ) {
+        throw new IllegalStateException( "The VFS connections could not be written", e );
+      }
     }
 
-    private void write( List<VfsConnectionRecord> connections ) throws Exception {
+    private void write( List<VfsConnectionRecord> connections ) throws IOException {
       File f = new File();
       f.connections = connections;
       document.write( MAPPER.writeValueAsBytes( f ) );
-    }
-
-    private static <T> T asSystem( Callable<T> work ) {
-      try {
-        return SecurityHelper.getInstance().runAsSystem( work );
-      } catch ( RuntimeException e ) {
-        throw e;
-      } catch ( Exception e ) {
-        throw new IllegalStateException( "The VFS connections could not be read or written", e );
-      }
     }
   }
 }
