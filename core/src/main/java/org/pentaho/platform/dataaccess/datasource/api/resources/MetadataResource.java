@@ -74,7 +74,6 @@ public class MetadataResource {
 
   private static final Log logger = LogFactory.getLog( MetadataResource.class );
   protected static final String OVERWRITE_IN_REPOS = "overwrite";
-  private static final String SUCCESS = "3";
   private static final String DATASOURCE_ACL = "acl";
   private static final String XMI_EXTENSION = ".xmi";
 
@@ -209,7 +208,7 @@ public class MetadataResource {
         msg = throwable.getMessage();
         logger.error( "Root cause: " + msg );
       }
-      return buildOkResponse( String.valueOf( e.getErrorStatus() ) );
+      return ImportResponse.of( e.getErrorStatus() );
     }
   }
 
@@ -314,7 +313,7 @@ public class MetadataResource {
       boolean overWriteInRepository = "True".equalsIgnoreCase( overwrite ) ? true : false;
       service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overWriteInRepository, localeFiles,
           localeFilesInfo, ConvertMultipartDataToJavaObject.jsonMultipartDataToJava( acl, RepositoryFileAclDto.class ) );
-      return Response.ok().status( new Integer( SUCCESS ) ).type( MediaType.TEXT_PLAIN ).build();
+      return ImportResponse.of( ImportResponse.SUCCESS );
     } catch ( PentahoAccessControlException e ) {
       return buildServerErrorResponse( e );
     } catch ( PlatformImportException e ) {
@@ -323,10 +322,6 @@ public class MetadataResource {
       logger.error( e );
       return buildServerError001Response();
     }
-  }
-
-  protected Response buildOkResponse( String statusCode ) {
-    return Response.ok().status( new Integer( statusCode ) ).type( MediaType.TEXT_PLAIN ).build();
   }
 
   protected Response buildOkResponse() {
@@ -351,7 +346,7 @@ public class MetadataResource {
   }
 
   protected Response buildServerError003Response( String domainId, FileResource fr ) {
-    return Response.status( PlatformImportException.PUBLISH_PROHIBITED_SYMBOLS_ERROR ).entity(
+    return Response.status( Response.Status.BAD_REQUEST ).type( MediaType.TEXT_PLAIN ).entity(
       Messages.getString( "MetadataDatasourceService.ERROR_003_PROHIBITED_SYMBOLS_ERROR", domainId, (String) fr
         .doGetReservedCharactersDisplay().getEntity() ) ).build();
   }
@@ -545,11 +540,10 @@ public class MetadataResource {
   @Consumes( MediaType.MULTIPART_FORM_DATA )
   @Produces( "text/plain" )
   @StatusCodes( {
-      @ResponseCode( code = 200, condition = "Metadata datasource import succeeded. A response of:\n"
-          + "   *  2: Unspecified general error has occurred\n"
-          + "   *  3: Indicates successful import\n"
-          + "   *  9: Content already exists (use overwrite flag to force)\n"
-          + "   * 10: Import failed because publish is prohibited" ),
+      @ResponseCode( code = 200, condition = "Metadata datasource import succeeded. The response entity is 3." ),
+      @ResponseCode( code = 400, condition = "The name has prohibited symbols. The response entity says which." ),
+      @ResponseCode( code = 409, condition = "Content already exists (use overwrite flag to force). "
+          + "The response entity is the import code, such as 8." ),
       @ResponseCode( code = 500,
           condition = "Metadata datasource import failed.  Error code or message included in response entity" )
     } )

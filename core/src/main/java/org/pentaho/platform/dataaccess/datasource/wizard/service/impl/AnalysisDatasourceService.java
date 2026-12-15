@@ -31,6 +31,7 @@ import org.codehaus.enunciate.Facet;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.api.AnalysisService;
+import org.pentaho.platform.dataaccess.datasource.api.resources.ImportResponse;
 import org.pentaho.platform.dataaccess.datasource.utils.ConvertMultipartDataToJavaObject;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 
@@ -51,7 +52,6 @@ public class AnalysisDatasourceService {
   private static final String PARAMETERS = "parameters";
   private static final String OVERWRITE_IN_REPOS = "overwrite";
   private static final String DATASOURCE_ACL = "acl";
-  private static final int SUCCESS = 3;
 
   /**
    * This is used by PUC to use a Jersey put to import a Mondrian Schema XML into PUR
@@ -64,7 +64,7 @@ public class AnalysisDatasourceService {
    * @param xmlaEnabledFlag
    * @param parameters
    * @param acl acl information for the data source. This parameter is optional.
-   * @return this method returns a response of "3" for success, 8 if exists, etc.
+   * @return 200 with "3" for success, 409 with "8" if it exists, etc. (see {@link ImportResponse})
    * @throws PentahoAccessControlException
    */
   @PUT
@@ -85,12 +85,12 @@ public class AnalysisDatasourceService {
     Response response = null;
     int statusCode = PlatformImportException.PUBLISH_GENERAL_ERROR;
     try {
-      AnalysisService service = new AnalysisService();
+      AnalysisService service = createAnalysisService();
       boolean overWriteInRepository = "True".equalsIgnoreCase( overwrite ) ? true : false;
       boolean xmlaEnabled = "True".equalsIgnoreCase( xmlaEnabledFlag ) ? true : false;
       service.putMondrianSchema( dataInputStream, schemaFileInfo, catalogName, origCatalogName, datasourceName,
           overWriteInRepository, xmlaEnabled, parameters, ConvertMultipartDataToJavaObject.jsonMultipartDataToJava( acl, RepositoryFileAclDto.class ) );
-      statusCode = SUCCESS;
+      statusCode = ImportResponse.SUCCESS;
     } catch ( PentahoAccessControlException pac ) {
       logger.error( pac.getMessage() );
       statusCode = PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL;
@@ -102,7 +102,7 @@ public class AnalysisDatasourceService {
       statusCode = PlatformImportException.PUBLISH_GENERAL_ERROR;
     }
 
-    response = Response.ok().status( statusCode ).type( MediaType.TEXT_PLAIN ).build();
+    response = ImportResponse.of( statusCode );
     logger.debug( "putMondrianSchema Response " + response );
     return response;
   }
@@ -142,8 +142,12 @@ public class AnalysisDatasourceService {
         this.putMondrianSchema( dataInputStream, schemaFileInfo, catalogName, origCatalogName, datasourceName,
             overwrite, xmlaEnabledFlag, parameters, acl );
     responseBuilder = Response.ok();
-    responseBuilder.entity( String.valueOf( response.getStatus() ) );
+    responseBuilder.entity( ImportResponse.code( response ) );
     responseBuilder.status( 200 );
     return responseBuilder.build();
+  }
+
+  protected AnalysisService createAnalysisService() {
+    return new AnalysisService();
   }
 }

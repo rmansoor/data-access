@@ -153,8 +153,6 @@ public class MetadataResourceTest {
 
   @Test
   public void testImportMetadataDatasource() throws Exception {
-    Response mockResponse = Response.ok().status( new Integer( 3 ) ).type( MediaType.TEXT_PLAIN ).build();
-
     String domainId = "domainId";
     InputStream metadataFile = mock( InputStream.class );
     FormDataContentDisposition metadataFileInfo = mock( FormDataContentDisposition.class );
@@ -165,8 +163,6 @@ public class MetadataResourceTest {
     doNothing().when( metadataResource.service )
       .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
         localeFilesInfo, null );
-    doReturn( mockResponse ).when( metadataResource ).buildOkResponse( "3" );
-
     Response response = metadataResource.importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo,
       overwrite, localeFiles,
       localeFilesInfo, null );
@@ -174,7 +170,8 @@ public class MetadataResourceTest {
     verify( metadataResource, times( 1 ) ).importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo,
       overwrite, localeFiles,
       localeFilesInfo, null );
-    assertEquals( mockResponse.getStatus(), response.getStatus() );
+    assertEquals( 200, response.getStatus() );
+    assertEquals( "3", response.getEntity() );
   }
 
   @Test
@@ -221,13 +218,13 @@ public class MetadataResourceTest {
       .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
         localeFilesInfo, null );
     doReturn( 1 ).when( mockPlatformImportException ).getErrorStatus();
-    doReturn( mockResponse ).when( metadataResource ).buildOkResponse( "1" );
     doReturn( mockException ).when( mockPlatformImportException ).getCause();
 
     response = metadataResource.importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo, overwrite,
       localeFiles,
       localeFilesInfo, null );
-    assertEquals( mockResponse, response );
+    assertEquals( 500, response.getStatus() );
+    assertEquals( "1", response.getEntity() );
 
     //Test
     doThrow( mockException ).when( metadataResource.service )

@@ -41,6 +41,7 @@ import org.pentaho.metadata.repository.IMetadataDomainRepository;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.dataaccess.datasource.api.DatasourceService;
+import org.pentaho.platform.dataaccess.datasource.api.resources.ImportResponse;
 import org.pentaho.platform.dataaccess.datasource.api.resources.MetadataResource;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.dataaccess.datasource.wizard.csv.CsvUtils;
@@ -260,7 +261,7 @@ public class MetadataDatasourceService {
         importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overwrite, localeFiles, localeFilesInfo, acl );
     ResponseBuilder responseBuilder;
     responseBuilder = Response.ok();
-    responseBuilder.entity( String.valueOf( response.getStatus() ) );
+    responseBuilder.entity( ImportResponse.code( response ) );
     responseBuilder.status( 200 );
     return responseBuilder.build();
   }
@@ -297,7 +298,11 @@ public class MetadataDatasourceService {
       @FormDataParam( "localeFiles" ) List<FormDataBodyPart> localeFiles,
       @FormDataParam( "localeFiles" ) List<FormDataContentDisposition> localeFilesInfo,
       @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
-    return new MetadataResource().importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo, overwrite,
+    return createMetadataResource().importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo, overwrite,
         localeFiles, localeFilesInfo, acl );
+  }
+
+  protected MetadataResource createMetadataResource() {
+    return new MetadataResource();
   }
 }
