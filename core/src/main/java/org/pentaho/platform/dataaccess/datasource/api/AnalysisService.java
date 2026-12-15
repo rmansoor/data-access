@@ -136,6 +136,10 @@ public class AnalysisService extends DatasourceService {
     PlatformImportException, Exception {
 
     accessValidation();
+    if ( dataInputStream == null || schemaFileInfo == null ) {
+      throw new PlatformImportException( Messages.getString( "AnalysisService.ERROR_003_NO_FILE" ),
+        PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
     String fileName = schemaFileInfo.getFileName();
     // sanity check to prevent common mistake - import of .xmi files.
     // See BISERVER-12815
