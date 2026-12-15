@@ -182,13 +182,57 @@ public class AnalysisUploadTest extends JerseyTest {
     assertNothingStored();
   }
 
+  /** CWBA-410: the datasourceName field is enough. */
+  @Test
+  public void theConnectionCanComeFromDatasourceName() throws Exception {
+    for ( String path : new String[] { CATALOG, IMPORT } ) {
+      for ( String parameters : new String[] { "", part( "parameters", "" ), part( "parameters", "overwrite=false; " ) } ) {
+        reset( catalogs );
+        put( path, FILE + part( "datasourceName", "SampleData" ) + part( "xmlaEnabledFlag", "true" ) + parameters );
+        assertStored( false, "true" );
+      }
+    }
+  }
+
+  @Test
+  public void aNameWithSpecialCharactersStaysWhole() throws Exception {
+    for ( String name : new String[] { "Sales; EnableXmla=true", "O'Brien \"HR\"", "a=b" } ) {
+      reset( catalogs );
+      assertAnswer( 201, "", CATALOG, FILE + part( "datasourceName", name ) );
+      assertStored( false, "false", name );
+    }
+  }
+
+  @Test
+  public void theConnectionInTheParametersWins() throws Exception {
+    assertAnswer( 201, "", CATALOG, FILE + part( "datasourceName", "Other" ) + part( "parameters", "Datasource=SampleData" ) );
+    assertStored( false, "false" );
+  }
+
+  @Test
+  public void anUploadWithoutAConnectionSaysSo() throws Exception {
+    for ( String form : new String[] { FILE, FILE + part( "datasourceName", " " ) + part( "parameters", "" ) } ) {
+      HttpResponse<String> answer = put( CATALOG, form );
+      assertEquals( 412, answer.statusCode() );
+      assertTrue( answer.body(), answer.body().contains( "datasourceName" ) );
+      assertAnswer( 200, "2", IMPORT, form );
+    }
+    assertNothingStored();
+  }
+
   private static void assertStored( boolean overwrite, String xmla ) {
+    assertStored( overwrite, xmla, "SampleData" );
+  }
+
+  private static void assertStored( boolean overwrite, String xmla, String connection ) {
     ArgumentCaptor<MondrianCatalog> stored = ArgumentCaptor.forClass( MondrianCatalog.class );
     verify( catalogs ).addCatalog( any(), stored.capture(), eq( overwrite ), any(), any() );
     assertEquals( "Sales", stored.getValue().getName() );
     Util.PropertyList info = Util.parseConnectString( stored.getValue().getDataSourceInfo() );
     assertEquals( stored.getValue().getDataSourceInfo(), xmla, info.get( "EnableXmla" ) );
-    assertEquals( "SampleData", info.get( "DataSource" ) );
+    // the platform's import handler stores quotes XML-escaped
+    assertEquals( stored.getValue().getDataSourceInfo(), connection,
+      info.get( "DataSource" ).replace( "&apos;", "'" ).replace( "&quot;", "\"" ) );
   }
 
   private static void assertNothingStored() {
