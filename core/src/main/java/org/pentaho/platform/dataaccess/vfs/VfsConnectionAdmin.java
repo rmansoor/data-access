@@ -132,6 +132,44 @@ public class VfsConnectionAdmin {
     public String prefix;
     /** Null keeps the saved shares. */
     public List<ShareView> shares;
+    /** The old API's names (CWBA-367), still read: {@code bucket} is {@code container}. */
+    public String bucket;
+    /** The old API: roles that may read; with {@link #allowOutput}, also send scheduled output. */
+    public List<String> roles;
+    /** The old API: users that may read. */
+    public List<String> users;
+    /** The old API: whether the shares in {@link #roles} and {@link #users} may also send scheduled output. */
+    public Boolean allowOutput;
+
+    /** The request in the new shape: the old names mapped, the new ones winning when both are sent. */
+    Request normalized() {
+      if ( container == null && bucket != null ) {
+        container = bucket;
+      }
+      if ( shares == null && ( roles != null || users != null ) ) {
+        List<ShareView> out = new ArrayList<>();
+        Set<String> access = new TreeSet<>( Set.of( VfsMigration.READ ) );
+        if ( Boolean.TRUE.equals( allowOutput ) ) {
+          access.add( VfsMigration.OUTPUT );
+        }
+        for ( String role : roles == null ? List.<String>of() : roles ) {
+          ShareView v = new ShareView();
+          v.kind = VfsConnectionRecord.Share.ROLE;
+          v.name = role;
+          v.access = access;
+          out.add( v );
+        }
+        for ( String user : users == null ? List.<String>of() : users ) {
+          ShareView v = new ShareView();
+          v.kind = VfsConnectionRecord.Share.USER;
+          v.name = user;
+          v.access = access;
+          out.add( v );
+        }
+        shares = out;
+      }
+      return this;
+    }
   }
 
   /** A connection as administrators see it: everything but secrets, which show only whether one is saved. */
@@ -477,6 +515,7 @@ public class VfsConnectionAdmin {
     if ( r == null ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "Send the connection as JSON" );
     }
+    r.normalized();
     String name = r.name == null ? c.getName() : r.name.trim();
     if ( name == null || !name.matches( NAME_RULE ) ) {
       throw invalid( "name", "is letters, digits, spaces, _ . or - (at most 64), starting with a letter or digit" );
