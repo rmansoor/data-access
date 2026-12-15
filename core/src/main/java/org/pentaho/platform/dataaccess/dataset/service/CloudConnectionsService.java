@@ -796,7 +796,12 @@ public class CloudConnectionsService {
       LOG.warn( "The roles of " + user + " couldn't be read", e );
     }
     if ( roles.isEmpty() && user != null && user.equals( currentUser.get() ) ) {
-      roles.addAll( permissions.viewer().getRoles() ); // a user the role list doesn't know (SSO): its session's roles
+      // a user the role list doesn't know (SSO), or the directory is down: say so, since the session's roles may be stale
+      List<String> session = permissions.viewer().getRoles();
+      if ( session != null && !session.isEmpty() ) {
+        LOG.warn( "The platform's role list had no roles for " + user + "; their session's roles are used for cloud output: " + session );
+        roles.addAll( session );
+      }
     }
     return new ArrayList<>( roles );
   }
