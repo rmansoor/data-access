@@ -44,7 +44,13 @@ public class VfsServiceRegistrar {
       DatasetService datasets = service.get();
       VfsConnectionServiceImpl impl = datasets.vfsService();
       registration = PentahoSystem.registerObject( impl, IVfsConnectionService.class );
-      LOG.info( "The VFS connections service is on (CWBA-392); providers: " + describe( datasets.vfsProviders() ) );
+      boolean found = PentahoSystem.get( IVfsConnectionService.class ) == impl;
+      if ( found ) {
+        LOG.info( "The VFS connections service is on (CWBA-392) and PentahoSystem hands it to other plugins; providers: "
+          + describe( datasets.vfsProviders() ) );
+      } else {
+        LOG.error( "The VFS connections service was registered, but PentahoSystem does not hand it out: other plugins can't use it" );
+      }
     } catch ( RuntimeException | LinkageError e ) {
       LOG.error( "The VFS connections service couldn't be registered", e );
     }

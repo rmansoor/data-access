@@ -57,8 +57,9 @@
   </bean>
   <!-- The old address of that API, /settings/cloud-connections, redirects (308) to /settings/vfs-connections. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudConnectionsRedirect"/>
-  <!-- The platform's VFS connections service (IVfsConnectionService), for every plugin; it loads the storage providers once. -->
-  <bean class="org.pentaho.platform.dataaccess.vfs.VfsServiceRegistrar" init-method="register" destroy-method="unregister">
+  <!-- The platform's VFS connections service (IVfsConnectionService), for every plugin; it loads the storage providers once.
+       This file is lazy by default, and nothing asks for this bean: it must be eager, or the service is never registered. -->
+  <bean class="org.pentaho.platform.dataaccess.vfs.VfsServiceRegistrar" lazy-init="false" init-method="register" destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
   <!-- Scheduled output to cloud connections (CWBA-377): the schedule dialog's targets, and the platform's hook
