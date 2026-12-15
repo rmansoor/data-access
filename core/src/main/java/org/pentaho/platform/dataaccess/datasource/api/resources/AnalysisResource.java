@@ -56,6 +56,8 @@ import java.util.Map;
 public class AnalysisResource {
 
   protected static final String UPLOAD_ANALYSIS = "uploadInput";
+  /** The documented name of the file's field, also the one mondrian/putSchema uses. Both names work (CWBA-346). */
+  protected static final String UPLOAD_ANALYSIS_DOCUMENTED = "uploadAnalysis";
   protected static final String CATALOG_ID = "catalogId";
   protected static final String ORIG_CATALOG_NAME = "origCatalogName";
   protected static final String DATASOURCE_NAME = "datasourceName";
@@ -318,11 +320,22 @@ public class AnalysisResource {
       @FormDataParam( DATASOURCE_NAME ) String datasourceName, // Optional
       @FormDataParam( OVERWRITE_IN_REPOS ) Boolean overwrite,
       @FormDataParam( XMLA_ENABLED_FLAG ) Boolean xmlaEnabledFlag, @FormDataParam( PARAMETERS ) String parameters,
-      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl )
+      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl,
+      @FormDataParam( UPLOAD_ANALYSIS_DOCUMENTED ) InputStream documentedUpload,
+      @FormDataParam( UPLOAD_ANALYSIS_DOCUMENTED ) FormDataContentDisposition documentedFileInfo )
       throws PentahoAccessControlException {
+    boolean documented = schemaFileInfo == null;
+    return putSchema( catalog, documented ? documentedUpload : uploadAnalysis,
+        documented ? documentedFileInfo : schemaFileInfo, origCatalogName, datasourceName, overwrite, xmlaEnabledFlag,
+        parameters, acl );
+  }
+
+  public Response putSchema( String catalog, InputStream uploadAnalysis, FormDataContentDisposition schemaFileInfo,
+      String origCatalogName, String datasourceName, Boolean overwrite, Boolean xmlaEnabledFlag, String parameters,
+      FormDataBodyPart acl ) throws PentahoAccessControlException {
     try {
-      service.putMondrianSchema( uploadAnalysis, schemaFileInfo, catalog, origCatalogName, datasourceName, overwrite,
-          xmlaEnabledFlag, parameters, ConvertMultipartDataToJavaObject.jsonMultipartDataToJava( acl, RepositoryFileAclDto.class ) );
+      service.putMondrianSchema( uploadAnalysis, schemaFileInfo, catalog, origCatalogName, datasourceName,
+          Boolean.TRUE.equals( overwrite ), Boolean.TRUE.equals( xmlaEnabledFlag ), parameters, ConvertMultipartDataToJavaObject.jsonMultipartDataToJava( acl, RepositoryFileAclDto.class ) );
       Response response = Response.status( Response.Status.CREATED ).build();
       logger.debug( "putMondrianSchema Response " + response );
       return response;
@@ -461,10 +474,14 @@ public class AnalysisResource {
       @FormDataParam( DATASOURCE_NAME ) String datasourceName, // Optional
       @FormDataParam( OVERWRITE_IN_REPOS ) String overwrite,
       @FormDataParam( XMLA_ENABLED_FLAG ) String xmlaEnabledFlag, @FormDataParam( PARAMETERS ) String parameters,
-      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl )
+      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl,
+      @FormDataParam( UPLOAD_ANALYSIS_DOCUMENTED ) InputStream documentedUpload,
+      @FormDataParam( UPLOAD_ANALYSIS_DOCUMENTED ) FormDataContentDisposition documentedFileInfo )
       throws PentahoAccessControlException {
-    return importMondrianSchema( uploadAnalysis, schemaFileInfo, catalogName, origCatalogName, datasourceName,
-        overwrite, xmlaEnabledFlag, parameters, acl );
+    boolean documented = schemaFileInfo == null;
+    return importMondrianSchema( documented ? documentedUpload : uploadAnalysis,
+        documented ? documentedFileInfo : schemaFileInfo, catalogName, origCatalogName, datasourceName, overwrite,
+        xmlaEnabledFlag, parameters, acl );
   }
 
   @POST
