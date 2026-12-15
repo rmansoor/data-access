@@ -318,7 +318,6 @@ public class MetadataResourceTest {
 
     doNothing().when( metadataResource.service ).importMetadataFromTemp(
       domainId, new MetadataTempFilesListDto( localeFiles ), overwrite, null );
-    doReturn( mockResponse ).when( metadataResource ).buildOkResponse( "200" );
 
     String aclJson = "{\"ownerType\":0,\"owner\":\"admin\",\"entriesInheriting\":true,\"aces\":[{\"recipient\":\"admin\",\"tenantPath\":\"/\",\"modifiable\":true,\"recipientType\":0,\"permissions\":[1,2,3]}]}";
     Response response = metadataResource.importMetadataFromTemp( domainId, localeFiles, overwrite, aclJson );
@@ -334,7 +333,6 @@ public class MetadataResourceTest {
     String tempFileName = "overwrite";
 
     doReturn(true).when( metadataResource.service ).isContainsModel( tempFileName );
-    doReturn( mockResponse ).when( metadataResource ).buildOkResponse( "200" );
 
     Response response = metadataResource.isContainsModel( tempFileName );
 
@@ -344,7 +342,6 @@ public class MetadataResourceTest {
 
   @Test
   public void uploadMetadataFilesToTempDir() throws Exception {
-    Response mockResponse = Response.ok().status( new Integer( 3 ) ).type( MediaType.TEXT_PLAIN ).build();
     MetadataTempFilesListDto metaDto = new MetadataTempFilesListDto( );
 
     InputStream metadataFile = mock( InputStream.class );
@@ -353,7 +350,6 @@ public class MetadataResourceTest {
     List<FormDataContentDisposition> localeFilesInfo = mock( List.class );
 
     doReturn(metaDto).when( metadataResource.service ).uploadMetadataFilesToTempDir( metadataFile, schemaFileInfo, localeFiles );
-    doReturn( mockResponse ).when( metadataResource ).buildOkResponse( "3" );
     String res = metadataResource.uploadMetadataFilesToTempDir( metadataFile, schemaFileInfo, localeFiles );
 
     verify( metadataResource, times( 1 ) ).uploadMetadataFilesToTempDir( metadataFile, schemaFileInfo, localeFiles );
