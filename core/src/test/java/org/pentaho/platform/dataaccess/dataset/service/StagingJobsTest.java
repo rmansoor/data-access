@@ -122,4 +122,56 @@ public class StagingJobsTest {
     }
   }
 
+
+  /**
+   * A pool thread is reused across users' loads, and the platform's session and Spring's security context are
+   * inherited thread-locals: each load must run as the user who started it, never the one whose load made the thread.
+   */
+  @Test
+  public void eachLoadRunsAsTheUserWhoStartedItOnAReusedThread() throws Exception {
+    String strategy = org.springframework.security.core.context.SecurityContextHolder.getContextHolderStrategy().getClass().getName();
+    org.springframework.security.core.context.SecurityContextHolder.setStrategyName(
+      org.springframework.security.core.context.SecurityContextHolder.MODE_INHERITABLETHREADLOCAL );
+    StagingJobs one = new StagingJobs( 1 ); // one thread: the second load reuses the first's
+    try {
+      List<String> seen = new java.util.concurrent.CopyOnWriteArrayList<>();
+      for ( String user : List.of( "admin", "suzy" ) ) {
+        // each request has a context of its own, as the platform's filters give it
+        org.springframework.security.core.context.SecurityContextHolder.setContext( new org.springframework.security.core.context.SecurityContextImpl(
+          new org.springframework.security.authentication.UsernamePasswordAuthenticationToken( user, "x", List.of(
+            new org.springframework.security.core.authority.SimpleGrantedAuthority( "admin".equals( user ) ? "Administrator" : "Power User" ) ) ) ) );
+        org.pentaho.platform.engine.core.system.PentahoSessionHolder.setSession(
+          new org.pentaho.platform.engine.core.system.StandaloneSession( user ) );
+        CountDownLatch done = new CountDownLatch( 1 );
+        one.start( "ds-" + user, progress -> {
+          seen.add( org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getName() + "/"
+            + org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication().getAuthorities().iterator().next()
+            + "/" + org.pentaho.platform.engine.core.system.PentahoSessionHolder.getSession().getName() );
+          done.countDown();
+          return Map.entry( new StagedTable( "Staging", "T", 1, List.of(), List.of() ), "1" );
+        } );
+        assertTrue( done.await( 5, TimeUnit.SECONDS ) );
+      }
+      assertEquals( List.of( "admin/Administrator/admin", "suzy/Power User/suzy" ), seen );
+      // and the thread is left with no one's context after a load
+      CountDownLatch after = new CountDownLatch( 1 );
+      List<Object> left = new java.util.concurrent.CopyOnWriteArrayList<>();
+      org.springframework.security.core.context.SecurityContextHolder.clearContext();
+      org.pentaho.platform.engine.core.system.PentahoSessionHolder.removeSession();
+      one.start( "ds-anonymous", progress -> {
+        left.add( String.valueOf( org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication() ) );
+        left.add( String.valueOf( org.pentaho.platform.engine.core.system.PentahoSessionHolder.getSession() ) );
+        after.countDown();
+        return Map.entry( new StagedTable( "Staging", "T", 1, List.of(), List.of() ), "1" );
+      } );
+      assertTrue( after.await( 5, TimeUnit.SECONDS ) );
+      assertEquals( List.of( "null", "null" ), left );
+    } finally {
+      org.springframework.security.core.context.SecurityContextHolder.clearContext();
+      org.pentaho.platform.engine.core.system.PentahoSessionHolder.removeSession();
+      org.springframework.security.core.context.SecurityContextHolder.setStrategyName(
+        strategy.contains( "Inheritable" ) ? org.springframework.security.core.context.SecurityContextHolder.MODE_INHERITABLETHREADLOCAL
+          : org.springframework.security.core.context.SecurityContextHolder.MODE_THREADLOCAL );
+    }
+  }
 }

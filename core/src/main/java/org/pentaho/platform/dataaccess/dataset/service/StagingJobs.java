@@ -182,7 +182,16 @@ public class StagingJobs {
     if ( running != job ) {
       throw new DatasetApiException( Code.ALREADY_EXISTS, "A load of this dataset is already running; wait for it or cancel it" );
     }
+    // Pool threads outlive the request that created them, and the platform's session and Spring's security context
+    // are inherited thread-locals: a reused thread would otherwise keep the user whose load created it, and this
+    // load's permission checks (the policy reads Spring's context) would run with that user's rights. So the caller's
+    // own session and context are set for this job only, and cleared after it.
+    org.pentaho.platform.api.engine.IPentahoSession session = org.pentaho.platform.engine.core.system.PentahoSessionHolder.getSession();
+    org.springframework.security.core.context.SecurityContext security =
+      org.springframework.security.core.context.SecurityContextHolder.getContext();
     pool.execute( () -> {
+      org.pentaho.platform.engine.core.system.PentahoSessionHolder.setSession( session );
+      org.springframework.security.core.context.SecurityContextHolder.setContext( security );
       try {
         Map.Entry<StagedTable, String> result = work.apply( job.progress() );
         job.table = result.getKey();
@@ -200,6 +209,8 @@ public class StagingJobs {
         job.state = State.FAILED;
       } finally {
         job.finished = Instant.now();
+        org.pentaho.platform.engine.core.system.PentahoSessionHolder.removeSession();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
       }
     } );
     return job;
