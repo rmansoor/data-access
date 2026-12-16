@@ -378,12 +378,19 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
 
   /**
    * The connection's secrets in clear (only for this call), its provider and an open client. Fails with
-   * {@code SECRETS_UNREADABLE} when this server can't decrypt them and {@code UNSUPPORTED} when it has no provider.
+   * {@code SECRETS_UNREADABLE} when this server can't decrypt them and {@code UNSUPPORTED} when it has no provider, or when
+   * it would sign in with this server's identity at an endpoint that isn't the vendor's ({@link VfsAddress}).
    */
   Opened open( VfsConnectionRecord record ) throws VfsConnectionException, VfsException.InvalidPath {
+    Optional<VfsProvider> found = providers.apply( record.getType() );
+    String identityProblem = found.map( p -> VfsAddress.serverIdentityProblem( p, record.getSettings() ) ).orElse( null );
+    if ( identityProblem != null ) {
+      throw new VfsConnectionException( Kind.UNSUPPORTED, "The VFS connection \"" + record.getName() + "\" can't be used: its endpoint "
+        + identityProblem + " (Administration › VFS connections)" );
+    }
     Map<String, String> clear = unsealAll( record );
     Opened opened = new Opened( record, Scrubber.of( clear ) );
-    VfsProvider provider = providers.apply( record.getType() ).orElseThrow( () -> new VfsConnectionException( Kind.UNSUPPORTED,
+    VfsProvider provider = found.orElseThrow( () -> new VfsConnectionException( Kind.UNSUPPORTED,
       "This server has no storage provider for connections of type \"" + clean( record.getType() ) + "\"" ) );
     try {
       opened.client = provider.open( toVfs( record ), clear );

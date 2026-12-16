@@ -691,6 +691,10 @@ public class VfsConnectionAdmin {
       } catch ( IllegalArgumentException e ) {
         throw invalid( "settings.endpoint", "must be an http(s) address such as https://s3.example.com, without a user name" );
       }
+      String identityProblem = VfsAddress.serverIdentityProblem( t, settings );
+      if ( identityProblem != null ) {
+        throw invalid( "settings.endpoint", identityProblem );
+      }
     }
 
     Map<String, String> stored = new LinkedHashMap<>( typeChanged ? Map.of() : c.getSecrets() );

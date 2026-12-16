@@ -55,19 +55,25 @@ public class VfsAddressChangeTest {
   private final List<HttpServer> servers = new ArrayList<>();
   private final MemoryProvider memory = new MemoryProvider();
   private VfsConnectionAdmin admin;
+  private VfsConnectionServiceImpl service;
   /** Two addresses that differ only in their port. */
   private String here;
   private String there;
 
+  /** The SDK looks here first: whatever a test does, it never asks this machine's own AWS profile or helper program. */
+  private static final Map<String, String> NO_REAL_IDENTITY = Map.of( "aws.accessKeyId", "AKIAEXAMPLE", "aws.secretAccessKey", "example" );
+  private final Map<String, String> systemBefore = new HashMap<>();
+
   @Before
   public void setUp() throws Exception {
+    NO_REAL_IDENTITY.forEach( ( name, value ) -> systemBefore.put( name, System.setProperty( name, value ) ) );
     here = server( "here" );
     there = server( "there" );
     List<VfsProvider> providers = new ArrayList<>( VfsProviders.load( getClass().getClassLoader() ) );
     providers.add( memory );
     Path key = folder.getRoot().toPath().resolve( "secrets.key" );
     CloudSecrets secrets = new CloudSecrets( () -> key );
-    VfsConnectionServiceImpl service = new VfsConnectionServiceImpl( store, secrets, u -> List.of( "Administrator" ), "Administrator",
+    service = new VfsConnectionServiceImpl( store, secrets, u -> List.of( "Administrator" ), "Administrator",
       type -> providers.stream().filter( p -> p.type().equals( type ) ).findFirst(), line -> { } );
     admin = new VfsConnectionAdmin( new DatasetPermissions() {
       @Override
@@ -90,6 +96,13 @@ public class VfsAddressChangeTest {
   @After
   public void tearDown() {
     servers.forEach( s -> s.stop( 0 ) );
+    systemBefore.forEach( ( name, value ) -> {
+      if ( value == null ) {
+        System.clearProperty( name );
+      } else {
+        System.setProperty( name, value );
+      }
+    } );
   }
 
   private String server( String name ) throws Exception {
@@ -298,6 +311,85 @@ public class VfsAddressChangeTest {
     String id = saved( "mem", of( "accessKey", "AKIAEXAMPLE" ), Map.of( "secretKey", MemoryProvider.GOOD_SECRET ) );
     asksOnSave( "an unknown setting", "secretKey", id, change( of( "accessKey", "OTHER" ), Map.of() ) );
     admin.update( id, change( of( "region", "eu-west-1" ), Map.of() ) );
+  }
+
+  // ------------------------------------------------------------------------------------------------ the server's own identity
+
+  private static final String[] AMAZON = { "https://s3.amazonaws.com", "https://s3.eu-west-1.amazonaws.com/", "HTTPS://S3.EU-WEST-1.AMAZONAWS.COM:443",
+    "https://s3.dualstack.us-west-2.amazonaws.com", "https://s3-fips.us-gov-west-1.amazonaws.com", "https://s3-us-west-2.amazonaws.com",
+    "https://s3.cn-north-1.amazonaws.com.cn", "https://s3.us-east-1.api.aws", "https://s3.eusc-de-east-1.amazonaws.eu",
+    "https://bucket.vpce-0a1b2c3d4e5f-abcdefgh.s3.us-east-1.vpce.amazonaws.com", "https://vpce-0a1b2c3d4e5f-abcdefgh.s3.us-east-1.vpce.amazonaws.com",
+    "https://accesspoint.vpce-0a1b2c3d4e5f-abcdefgh.s3.us-east-1.vpce.amazonaws.com", "https://s3express-use1-az4.us-east-1.amazonaws.com" };
+
+  private static final String[] NOT_AMAZON = { "http://s3.amazonaws.com", "https://evil-amazonaws.com", "https://s3.evil-amazonaws.com",
+    "https://s3.amazonaws.com.example.com", "https://s3.example.com", "https://amazonaws.com", "https://api.aws", "https://s3.amazonaws.com.", "https://s3.amazonaws.co",
+    "https://s3xamazonaws.com", "https://s3.example.com/s3.amazonaws.com", "https://s3.example.com?s3.amazonaws.com", "https://s3.example.com#.s3.amazonaws.com",
+    "https://abc123.execute-api.us-east-1.amazonaws.com", "https://s3.execute-api.us-east-1.amazonaws.com", "https://s3-app-123.us-east-1.elb.amazonaws.com",
+    "https://s3.us-east-1.elb.amazonaws.com", "https://ec2-192-0-2-1.compute-1.amazonaws.com", "https://s3x.us-east-1.amazonaws.com",
+    "https://vpce-0a1b.vpce-svc-0a1b.us-east-1.vpce.amazonaws.com", "https://127.0.0.1", "https://169.254.169.254" };
+
+  private VfsConnectionAdmin.Request asTheServer( String endpoint ) {
+    VfsConnectionAdmin.Request r = change( of( "auth", "iam", "endpoint", endpoint ), Map.of() );
+    r.name = "iam " + store.get().size();
+    r.type = "s3";
+    r.container = "data";
+    return r;
+  }
+
+  @Test
+  public void aConnectionThatSignsInAsTheServerUsesAmazonsOwnAddressOnly() {
+    assertEquals( "no endpoint is Amazon's", "accepted", refusedAt( () -> admin.create( asTheServer( null ) ) ) );
+    for ( String good : AMAZON ) {
+      assertEquals( good, "accepted", refusedAt( () -> admin.create( asTheServer( good ) ) ) );
+    }
+    for ( String bad : NOT_AMAZON ) {
+      assertEquals( bad, "settings.endpoint", refusedAt( () -> admin.create( asTheServer( bad ) ) ) );
+    }
+  }
+
+  @Test
+  public void itIsCheckedWhenAConnectionIsChangedOrTested() {
+    String id = admin.create( asTheServer( null ) ).id;
+    assertEquals( "settings.endpoint", refusedAt( () -> admin.update( id, change( of( "endpoint", here ), Map.of() ) ) ) );
+    assertEquals( "settings.endpoint", refusedAt( () -> admin.test( id, change( of( "endpoint", here ), Map.of() ) ) ) );
+    String keys = s3( "endpoint", here );
+    assertEquals( "from keys to the server's identity", "settings.endpoint",
+      refusedAt( () -> admin.update( keys, change( of( "auth", "iam", "accessKey", null ), Map.of() ) ) ) );
+    assertEquals( List.of(), calls );
+  }
+
+  @Test
+  public void aSavedOneWithAnotherAddressStaysButIsNotUsed() {
+    VfsConnectionRecord r = new VfsConnectionRecord();
+    r.setId( "saved-before" );
+    r.setName( "Older" );
+    r.setType( "s3" );
+    r.setSettings( of( "auth", "iam", "endpoint", here ) );
+    r.setContainer( "data" );
+    store.set( List.of( r ) );
+    try {
+      service.list( "admin", "saved-before", "", null, 0, null );
+      org.junit.Assert.fail( "it was used" );
+    } catch ( org.pentaho.platform.api.vfs.VfsConnectionException e ) {
+      assertEquals( org.pentaho.platform.api.vfs.VfsConnectionException.Kind.UNSUPPORTED, e.getKind() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "Older" ) && e.getMessage().contains( "Amazon S3 address over https" ) );
+    }
+    assertTrue( admin.test( "saved-before", null ).contains( "Amazon S3 address over https" ) );
+    assertEquals( List.of(), calls );
+    assertEquals( "nothing is deleted", 1, admin.list().size() );
+    admin.update( "saved-before", change( of( "endpoint", null ), Map.of() ) );
+    assertNull( "it can be put right", admin.get( "saved-before" ).settings.get( "endpoint" ) );
+  }
+
+  @Test
+  public void aTypeNotListedCantCombineTheServersIdentityWithAnEndpoint() {
+    VfsProvider other = org.mockito.Mockito.mock( VfsProvider.class );
+    org.mockito.Mockito.when( other.type() ).thenReturn( "other" );
+    org.mockito.Mockito.when( other.authMethods() ).thenReturn( List.of( "server", "key" ) );
+    org.mockito.Mockito.when( other.fields() ).thenReturn( List.of( io.github.rmansoor.vfs.VfsField.secret( "key", "Key" ).forAuth( "key" ) ) );
+    assertTrue( VfsAddress.serverIdentityProblem( other, of( "endpoint", "https://s3.amazonaws.com" ) ).contains( "must be empty" ) );
+    assertNull( VfsAddress.serverIdentityProblem( other, of() ) );
+    assertNull( "with its own secret", VfsAddress.serverIdentityProblem( other, of( "auth", "key", "endpoint", "https://example.com" ) ) );
   }
 
   // ------------------------------------------------------------------------------------------------ the same address

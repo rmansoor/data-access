@@ -39,7 +39,7 @@ Before this version, a dataset read cloud files with the roles **of the signed-i
 After upgrading, open a few connections as people of each kind and check that what they could use before still works.
 
 ### Using the IAM method
-An S3 connection that signs in with **the server's IAM role** acts with the identity of the server process for everyone it is shared with. Share it only with people who may do that.
+An S3 connection that signs in with **the server's IAM role** acts with the identity of the server process for everyone it is shared with. Share it only with people who may do that. Its endpoint is left empty, or is one of Amazon S3's own addresses over https, a private (VPC) endpoint for example; another S3-compatible store needs access keys. A connection that was saved otherwise stays, but can't be used until its endpoint or its authentication is changed.
 
 ### Audit
 Every use of a connection's storage, allowed or refused, writes one line on the logger `org.pentaho.platform.vfs.audit` at INFO (set in the war's `log4j2.xml`):

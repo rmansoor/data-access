@@ -11,6 +11,8 @@
  ******************************************************************************/
 package org.pentaho.platform.dataaccess.vfs;
 
+import io.github.rmansoor.vfs.VfsProvider;
+
 import java.net.URI;
 import java.util.Locale;
 import java.util.Map;
@@ -40,7 +42,49 @@ final class VfsAddress {
   /** Regions outside Amazon's standard partition, whose host names end differently (the SDK's own patterns). */
   private static final Pattern OTHER_PARTITION = Pattern.compile( "(cn|us-iso|us-isob|us-isof|eu-isoe|eusc-de)-\\w+-\\d+" );
 
+  /** Where Amazon's host names end, in each partition (the SDK's own list). */
+  private static final String AMAZON = "(?:amazonaws\\.com(?:\\.cn)?|amazonaws\\.eu|api\\.aws|api\\.amazonwebservices\\.(?:com\\.cn|eu)"
+    + "|c2s\\.ic\\.gov|api\\.aws\\.ic\\.gov|sc2s\\.sgov\\.gov|api\\.aws\\.scloud|cloud\\.adc-e\\.uk|api\\.cloud-aws\\.adc-e\\.uk"
+    + "|csp\\.hci\\.ic\\.gov|api\\.aws\\.hci\\.ic\\.gov)";
+  private static final String REGION = "[a-z]{2,4}(?:-[a-z]+)+-\\d{1,2}";
+  /**
+   * An S3 host: anything (a bucket, an access point, a private endpoint's id), then S3's own name, then at most
+   * {@code dualstack}, a region and {@code vpce}, then one of Amazon's domains. Other names under those domains (load
+   * balancers, API gateways, instances) belong to Amazon's customers, so the domain alone isn't enough.
+   */
+  private static final Pattern S3_HOST = Pattern.compile( "(?:[a-z0-9-]+\\.)*(?:s3|s3-fips|s3-" + REGION
+    + "|s3-accelerate|s3-accesspoint|s3-accesspoint-fips|s3-outposts|s3express(?:-fips)?-[a-z0-9]+-az\\d+)(?:\\.dualstack)?(?:\\." + REGION
+    + ")?(?:\\.vpce)?\\." + AMAZON );
+
   private VfsAddress() {
+  }
+
+  /**
+   * Why a connection that signs in as the server itself can't use its endpoint, or null when it can or when it signs in
+   * with a secret of its own. The server's identity is the vendor's to check, so it goes to the vendor's own hosts, over
+   * https; a private endpoint is one of those. A type that isn't listed here can't combine the two.
+   */
+  static String serverIdentityProblem( VfsProvider provider, Map<String, String> settings ) {
+    String endpoint = settings.get( "endpoint" );
+    String method = text( settings.get( "auth" ) ).isEmpty() ? provider.authMethods().get( 0 ) : text( settings.get( "auth" ) );
+    if ( endpoint == null || endpoint.isBlank() || provider.fields().stream().anyMatch( f -> f.secret() && f.appliesTo( method ) ) ) {
+      return null;
+    }
+    if ( "s3".equals( provider.type() ) ) {
+      return ownHost( endpoint, S3_HOST ) ? null
+        : "must be an Amazon S3 address over https when the connection signs in with this server's identity; another store needs access keys";
+    }
+    return "must be empty when the connection signs in with this server's identity";
+  }
+
+  private static boolean ownHost( String endpoint, Pattern hosts ) {
+    try {
+      URI u = URI.create( endpoint.trim() );
+      return "https".equalsIgnoreCase( u.getScheme() ) && u.getHost() != null && u.getRawUserInfo() == null
+        && hosts.matcher( u.getHost().toLowerCase( Locale.ROOT ) ).matches();
+    } catch ( IllegalArgumentException notAnAddress ) {
+      return false;
+    }
   }
 
   static String of( String type, Map<String, String> settings, String container ) {

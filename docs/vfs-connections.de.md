@@ -36,6 +36,9 @@ Bisher las ein Dataset Cloud-Dateien immer mit den Rollen **der angemeldeten Sit
 
 Öffnen Sie nach dem Update einige Verbindungen als Benutzer jeder Art und prüfen Sie, dass weiter funktioniert, was vorher ging.
 
+### Anmeldung mit der Identität des Servers (IAM)
+Eine S3-Verbindung, die sich mit **der IAM-Rolle des Servers** anmeldet, handelt für alle, für die sie freigegeben ist, mit der Identität des Serverprozesses. Geben Sie sie nur für Personen frei, die das dürfen. Ihr Endpunkt bleibt leer oder ist eine der eigenen Adressen von Amazon S3 über https, zum Beispiel ein privater (VPC-)Endpunkt; ein anderer S3-kompatibler Speicher braucht Zugriffsschlüssel. Eine anders gespeicherte Verbindung bleibt erhalten, kann aber erst wieder verwendet werden, wenn ihr Endpunkt oder ihre Anmeldung geändert wurde.
+
 ### Protokoll (Audit)
 Jede Verwendung des Speichers einer Verbindung, erlaubt oder abgewiesen, schreibt eine Zeile auf den Logger `org.pentaho.platform.vfs.audit` mit Stufe INFO (in der `log4j2.xml` der Webanwendung): Benutzer, Verbindung, Vorgang, Pfad und Ergebnis, nie ein Geheimnis oder Dateiinhalt. Änderungen an den Verbindungen selbst stehen auf demselben Logger.
 
