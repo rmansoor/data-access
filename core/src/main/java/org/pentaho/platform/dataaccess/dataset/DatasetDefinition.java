@@ -402,11 +402,26 @@ public class DatasetDefinition {
    * API connection. Credentials stay in those connections, never here. Each load fetches it first.
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
-  @JsonPropertyOrder( { "connection", "folder", "pattern", "apiConnection", "url", "transformation", "step", "parameters", "transformationVersion",
-    "dataServiceConnection", "onlyNew", "lastFile" } )
+  @JsonPropertyOrder( { "connection", "connectionKind", "connectionId", "folder", "pattern", "apiConnection", "url", "transformation", "step",
+    "parameters", "transformationVersion", "dataServiceConnection", "onlyNew", "lastFile" } )
   public static class RemoteSource {
-    /** A PDI VFS connection's name. */
+    /** Kept in {@link #connectionKind}: the connection is one of Helix's VFS connections (CWBA-392). */
+    public static final String KIND_VFS = "vfs";
+    /** Kept in {@link #connectionKind}: the connection is one of PDI's named VFS connections, allowed for datasets. */
+    public static final String KIND_PDI = "pdi";
+
+    /** The connection's name: a Helix VFS connection's, or a PDI VFS connection's (see {@link #connectionKind}). */
     private String connection;
+    /**
+     * Which kind of connection {@link #connection} names (CWBA-393): {@value #KIND_VFS} or {@value #KIND_PDI}. Set by the
+     * server on save. A dataset saved before has none; it is then decided once, by the name, and kept on the next save.
+     */
+    private String connectionKind;
+    /**
+     * For a Helix VFS connection, its id when the dataset was saved; set by the server. A connection renamed since is still
+     * found by its id, and a different connection that took the name is not used in its place.
+     */
+    private String connectionId;
     /** Under the connection: a bucket and prefix, such as {@code sales/daily}. */
     private String folder;
     /** File names to consider, such as {@code orders-*.csv}; any when not set. The newest by modification time is read. */
@@ -442,6 +457,28 @@ public class DatasetDefinition {
 
     public void setConnection( String connection ) {
       this.connection = connection;
+    }
+
+    public String getConnectionKind() {
+      return connectionKind;
+    }
+
+    public void setConnectionKind( String connectionKind ) {
+      this.connectionKind = connectionKind;
+    }
+
+    public String getConnectionId() {
+      return connectionId;
+    }
+
+    public void setConnectionId( String connectionId ) {
+      this.connectionId = connectionId;
+    }
+
+    /** Whether this names a Helix VFS connection. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isVfsConnection() {
+      return KIND_VFS.equals( connectionKind );
     }
 
     public String getFolder() {

@@ -1,0 +1,215 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+package org.pentaho.platform.dataaccess.dataset.service;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.pentaho.platform.api.vfs.IVfsConnectionService;
+import org.pentaho.platform.api.vfs.VfsAccess;
+import org.pentaho.platform.api.vfs.VfsConnectionException;
+import org.pentaho.platform.api.vfs.VfsConnectionSummary;
+import org.pentaho.platform.api.vfs.VfsEntryInfo;
+import org.pentaho.platform.api.vfs.VfsListing;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.RemoteSource;
+import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
+import org.pentaho.platform.dataaccess.dataset.source.RemoteFiles;
+import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudPaths;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * Datasets' files in Helix VFS connections (CWBA-393): listed, browsed and read through {@link IVfsConnectionService},
+ * the same service other plugins use. This class holds no store, sharing or secret of its own.
+ *
+ * <p><b>Who acts.</b> Browsing acts as the caller. A dataset's fetch checks that the caller may read the connection,
+ * then reads as the dataset's <b>owner</b>, who must still be allowed to: a dataset whose owner lost access fails rather
+ * than reading as someone else. The service reads roles on every call and writes the audit line.
+ *
+ * <p><b>Which connection.</b> A saved source names its connection by id ({@link RemoteSource#getConnectionId()}); the
+ * name is what people see. A connection renamed since is still found, and another connection that took the name is not
+ * used in its place. Sources saved before CWBA-393 have no id and are found by name.
+ *
+ * <p><b>What a user learns.</b> The messages are the ones datasets always gave: "isn't shared with you", or "no
+ * connection named … any more". That tells a user whether a name exists; giving one answer for both is CWBA-422.
+ */
+public class VfsDatasetFiles {
+
+  private static final Log LOG = LogFactory.getLog( VfsDatasetFiles.class );
+  /** The most files one listing returns, as datasets always had (a folder with more lists its first ones). */
+  static final int MAX_ENTRIES = 10_000;
+
+  private final Supplier<String> currentUser;
+  private final Supplier<IVfsConnectionService> service;
+  /** Whether the source's connection exists at all, whoever may use it: for the message only, never to decide access. */
+  private final java.util.function.Predicate<RemoteSource> exists;
+
+  public VfsDatasetFiles( Supplier<String> currentUser, Supplier<IVfsConnectionService> service,
+                          java.util.function.Predicate<RemoteSource> exists ) {
+    this.currentUser = currentUser;
+    this.service = service;
+    this.exists = exists;
+  }
+
+  private IVfsConnectionService svc() {
+    IVfsConnectionService s = service.get();
+    if ( s == null ) {
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.connection", "The VFS connections service isn't running", null, null );
+    }
+    return s;
+  }
+
+  /** The VFS connections the caller may read, by name and type only. */
+  public List<RemoteFiles.Connection> usable() {
+    return svc().usable( currentUser.get(), VfsAccess.READ ).stream().map( c -> new RemoteFiles.Connection( c.name(), c.type() ) )
+      .collect( Collectors.toList() );
+  }
+
+  /** The connection the caller may read with this name, if any: used to decide a new source's kind and id. */
+  public Optional<VfsConnectionSummary> readable( String name ) {
+    if ( name == null || name.isBlank() ) {
+      return Optional.empty();
+    }
+    return svc().find( currentUser.get(), name.trim() ).filter( c -> c.access().contains( VfsAccess.READ ) );
+  }
+
+  /** The connection of a source, by id when it has one, else by name, as the caller. */
+  private VfsConnectionSummary connection( RemoteSource r ) {
+    String caller = currentUser.get();
+    IVfsConnectionService s = svc();
+    Optional<VfsConnectionSummary> found;
+    if ( r.getConnectionId() != null && !r.getConnectionId().isBlank() ) {
+      String id = r.getConnectionId();
+      found = s.accessOf( caller, id ).contains( VfsAccess.READ )
+        ? s.usable( caller, VfsAccess.READ ).stream().filter( c -> c.id().equals( id ) ).findFirst()
+        : Optional.empty();
+    } else {
+      found = s.find( caller, r.getConnection() ).filter( c -> c.access().contains( VfsAccess.READ ) );
+    }
+    if ( found.isPresent() ) {
+      return found.get();
+    }
+    // The answers datasets always gave (CWBA-367). Telling "deleted" from "not shared" lets a user learn that a name
+    // exists; one answer for both is CWBA-422.
+    boolean there = exists.test( r );
+    throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", there
+      ? "The VFS connection \"" + r.getConnection() + "\" isn't shared with you; an administrator shares it (Administration › VFS connections)"
+      : "There is no cloud or file connection named \"" + r.getConnection() + "\" any more; an administrator may have deleted or renamed it",
+      null, null );
+  }
+
+  /** The owner may still read it: else the dataset stops, with a reason an administrator can act on. */
+  private void requireOwner( VfsConnectionSummary c, String owner, String datasetName ) {
+    if ( owner == null || owner.isBlank() || owner.equals( currentUser.get() ) ) {
+      return;
+    }
+    if ( !svc().accessOf( owner, c.id() ).contains( VfsAccess.READ ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "The dataset "
+        + ( datasetName == null ? "" : "\"" + datasetName + "\" " ) + "can't be fetched: its owner, " + owner
+        + ", may no longer use the VFS connection \"" + c.name() + "\". An administrator can share it with them again, or give the "
+        + "dataset to someone who may use it", null, null );
+    }
+  }
+
+  private static String actor( String owner, String caller ) {
+    return owner != null && !owner.isBlank() ? owner : caller;
+  }
+
+  static void requireSafeFolder( String folder ) {
+    String p = CloudPaths.problem( folder );
+    if ( p != null ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.folder", "The folder " + p, null, null );
+    }
+  }
+
+  /** The files under the folder matching the pattern, newest first, as the owner when there is one. */
+  public List<RemoteFiles.Found> list( RemoteSource r, String owner, String datasetName ) {
+    VfsConnectionSummary c = connection( r );
+    requireOwner( c, owner, datasetName );
+    requireSafeFolder( r.getFolder() );
+    Pattern p = RemoteFiles.glob( r.getPattern() );
+    String folder = r.getFolder() == null ? "" : CloudPaths.clean( r.getFolder() );
+    String who = actor( owner, currentUser.get() );
+    try {
+      List<RemoteFiles.Found> out = new ArrayList<>();
+      String token = null;
+      do {
+        VfsListing page = svc().list( who, c.id(), folder, null, 0, token );
+        for ( VfsEntryInfo e : page.entries() ) {
+          if ( !e.folder() && p.matcher( e.name() ).matches() && out.size() < MAX_ENTRIES ) {
+            out.add( new RemoteFiles.Found( e.name(), e.modified() == null ? Instant.EPOCH : e.modified(), e.size() ) );
+          }
+        }
+        token = out.size() >= MAX_ENTRIES ? null : page.nextToken();
+      } while ( token != null );
+      out.sort( RemoteFiles.NEWEST );
+      return out;
+    } catch ( VfsConnectionException e ) {
+      throw failed( "The folder couldn't be read", c, e );
+    }
+  }
+
+  /** The subfolders of a folder, by name, as the caller (browsing). */
+  public List<String> folders( RemoteSource r ) {
+    VfsConnectionSummary c = connection( r );
+    requireSafeFolder( r.getFolder() );
+    String folder = r.getFolder() == null ? "" : CloudPaths.clean( r.getFolder() );
+    try {
+      List<String> out = new ArrayList<>();
+      String token = null;
+      do {
+        VfsListing page = svc().list( currentUser.get(), c.id(), folder, null, 0, token );
+        page.entries().stream().filter( VfsEntryInfo::folder ).forEach( e -> out.add( e.name() ) );
+        token = out.size() >= MAX_ENTRIES ? null : page.nextToken();
+      } while ( token != null );
+      out.sort( String::compareTo );
+      return out;
+    } catch ( VfsConnectionException e ) {
+      throw failed( "The folder couldn't be read", c, e );
+    }
+  }
+
+  /** A file of the folder, as the owner when there is one. The caller closes it. */
+  public InputStream open( RemoteSource r, String file, String owner, String datasetName ) throws IOException {
+    VfsConnectionSummary c = connection( r );
+    requireOwner( c, owner, datasetName );
+    requireSafeFolder( r.getFolder() );
+    String nameProblem = CloudPaths.nameProblem( file );
+    if ( nameProblem != null ) {
+      throw new IOException( "The file name " + nameProblem );
+    }
+    String folder = r.getFolder() == null ? "" : CloudPaths.clean( r.getFolder() );
+    String path = folder.isEmpty() ? file : folder + "/" + file;
+    try {
+      return svc().read( actor( owner, currentUser.get() ), c.id(), path );
+    } catch ( VfsConnectionException e ) {
+      throw failed( "The file couldn't be read", c, e );
+    }
+  }
+
+  /**
+   * A failure as the dataset API answers it. The service's message never holds a secret but may name a bucket or a
+   * host, which only people who may read the connection see; it goes to the log too.
+   */
+  private static DatasetApiException failed( String what, VfsConnectionSummary c, VfsConnectionException e ) {
+    LOG.info( what + " in the VFS connection \"" + c.name() + "\" (" + e.getKind() + "): " + e.getMessage() );
+    Code code = e.getKind() == VfsConnectionException.Kind.FORBIDDEN ? Code.FORBIDDEN : Code.SOURCE_FAILED;
+    return new DatasetApiException( code, "source.file.remote", what + ": " + e.getMessage(), null, null );
+  }
+}

@@ -90,7 +90,7 @@ public class CloudConnection {
     this.name = name;
   }
 
-  /** {@code s3}, {@code azure} or {@code gcs} ({@link CloudTypes}). */
+  /** {@code s3}, {@code azure} or {@code gcs}: the former store's types, read once by the upgrade (CWBA-392). */
   public String getType() {
     return type;
   }

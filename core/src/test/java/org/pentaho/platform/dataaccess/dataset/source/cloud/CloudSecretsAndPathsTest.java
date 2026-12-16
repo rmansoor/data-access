@@ -89,13 +89,4 @@ public class CloudSecretsAndPathsTest {
     c.setPrefix( null );
     assertEquals( "sales", CloudPaths.underRoot( c, "sales" ) );
   }
-
-  @Test
-  public void everyProviderIsOfferedWithTheS3CompatiblePresets() {
-    // CWBA-376: every provider through its own SDK, always available
-    assertEquals( List.of( "s3", "azure", "gcs" ), CloudTypes.ALL.stream().map( t -> t.key ).toList() );
-    assertEquals( List.of( "minio", "wasabi", "r2", "b2", "ibm", "oci" ), CloudTypes.S3.presets.stream().map( p -> p.key ).toList() );
-    assertTrue( CloudTypes.S3.field( "preset" ).get().choices.contains( "r2" ) );
-    assertTrue( CloudTypes.AZURE.field( "endpoint" ).isPresent() && CloudTypes.GCS.field( "endpoint" ).isPresent() );
-  }
 }
