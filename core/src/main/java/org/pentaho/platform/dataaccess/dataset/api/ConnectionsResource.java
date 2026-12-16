@@ -15,6 +15,7 @@ package org.pentaho.platform.dataaccess.dataset.api;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -22,7 +23,11 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.pentaho.database.model.DatabaseConnection;
+import org.pentaho.platform.dataaccess.dataset.service.ConnectionTests;
+import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseConnectionReaderWriter;
 
 import java.util.function.Supplier;
 
@@ -33,8 +38,38 @@ public class ConnectionsResource {
 
   private final Supplier<DatasetService> service;
 
+  private final ConnectionTests tests;
+
   public ConnectionsResource( Supplier<DatasetService> service ) {
+    this( service, new ConnectionTests() );
+  }
+
+  ConnectionsResource( Supplier<DatasetService> service, ConnectionTests tests ) {
     this.service = service;
+    this.tests = tests;
+  }
+
+  /**
+   * Tries a database connection without saving it (CWBA-438). The body is the connection as the JDBC data source API
+   * takes it. Answers {@code {"connected": true}}, or {@code {"connected": false, "reason": "sign-in"}} with one of
+   * {@link ConnectionTests.Reason}. 422 at {@code password} when a saved connection's address or options were changed
+   * and no password was sent.
+   */
+  @POST
+  @Path( "test" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response test( String body ) {
+    return DatasetsResource.respond( () -> {
+      DatabaseConnection connection;
+      try {
+        connection = new DatabaseConnectionReaderWriter().readFrom( DatabaseConnection.class, null, null, null, null,
+          new java.io.ByteArrayInputStream( ( body == null ? "" : body ).getBytes( java.nio.charset.StandardCharsets.UTF_8 ) ) );
+      } catch ( java.io.IOException e ) {
+        // the parser's message can repeat the body, and so the password
+        throw new DatasetApiException( DatasetApiException.Code.INVALID_REQUEST, "The connection isn't readable JSON" );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( tests.test( connection ) ) ).build();
+    } );
   }
 
   /** {@code {"tables": [{schema, name, type, qualifiedName}], "truncated": bool}}, by schema and name. */

@@ -52,6 +52,8 @@ public class DatasetApiException extends RuntimeException {
     TOO_LARGE( 413 ),
     /** An uploaded file isn't a kind the server reads, such as a binary file sent as CSV (415). */
     UNSUPPORTED_FILE( 415 ),
+    /** Too many of these are running already; try again later (429). */
+    BUSY( 429 ),
     /** Planned but not built yet (501). */
     NOT_IMPLEMENTED( 501 ),
     /** Anything else; details are logged, not returned (500). */

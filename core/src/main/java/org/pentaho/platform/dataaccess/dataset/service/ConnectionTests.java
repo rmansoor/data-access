@@ -1,0 +1,391 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+
+package org.pentaho.platform.dataaccess.dataset.service;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.pentaho.database.IDatabaseDialect;
+import org.pentaho.database.dialect.GenericDatabaseDialect;
+import org.pentaho.database.model.DatabaseAccessType;
+import org.pentaho.database.model.DatabaseConnection;
+import org.pentaho.database.model.IDatabaseConnection;
+import org.pentaho.database.service.DatabaseDialectService;
+import org.pentaho.di.core.variables.Variables;
+import org.pentaho.platform.api.data.IDBDatasourceService;
+import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
+import org.pentaho.platform.dataaccess.datasource.utils.Base64PasswordUtils;
+import org.pentaho.platform.dataaccess.datasource.utils.DatabaseConnectionUtils;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
+import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
+import org.pentaho.platform.engine.core.system.PentahoSystem;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.sql.Connection;
+import java.sql.Driver;
+import java.sql.SQLException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Properties;
+import java.util.TreeMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+
+/**
+ * Tries a database connection before it is saved (CWBA-438): opens it once and closes it. No SQL is run.
+ *
+ * <p>The password of a saved connection is only sent to where that connection goes. When none is typed, the saved one is
+ * used if everything that decides the address is the same as in the saved connection; otherwise the caller has to type it.
+ * What comes back is a {@link Reason}, never the driver's own text, which can repeat the address or the password.
+ */
+public class ConnectionTests {
+
+  private static final Log LOG = LogFactory.getLog( ConnectionTests.class );
+
+  /** Why a connection couldn't be opened; clients switch on these, so never rename one. */
+  public enum Reason {
+    /** The database refused the user name or password. */
+    SIGN_IN,
+    /** The server answered, but has no database of that name. */
+    DATABASE,
+    /** Nothing answered at that host and port. */
+    UNREACHABLE,
+    /** No answer in time. */
+    TIMEOUT,
+    /** This server doesn't have the driver. */
+    DRIVER,
+    /** Anything else. */
+    OTHER;
+
+    /** "SIGN_IN" -> "sign-in", the form used in JSON. */
+    public String wire() {
+      return name().toLowerCase( java.util.Locale.ROOT ).replace( '_', '-' );
+    }
+  }
+
+  /** {@code {"connected": true}}, or {@code {"connected": false, "reason": "sign-in"}}. */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "connected", "reason" } )
+  public static final class Result {
+    private final Reason reason;
+
+    Result( Reason reason ) {
+      this.reason = reason;
+    }
+
+    public boolean isConnected() {
+      return reason == null;
+    }
+
+    public String getReason() {
+      return reason == null ? null : reason.wire();
+    }
+  }
+
+  /** Opens a connection whose password and variables are filled in. */
+  @FunctionalInterface
+  interface Opener {
+    Connection open( IDatabaseConnection connection ) throws Exception;
+  }
+
+  private static final int TIMEOUT_SECONDS = 15;
+  private static final int AT_ONCE = 4;
+  private static final int AT_ONCE_PER_USER = 2;
+  /** A test that timed out keeps its place until its driver gives up, or this long: some never do. */
+  private static final int ABANDONED_SECONDS = 300;
+
+  private static final ScheduledExecutorService ABANDONED = Executors.newSingleThreadScheduledExecutor( r -> {
+    Thread t = new Thread( r, "connection-test-limits" );
+    t.setDaemon( true );
+    return t;
+  } );
+
+  private final DatasetPermissions permissions;
+  private final Function<String, IDatabaseConnection> saved;
+  private final Opener opener;
+  private final long timeoutMillis;
+  private final DatabaseDialectService dialects = new DatabaseDialectService( false );
+  /** Tests running now, by user. */
+  private final Map<String, Integer> running = new HashMap<>();
+
+  /** For the platform: the shared data-access permissions and the server's saved connections. */
+  public ConnectionTests() {
+    this( new PlatformDatasetPermissions(), ConnectionTests::savedConnection, null, TimeUnit.SECONDS.toMillis( TIMEOUT_SECONDS ) );
+  }
+
+  /**
+   * @param saved  a saved connection by name with its password, or null when there is none
+   * @param opener null for a real connection
+   */
+  ConnectionTests( DatasetPermissions permissions, Function<String, IDatabaseConnection> saved, Opener opener, long timeoutMillis ) {
+    this.permissions = permissions;
+    this.saved = saved;
+    this.opener = opener == null ? this::open : opener;
+    this.timeoutMillis = timeoutMillis;
+  }
+
+  /** Tries {@code connection}, as the connection editor would save it. Changes it: fills in the password and variables. */
+  public Result test( DatabaseConnection connection ) {
+    if ( !permissions.canManage() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "You don't have permission to test database connections" );
+    }
+    if ( connection == null ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "Send the connection to test" );
+    }
+    if ( connection.getAccessType() == null ) {
+      throw invalid( "accessType", "Choose how to connect: native (JDBC) or JNDI" );
+    }
+    if ( connection.getAccessType() != DatabaseAccessType.JNDI ) {
+      if ( dialect( connection ) == null ) {
+        throw invalid( "databaseType", "Choose a database type this server knows" );
+      }
+      // The dialects need both, and a client may leave them out
+      if ( connection.getAttributes() == null ) {
+        connection.setAttributes( new HashMap<>() );
+      }
+      if ( connection.getExtraOptions() == null ) {
+        connection.setExtraOptions( new HashMap<>() );
+      }
+      fillInPassword( connection );
+    }
+    DatabaseConnectionUtils.applyEnvironmentSubstitution( connection, Variables.getADefaultVariableSpace() );
+    Result result = run( connection );
+    if ( !result.isConnected() ) {
+      LOG.warn( "A connection test failed: " + result.getReason() );
+    }
+    return result;
+  }
+
+  // ---- the saved password
+
+  private void fillInPassword( DatabaseConnection connection ) {
+    String typed = typedPassword( connection.getPassword() );
+    connection.setPassword( typed );
+    if ( !typed.isEmpty() || connection.getName() == null || connection.getName().isBlank() ) {
+      return;
+    }
+    IDatabaseConnection old = saved.apply( connection.getName() );
+    if ( old == null || old.getPassword() == null || old.getPassword().isEmpty() ) {
+      return;
+    }
+    if ( !sameAddress( connection, old ) ) {
+      throw invalid( "password", "The saved password is only used for the saved connection's address and options. Type the password to test these" );
+    }
+    connection.setPassword( old.getPassword() );
+  }
+
+  private static String typedPassword( String sent ) {
+    try {
+      String password = Base64PasswordUtils.decodePassword( sent );
+      return password == null ? "" : password;
+    } catch ( IllegalArgumentException notBase64 ) {
+      return sent;
+    }
+  }
+
+  /**
+   * Whether both connections go to the same place in the same way. Any difference counts, also one that may be harmless:
+   * the cost is typing the password once. Variables are compared as written, so equal text also means equal values.
+   */
+  private boolean sameAddress( IDatabaseConnection a, IDatabaseConnection b ) {
+    return b.getAccessType() == a.getAccessType()
+      && b.getDatabaseType() != null && Objects.equals( a.getDatabaseType().getShortName(), b.getDatabaseType().getShortName() )
+      && same( a.getHostname(), b.getHostname() )
+      && same( a.getDatabasePort(), b.getDatabasePort() )
+      && same( a.getDatabaseName(), b.getDatabaseName() )
+      && same( a.getConnectionId(), b.getConnectionId() )
+      && same( a.getInformixServername(), b.getInformixServername() )
+      && same( a.getSQLServerInstance(), b.getSQLServerInstance() )
+      && settings( a.getAttributes() ).equals( settings( b.getAttributes() ) )
+      && settings( a.getExtraOptions() ).equals( settings( b.getExtraOptions() ) )
+      && target( a ) != null && target( a ).equals( target( b ) );
+  }
+
+  private static boolean same( String a, String b ) {
+    return Objects.toString( a, "" ).trim().equals( Objects.toString( b, "" ).trim() );
+  }
+
+  /** Without empty settings, which mean the same as settings that aren't there. */
+  private static Map<String, String> settings( Map<String, String> all ) {
+    Map<String, String> set = new TreeMap<>();
+    if ( all != null ) {
+      all.forEach( ( name, value ) -> {
+        if ( name != null && value != null && !value.isEmpty() ) {
+          set.put( name, value );
+        }
+      } );
+    }
+    return set;
+  }
+
+  /** The driver and the address it gets: what finally decides where the password goes. Null when there is none. */
+  private List<String> target( IDatabaseConnection connection ) {
+    try {
+      String url = dialect( connection ).getURLWithExtraOptions( connection );
+      return url == null || url.isBlank() ? null : List.of( String.valueOf( driverClass( connection ) ), url );
+    } catch ( Exception noAddress ) {
+      return null;
+    }
+  }
+
+  private static IDatabaseConnection savedConnection( String name ) {
+    try {
+      return new ConnectionServiceImpl().getConnectionByName( name );
+    } catch ( ConnectionServiceException e ) {
+      if ( e.getStatusCode() == 404 ) {
+        return null;
+      }
+      throw new DatasetApiException( Code.INTERNAL, "The server couldn't read the saved connection; see the server log" );
+    }
+  }
+
+  // ---- running it
+
+  private Result run( IDatabaseConnection connection ) {
+    String user = PentahoSessionHolder.getSession() == null ? "" : String.valueOf( PentahoSessionHolder.getSession().getName() );
+    Runnable leave = enter( user );
+    FutureTask<Result> task = new FutureTask<>( () -> {
+      try {
+        return attempt( connection );
+      } finally {
+        leave.run();
+      }
+    } );
+    // A new thread each time: it inherits this request's session and class loader, and nobody else's.
+    Thread thread = new Thread( task, "connection-test" );
+    thread.setDaemon( true );
+    thread.start();
+    try {
+      return task.get( timeoutMillis, TimeUnit.MILLISECONDS );
+    } catch ( TimeoutException e ) {
+      thread.interrupt();
+      ABANDONED.schedule( leave, ABANDONED_SECONDS, TimeUnit.SECONDS );
+      return new Result( Reason.TIMEOUT );
+    } catch ( InterruptedException e ) {
+      thread.interrupt();
+      ABANDONED.schedule( leave, ABANDONED_SECONDS, TimeUnit.SECONDS );
+      Thread.currentThread().interrupt();
+      return new Result( Reason.OTHER );
+    } catch ( java.util.concurrent.ExecutionException e ) {
+      return new Result( Reason.OTHER );
+    }
+  }
+
+  /** Takes a place for a test of this user, and gives what frees it again (once, however often it is called). */
+  private Runnable enter( String user ) {
+    synchronized ( running ) {
+      int all = running.values().stream().mapToInt( Integer::intValue ).sum();
+      if ( all >= AT_ONCE || running.getOrDefault( user, 0 ) >= AT_ONCE_PER_USER ) {
+        throw new DatasetApiException( Code.BUSY, "Other connection tests are still running. Try again in a moment" );
+      }
+      running.merge( user, 1, Integer::sum );
+    }
+    AtomicBoolean left = new AtomicBoolean();
+    return () -> {
+      if ( left.compareAndSet( false, true ) ) {
+        synchronized ( running ) {
+          running.computeIfPresent( user, ( u, n ) -> n > 1 ? n - 1 : null );
+        }
+      }
+    };
+  }
+
+  private Result attempt( IDatabaseConnection connection ) {
+    try ( Connection open = opener.open( connection ) ) {
+      return new Result( open == null ? Reason.OTHER : null );
+    } catch ( Throwable t ) { // drivers also fail with errors, such as a class that is missing
+      return new Result( reason( t ) );
+    }
+  }
+
+  private Connection open( IDatabaseConnection connection ) throws Exception {
+    if ( connection.getAccessType() == DatabaseAccessType.JNDI ) {
+      return PentahoSystem.get( IDBDatasourceService.class, PentahoSessionHolder.getSession() )
+        .getDataSource( connection.getDatabaseName() ).getConnection();
+    }
+    List<String> target = target( connection );
+    if ( target == null ) {
+      throw new SQLException( "no address" );
+    }
+    // Not through DriverManager: the first driver that accepts an address would get the password, whichever it is.
+    Class<?> driver = Class.forName( target.get( 0 ), false, ConnectionTests.class.getClassLoader() );
+    if ( !Driver.class.isAssignableFrom( driver ) ) {
+      throw new ClassNotFoundException( "not a driver" );
+    }
+    Properties login = new Properties();
+    if ( connection.getUsername() != null && !connection.getUsername().isEmpty() ) {
+      login.put( "user", connection.getUsername() );
+    }
+    login.put( "password", Objects.toString( connection.getPassword(), "" ) );
+    // null when the driver doesn't know this kind of address
+    return ( (Driver) driver.getDeclaredConstructor().newInstance() ).connect( target.get( 1 ), login );
+  }
+
+  private IDatabaseDialect dialect( IDatabaseConnection connection ) {
+    return connection.getDatabaseType() == null || connection.getDatabaseType().getShortName() == null ? null : dialects.getDialect( connection );
+  }
+
+  private String driverClass( IDatabaseConnection connection ) {
+    return "GENERIC".equals( connection.getDatabaseType().getShortName() )
+      ? connection.getAttributes().get( GenericDatabaseDialect.ATTRIBUTE_CUSTOM_DRIVER_CLASS ) : dialect( connection ).getNativeDriver();
+  }
+
+  /** From the standard SQL states, the codes of the databases that don't use them, and the network errors underneath. */
+  static Reason reason( Throwable failure ) {
+    Reason reason = Reason.OTHER;
+    int depth = 0;
+    for ( Throwable t = failure; t != null && depth < 20; t = t.getCause(), depth++ ) {
+      if ( t instanceof ClassNotFoundException || t instanceof LinkageError ) {
+        return Reason.DRIVER;
+      }
+      if ( t instanceof SocketTimeoutException ) {
+        return Reason.TIMEOUT;
+      }
+      if ( t instanceof UnknownHostException || t instanceof ConnectException || t instanceof NoRouteToHostException ) {
+        return Reason.UNREACHABLE;
+      }
+      if ( t instanceof SQLException && reason == Reason.OTHER ) {
+        String state = Objects.toString( ( (SQLException) t ).getSQLState(), "" );
+        int code = ( (SQLException) t ).getErrorCode();
+        if ( state.startsWith( "28" ) || code == 18456 /* SQL Server */ || code == 1017 /* Oracle */ ) {
+          reason = Reason.SIGN_IN;
+        } else if ( state.equals( "3D000" ) || code == 1049 /* MySQL */ || code == 4060 /* SQL Server */ || code == 12505 || code == 12514 /* Oracle */ ) {
+          reason = Reason.DATABASE;
+        } else if ( state.startsWith( "08" ) ) {
+          reason = Reason.UNREACHABLE;
+        }
+      } else if ( t instanceof IOException && reason == Reason.OTHER ) {
+        reason = Reason.UNREACHABLE;
+      }
+    }
+    return reason;
+  }
+
+  private static DatasetApiException invalid( String field, String message ) {
+    return new DatasetApiException( Code.VALIDATION_FAILED, field, message,
+      List.of( new org.pentaho.platform.dataaccess.dataset.DatasetProblem( field, message ) ), null );
+  }
+}

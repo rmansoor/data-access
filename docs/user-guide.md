@@ -89,6 +89,8 @@ loads into a new table and switches over only when the load succeeds, so reports
 
 **Data sources** lists database connections, analysis schemas (cubes), metadata models and Data Source Wizard sources.
 The chips at the top filter by kind. **New database connection** adds a connection, and existing ones can be edited.
+**Test connection** tries one before you save it, and says what to check when it doesn't work. When you edit a connection,
+a blank password stands for the saved one; after a change of the server, database or options, type it again to test.
 Schemas and models can be downloaded.
 
 ![The Data sources page, filtered to SteelWheels](images/data-sources.png)
