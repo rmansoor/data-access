@@ -275,6 +275,7 @@ public class ConnectionTestsTest {
     changes.put( "database that ends the address", c -> c.setDatabaseName( "sales;x=y" ) );
     changes.put( "type", c -> c.setDatabaseType( new DatabaseType( "PostgreSQL", "POSTGRESQL", List.of( DatabaseAccessType.NATIVE ), 5432, "" ) ) );
     changes.put( "extra option", c -> c.getExtraOptions().put( "HYPERSONIC.proxy", "elsewhere.example.com" ) );
+    changes.put( "extra option that isn't in the address", c -> c.getExtraOptions().put( "MYSQL.proxy", "elsewhere.example.com" ) );
     changes.put( "attribute", c -> c.getAttributes().put( "SOMETHING", "else" ) );
     changes.put( "instance", c -> c.setSQLServerInstance( "other" ) );
     changes.put( "Informix server", c -> c.setInformixServername( "other" ) );
