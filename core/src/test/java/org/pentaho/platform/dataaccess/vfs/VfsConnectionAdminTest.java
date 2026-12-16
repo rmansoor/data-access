@@ -396,6 +396,13 @@ public class VfsConnectionAdminTest {
   }
 
   @Test
+  public void aNewRoleGetsOutputOnlyWhenOneThatMayReadHasIt() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket", share( "role", "Administrator", "SCHEDULED_OUTPUT" ) ) );
+    assertEquals( List.of( "role Administrator:SCHEDULED_OUTPUT", "role Power User:READ" ),
+      shown( admin.update( v.id, oldFields( null, List.of( "Power User" ), null ) ) ) );
+  }
+
+  @Test
   public void allowOutputWithNobodyToApplyItToIsRefusedNotIgnored() {
     VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket" ) );
     DatasetApiException e = refused( () -> admin.update( v.id, oldFields( true, null, null ) ) );

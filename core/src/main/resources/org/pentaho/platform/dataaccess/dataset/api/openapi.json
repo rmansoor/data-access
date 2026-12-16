@@ -1191,7 +1191,7 @@
         "tags": ["Datasets"],
         "operationId": "testVfsConnection",
         "summary": "Test a VFS connection without saving it",
-        "description": "Lists the connection's root. With id, the saved connection, whose secrets fill those left out of the body. The error never contains a secret. Administrators only.",
+        "description": "Lists the connection's root. With id, the saved connection, whose secrets fill those left out of the body while the address stays the same; when it changes, send them again (422 on `secrets.<field>`). The error never contains a secret. Administrators only.",
         "parameters": [{ "name": "id", "in": "query", "required": false, "schema": { "type": "string" } }],
         "requestBody": {
           "required": false,
@@ -1221,7 +1221,7 @@
         "tags": ["Datasets"],
         "operationId": "updateVfsConnection",
         "summary": "Change a VFS connection",
-        "description": "Fields left out keep their values; a secret left out or null keeps the saved one. A rename is refused while datasets read from the connection.",
+        "description": "Fields left out keep their values; a secret left out or null keeps the saved one, unless the connection's address changes (its endpoint, for instance): then every saved secret must be sent again (422 on `secrets.<field>`). A rename is refused while datasets read from the connection.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnectionChange" } } }
@@ -1873,7 +1873,7 @@
           "name": { "type": "string" },
           "type": { "type": "string" },
           "settings": { "type": "object", "additionalProperties": { "type": ["string", "null"] } },
-          "secrets": { "type": "object", "additionalProperties": { "type": ["string", "null"] }, "description": "Write-only. Left out or null keeps the saved value; an empty string removes it." },
+          "secrets": { "type": "object", "additionalProperties": { "type": ["string", "null"] }, "description": "Write-only. Left out or null keeps the saved value while the connection's address stays the same; an empty string removes it." },
           "container": { "type": "string" },
           "prefix": { "type": ["string", "null"] },
           "shares": { "type": "array", "items": { "$ref": "#/components/schemas/VfsShare" }, "description": "Left out keeps the saved shares." },

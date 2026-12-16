@@ -128,7 +128,7 @@ public class VfsConnectionAdmin {
     }
   }
 
-  /** A connection as an administrator sends it. A secret left out, or null, keeps the saved value; "" removes it. */
+  /** A connection as an administrator sends it. A secret left out, or null, keeps the saved value while the address stays the same ({@link VfsAddress}); "" removes it. */
   @JsonIgnoreProperties( ignoreUnknown = true )
   public static class Request {
     public String name;
@@ -166,12 +166,13 @@ public class VfsConnectionAdmin {
     /**
      * The saved shares with the old API's fields applied, each as it was: {@code roles} and {@code users} each replace the
      * names that may read (left out, they keep them); {@code allowOutput} sets whether those may also send scheduled
-     * output (left out, it keeps what each share has, and a name that is new gets what the connection had). What the old
+     * output (left out, it keeps what each share has, and a name that is new gets it when one that may read has it). What the old
      * fields can't say stays: a WRITE permission, and a share that only sends output (the Administrator role's, after an
      * upgrade) unless {@code allowOutput} is false.
      */
     private List<ShareView> fromOldFields( List<VfsConnectionRecord.Share> saved ) {
-      boolean savedOutput = saved.stream().anyMatch( s -> s.getAccess().contains( VfsMigration.OUTPUT ) );
+      boolean savedOutput = saved.stream().anyMatch( s -> s.getAccess().contains( VfsMigration.READ )
+        && s.getAccess().contains( VfsMigration.OUTPUT ) );
       Set<String> wantRoles = names( roles );
       Set<String> wantUsers = names( users );
       List<ShareView> out = new ArrayList<>();
@@ -494,7 +495,7 @@ public class VfsConnectionAdmin {
     } catch ( VfsConnectionStore.Untrusted e ) {
       throw new DatasetApiException( Code.CONFLICT, e.getMessage() + ", so it is not used and can't be changed from here. "
         + "Restore its permissions (only the Administrator role, nothing inherited) or restore the file from a backup; "
-        + "saving now would replace every connection with this one" );
+        + "saving now would lose the connections in it" );
     }
   }
 
@@ -675,6 +676,10 @@ public class VfsConnectionAdmin {
     if ( !t.authMethods().contains( method ) ) {
       throw invalid( "settings.auth", "must be one of " + String.join( ", ", t.authMethods() ) );
     }
+    String region = settings.get( "region" );
+    if ( region != null && !region.matches( VfsAddress.REGION_RULE ) ) {
+      throw invalid( "settings.region", "must be letters, digits and -, such as us-east-1" );
+    }
     String endpoint = settings.get( "endpoint" );
     if ( endpoint != null ) {
       try {
@@ -725,6 +730,9 @@ public class VfsConnectionAdmin {
     if ( containerProblem != null ) {
       throw invalid( "container", containerProblem );
     }
+    if ( !typeChanged && !VfsAddress.of( c.getType(), c.getSettings(), c.getContainer() ).equals( VfsAddress.of( t.type(), settings, container ) ) ) {
+      requireSecretsAgain( t, stored, r.secrets );
+    }
     String prefix = r.prefix == null ? c.getPrefix() : r.prefix.trim();
     if ( prefix != null ) {
       prefix = prefix.replaceAll( "^/+", "" );
@@ -769,6 +777,23 @@ public class VfsConnectionAdmin {
     c.setContainer( container );
     c.setPrefix( prefix );
     c.setShares( shares );
+  }
+
+  /** The connection's address changes: each secret it would keep must be in this request. */
+  private static void requireSecretsAgain( VfsProvider t, Map<String, String> stored, Map<String, String> sent ) {
+    List<DatasetProblem> missing = new ArrayList<>();
+    for ( VfsField f : t.fields() ) {
+      String kept = stored.get( f.name() );
+      String given = sent == null ? null : sent.get( f.name() );
+      if ( f.secret() && kept != null && !kept.isEmpty() && ( given == null || given.isEmpty() ) ) {
+        missing.add( new DatasetProblem( "secrets." + f.name(), "must be entered again, because the connection's address changes" ) );
+      }
+    }
+    if ( !missing.isEmpty() ) {
+      DatasetProblem first = missing.get( 0 );
+      throw new DatasetApiException( Code.VALIDATION_FAILED, first.getPath(), "The VFS connection's " + first.getPath() + " " + first.getMessage(),
+        missing, null );
+    }
   }
 
   static List<VfsConnectionRecord.Share> cleanShares( List<ShareView> given ) {

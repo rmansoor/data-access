@@ -257,4 +257,32 @@ public class VfsConnectionStoreRepositoryTest {
     assertNotNull( file.acl );
     assertEquals( "Sales", store.getForChange().get( 0 ).getName() );
   }
+
+  @Test
+  public void aFormerFileThatIsNotAdministratorOnlyIsNotUsedAndASaveDoesNotLeaveItBehind() throws Exception {
+    CloudConnections.Store former = new CloudConnections.InRepository( () -> fake.repo );
+    org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnection old = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnection();
+    old.setId( "id-Sales" );
+    old.setName( "Sales" );
+    old.setType( "s3" );
+    old.setBucket( "bucket" );
+    former.set( List.of( old ) );
+    Node file = fake.byPath.get( SecureFiles.FOLDER + "/cloud-connections.json" );
+    fake.loosen( file.path );
+    int writes = fake.fileWrites;
+    VfsConnectionStore upgrading = new VfsConnectionStore.InRepository( new VfsConnectionStore.SecureDocument( () -> fake.repo ), former,
+      () -> "Administrator" );
+
+    assertEquals( 0, upgrading.get().size() );
+    try {
+      upgrading.getForChange();
+      fail( "a save would have ended the upgrade without the former connections" );
+    } catch ( VfsConnectionStore.Untrusted expected ) {
+      assertTrue( expected.getMessage(), expected.getMessage().contains( "cloud-connections.json" ) );
+    }
+    assertEquals( writes, fake.fileWrites );
+
+    file.acl = new RepositoryFileAcl.Builder( file.acl ).entriesInheriting( false ).build();
+    assertEquals( "with its permissions back it is upgraded", "Sales", upgrading.getForChange().get( 0 ).getName() );
+  }
 }

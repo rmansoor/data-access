@@ -200,7 +200,12 @@ public interface VfsConnectionStore {
           if ( json != null ) {
             return MAPPER.readValue( json, File.class ).connections;
           }
-          List<CloudConnection> old = former.get();
+          List<CloudConnection> old;
+          try {
+            old = former.get();
+          } catch ( CloudConnections.Untrusted e ) {
+            throw new Untrusted( e.getMessage(), e );   // a save now would end the upgrade without them
+          }
           if ( old.isEmpty() ) {
             return new ArrayList<>();
           }
