@@ -61,7 +61,7 @@ public class AnalysisService extends DatasourceService {
 
   public static final String METADATA_EXT = ".xmi";
   private static final String OVERWRITE_IN_REPOS = "overwrite";
-  private static final String DATASOURCE_NAME = "datasourceName";
+  private static final String DATA_SOURCE = "DataSource";
   private static final String ENABLE_XMLA = "EnableXmla";
   private static final String PARAMETERS = "parameters";
   private static final String DOMAIN_ID = "domain-id";
@@ -136,10 +136,15 @@ public class AnalysisService extends DatasourceService {
     PlatformImportException, Exception {
 
     accessValidation();
+    if ( dataInputStream == null || schemaFileInfo == null ) {
+      throw new PlatformImportException( Messages.getString( "AnalysisService.ERROR_003_NO_FILE" ),
+        PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
     String fileName = schemaFileInfo.getFileName();
     // sanity check to prevent common mistake - import of .xmi files.
     // See BISERVER-12815
     fileNameValidation( fileName );
+    parameters = addConnection( parameters, datasourceName );
 
     ZipInputStream zis = null;
     ByteArrayOutputStream mondrian = null;
@@ -315,15 +320,8 @@ public class AnalysisService extends DatasourceService {
       logger.error( e );
     }
 
-    String datasource = getValue( parameters, "Datasource" );
     String domainId =
       this.determineDomainCatalogName( parameters, catalogName, fileName, new ByteArrayInputStream( bytes ) );
-    String sep = ";";
-    if ( StringUtils.isEmpty( parameters ) ) {
-      parameters = "Provider=mondrian";
-      parameters += sep + DATASOURCE_NAME + "=" + datasource;
-      parameters += sep + ENABLE_XMLA + "=" + xmlaEnabled;
-    }
 
     RepositoryFileImportBundle.Builder bundleBuilder =
       new RepositoryFileImportBundle.Builder().input( new ByteArrayInputStream( bytes ) ).charSet( UTF_8 ).hidden(
@@ -336,6 +334,28 @@ public class AnalysisService extends DatasourceService {
 
     IPlatformImportBundle bundle = bundleBuilder.build();
     return bundle;
+  }
+
+  /**
+   * The parameters with the connection from the datasourceName field, when they don't name one themselves (CWBA-410).
+   *
+   * @throws PlatformImportException without parameters and without a name: the catalog would have no connection
+   */
+  private String addConnection( String parameters, String datasourceName ) throws PlatformImportException {
+    boolean noParameters = StringUtils.isBlank( parameters );
+    if ( StringUtils.isBlank( datasourceName ) ) {
+      if ( noParameters ) {
+        throw new PlatformImportException( Messages.getString( "AnalysisService.ERROR_004_NO_CONNECTION" ),
+          PlatformImportException.PUBLISH_GENERAL_ERROR );
+      }
+      return parameters;
+    }
+    if ( !noParameters && getValue( parameters, DATA_SOURCE ) != null ) {
+      return parameters;
+    }
+    mondrian.olap.Util.PropertyList connection = new mondrian.olap.Util.PropertyList();
+    connection.put( DATA_SOURCE, datasourceName ); // toString quotes the name where it needs to
+    return noParameters ? connection.toString() : StringUtils.stripEnd( parameters, "; " ) + ";" + connection;
   }
 
   /**
