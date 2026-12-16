@@ -222,14 +222,18 @@ public class ConnectionTestsTest {
     ConnectionTests.Result result = tests( x -> {
       throw new SQLException( "can't open jdbc:x?user=ann&password=" + x.getPassword(), "28000" );
     }, 10_000 ).test( c );
-    assertEquals( "{\"connected\":false,\"reason\":\"sign-in\"}", DatasetJson.mapper().writeValueAsString( result ) );
+    assertEquals( "{\"connected\":false,\"reason\":\"sign-in\"}", json( result ) );
   }
 
   @Test
   public void anAnswerOfSuccessIsOnlyThat() throws Exception {
     DatabaseConnection c = connection();
     c.setPassword( SECRET );
-    assertEquals( "{\"connected\":true}", DatasetJson.mapper().writeValueAsString( recording().test( c ) ) );
+    assertEquals( "{\"connected\":true}", json( recording().test( c ) ) );
+  }
+
+  private static String json( ConnectionTests.Result result ) throws Exception {
+    return DatasetJson.mapper().valueToTree( result ).toString();
   }
 
   // ---- who may
@@ -254,9 +258,12 @@ public class ConnectionTestsTest {
   public void emptySettingsAreTheSameAsNone() {
     DatabaseConnection c = connection();
     c.setAttributes( null );
-    c.setExtraOptions( new TreeMap<>( Map.of( "HYPERSONIC.unused", "" ) ) );
+    c.setExtraOptions( null );
     recording().test( c );
-    assertEquals( 1, opened.size() );
+    DatabaseConnection empty = connection();
+    empty.getAttributes().put( "UNUSED", "" );
+    recording().test( empty );
+    assertEquals( 2, opened.size() );
   }
 
   @Test
@@ -297,12 +304,24 @@ public class ConnectionTestsTest {
     assertEquals( 1, opened.size() );
   }
 
-  /** One setting may be changed and another one adapted so that each looks fine: the finished address counts as well. */
   @Test
-  public void aSavedConnectionWithoutAnAddressIsNeverTheSame() {
+  public void aSavedConnectionWithoutAnAddressOrTypeIsNeverTheSame() {
     stored = custom( "", "org.hsqldb.jdbc.JDBCDriver" );
+    stored.getAttributes().remove( GenericDatabaseDialect.ATTRIBUTE_CUSTOM_URL );
     stored.setPassword( SECRET );
     DatabaseConnection c = custom( "", "org.hsqldb.jdbc.JDBCDriver" );
+    c.getAttributes().remove( GenericDatabaseDialect.ATTRIBUTE_CUSTOM_URL );
+    assertEquals( "password", refused( () -> recording().test( c ) ).getPath() );
+    stored = connection();
+    stored.setPassword( SECRET );
+    stored.setDatabaseType( null );
+    assertEquals( "password", refused( () -> recording().test( connection() ) ).getPath() );
+    assertTrue( opened.isEmpty() );
+  }
+
+  @Test
+  public void aTypeTheServerDoesNotKnowIsRefused() {
+    DatabaseConnection c = typed();
     c.setDatabaseType( new DatabaseType( "Nothing", "NO_SUCH_TYPE", List.of( DatabaseAccessType.NATIVE ), 0, "" ) );
     assertEquals( "databaseType", refused( () -> recording().test( c ) ).getPath() );
     assertTrue( opened.isEmpty() );

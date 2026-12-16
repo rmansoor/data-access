@@ -13,6 +13,7 @@
 package org.pentaho.platform.dataaccess.dataset.service;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.database.IDatabaseDialect;
@@ -87,6 +88,7 @@ public class ConnectionTests {
 
   /** {@code {"connected": true}}, or {@code {"connected": false, "reason": "sign-in"}}. */
   @JsonInclude( JsonInclude.Include.NON_NULL )
+  @JsonPropertyOrder( { "connected", "reason" } )
   public static final class Result {
     private final Reason reason;
 
@@ -159,6 +161,13 @@ public class ConnectionTests {
     if ( connection.getAccessType() != DatabaseAccessType.JNDI ) {
       if ( dialect( connection ) == null ) {
         throw invalid( "databaseType", "Choose a database type this server knows" );
+      }
+      // The dialects need both, and a client may leave them out
+      if ( connection.getAttributes() == null ) {
+        connection.setAttributes( new HashMap<>() );
+      }
+      if ( connection.getExtraOptions() == null ) {
+        connection.setExtraOptions( new HashMap<>() );
       }
       fillInPassword( connection );
     }
