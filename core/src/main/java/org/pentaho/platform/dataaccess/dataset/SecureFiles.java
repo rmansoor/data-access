@@ -61,13 +61,20 @@ public final class SecureFiles {
     }
     if ( !trusted( repo, f ) ) {
       LOG.error( FOLDER + "/" + name + " or its folder no longer has administrator-only permissions: its secrets aren't used. "
-        + "Save the settings again as an administrator to restore them." );
+        + "Restore its permissions (only the Administrator role, nothing inherited), or restore the file from a backup." );
       throw new IllegalStateException( "The settings file " + name + " isn't administrator-only any more" );
     }
     return text( repo, f );
   }
 
-  /** Writes a file, giving it and {@value #FOLDER} administrator-only permissions; one at {@code legacyPath} goes. */
+  /**
+   * Writes a file, giving it and {@value #FOLDER} administrator-only permissions; one at {@code legacyPath} goes.
+   *
+   * <p>A new file, and the folder when it is new, are <b>created with</b> their administrator-only permissions, in one
+   * repository call each. They are never there for a moment with the permissions they inherit: a server that stops
+   * between two calls would leave a file that {@link #read} refuses as untrusted, and anyone reading in that moment
+   * would find it empty. An existing file or folder that isn't administrator-only is locked down as before.
+   */
   public static void write( IUnifiedRepository repo, String name, byte[] json, String comment, String legacyPath ) {
     String role = adminRole();
     RepositoryFile folder = repo.getFile( FOLDER );
@@ -77,7 +84,7 @@ public final class SecureFiles {
         root = repo.createFolder( repo.getFile( "/etc" ).getId(), new RepositoryFile.Builder( "datasets" ).folder( true ).build(),
           "Create the datasets folder" );
       }
-      folder = repo.createFolder( root.getId(), new RepositoryFile.Builder( "secure" ).folder( true ).build(),
+      folder = repo.createFolder( root.getId(), new RepositoryFile.Builder( "secure" ).folder( true ).build(), newAdminOnly( role ),
         "Create the folder for datasets' secrets" );
     }
     lockDown( repo, folder, role );
@@ -87,7 +94,7 @@ public final class SecureFiles {
     if ( f != null ) {
       f = repo.updateFile( f, data, comment );
     } else {
-      f = repo.createFile( folder.getId(), new RepositoryFile.Builder( name ).build(), data, comment );
+      f = repo.createFile( folder.getId(), new RepositoryFile.Builder( name ).build(), data, newAdminOnly( role ), comment );
     }
     lockDown( repo, f, role );
     RepositoryFile legacy = legacyPath == null ? null : repo.getFile( legacyPath );
@@ -231,6 +238,12 @@ public final class SecureFiles {
       b.owner( new RepositoryFileSid( adminUser(), RepositoryFileSid.Type.USER ) );
     }
     return b.build();
+  }
+
+  /** The permissions of a file or folder that is new: owned by the administrator user, only the administrator role in, nothing inherited. */
+  static RepositoryFileAcl newAdminOnly( String role ) {
+    return new RepositoryFileAcl.Builder( new RepositoryFileSid( adminUser(), RepositoryFileSid.Type.USER ) ).entriesInheriting( false )
+      .ace( new RepositoryFileSid( role, RepositoryFileSid.Type.ROLE ), RepositoryFilePermission.ALL ).build();
   }
 
   /**

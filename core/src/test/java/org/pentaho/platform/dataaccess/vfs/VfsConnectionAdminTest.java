@@ -332,4 +332,199 @@ public class VfsConnectionAdminTest {
     assertNull( t.presets );
     assertFalse( mapper.writeValueAsString( types ).contains( MemoryProvider.GOOD_SECRET ) );
   }
+
+  // ------------------------------------------------------------------------------------------------
+  // Review of #41: the old fields change the saved shares, as they changed the old settings
+
+  /** The shares of a saved connection as name:ACCESS,ACCESS, in order. */
+  private static List<String> shown( VfsConnectionAdmin.AdminView v ) {
+    return v.shares.stream().map( s -> s.kind + " " + s.name + ":" + String.join( ",", s.access ) ).collect( Collectors.toList() );
+  }
+
+  private VfsConnectionAdmin.Request oldFields( Boolean allowOutput, List<String> roles, List<String> users ) {
+    VfsConnectionAdmin.Request r = new VfsConnectionAdmin.Request();
+    r.allowOutput = allowOutput;
+    r.roles = roles;
+    r.users = users;
+    return r;
+  }
+
+  @Test
+  public void allowOutputAloneChangesTheSavedSharesInBothDirections() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket", share( "role", "Business Analyst", "READ", "SCHEDULED_OUTPUT" ),
+      share( "user", "pat", "READ" ) ) );
+
+    VfsConnectionAdmin.AdminView off = admin.update( v.id, oldFields( false, null, null ) );
+    assertEquals( "output is taken from every share", List.of( "role Business Analyst:READ", "user pat:READ" ), shown( off ) );
+    roles.put( "suzy", List.of( "Business Analyst" ) );
+    assertEquals( "and the next check says so", false, service.usable( "suzy", org.pentaho.platform.api.vfs.VfsAccess.SCHEDULED_OUTPUT )
+      .stream().anyMatch( c -> c.name().equals( "Sales bucket" ) ) );
+
+    VfsConnectionAdmin.AdminView on = admin.update( v.id, oldFields( true, null, null ) );
+    assertEquals( "output goes to everyone who may read", List.of( "role Business Analyst:READ,SCHEDULED_OUTPUT", "user pat:READ,SCHEDULED_OUTPUT" ),
+      shown( on ) );
+    assertTrue( service.usable( "suzy", org.pentaho.platform.api.vfs.VfsAccess.SCHEDULED_OUTPUT ).stream().anyMatch( c -> c.name().equals( "Sales bucket" ) ) );
+  }
+
+  @Test
+  public void rolesAndUsersLeftOutKeepWhatIsSavedAndAllowOutputLeftOutKeepsTheSetting() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket", share( "role", "Business Analyst", "READ", "SCHEDULED_OUTPUT" ),
+      share( "user", "pat", "READ", "SCHEDULED_OUTPUT" ) ) );
+
+    // only roles are sent: the users stay, and a new role gets what the connection had (output)
+    VfsConnectionAdmin.AdminView v2 = admin.update( v.id, oldFields( null, List.of( "Business Analyst", "Power User" ), null ) );
+    assertEquals( List.of( "role Business Analyst:READ,SCHEDULED_OUTPUT", "user pat:READ,SCHEDULED_OUTPUT", "role Power User:READ,SCHEDULED_OUTPUT" ),
+      shown( v2 ) );
+
+    // without output the setting is kept the other way round: nobody gains it
+    VfsConnectionAdmin.AdminView plain = admin.create( request( "Archive", share( "role", "Business Analyst", "READ" ) ) );
+    VfsConnectionAdmin.AdminView p2 = admin.update( plain.id, oldFields( null, null, List.of( "pat" ) ) );
+    assertEquals( List.of( "role Business Analyst:READ", "user pat:READ" ), shown( p2 ) );
+  }
+
+  @Test
+  public void aNameLeftOutOfRolesIsNoLongerSharedWithButAWritePermissionOfOneThatStaysIsKept() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket", share( "role", "Business Analyst", "READ", "WRITE" ),
+      share( "role", "Power User", "READ" ), share( "role", "Administrator", "SCHEDULED_OUTPUT" ) ) );
+    VfsConnectionAdmin.AdminView v2 = admin.update( v.id, oldFields( null, List.of( "Business Analyst" ), null ) );
+    assertEquals( "Power User is out; WRITE stays where the old fields can't see it; the output-only share stays",
+      List.of( "role Business Analyst:READ,WRITE", "role Administrator:SCHEDULED_OUTPUT" ), shown( v2 ) );
+
+    // turning output off also removes a share that only sent output
+    VfsConnectionAdmin.AdminView off = admin.update( v.id, oldFields( false, null, null ) );
+    assertEquals( List.of( "role Business Analyst:READ,WRITE" ), shown( off ) );
+  }
+
+  @Test
+  public void allowOutputWithNobodyToApplyItToIsRefusedNotIgnored() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket" ) );
+    DatasetApiException e = refused( () -> admin.update( v.id, oldFields( true, null, null ) ) );
+    assertEquals( 400, e.getCode().getStatus() );
+    assertTrue( e.getMessage(), e.getMessage().contains( "nobody" ) );
+    assertEquals( "nothing was changed", 0, admin.get( v.id ).shares.size() );
+  }
+
+  @Test
+  public void theNewSharesWinWhenBothKindsAreSent() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    VfsConnectionAdmin.Request r = new VfsConnectionAdmin.Request();
+    r.shares = List.of( share( "user", "pat", "READ", "WRITE" ) );
+    r.roles = List.of( "Power User" );
+    r.allowOutput = true;
+    assertEquals( List.of( "user pat:READ,WRITE" ), shown( admin.update( v.id, r ) ) );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Review of #41: a file that can't be trusted is never replaced, and two saves never undo each other
+
+  @Test
+  public void aSaveIsRefusedWithAReasonWhenTheFileOfConnectionsCantBeTrusted() {
+    VfsConnectionAdmin.AdminView kept = admin.create( request( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    List<VfsConnectionRecord> saved = store.get();
+    VfsConnectionStore untrusting = new VfsConnectionStore() {
+      @Override
+      public List<VfsConnectionRecord> get() {
+        return new ArrayList<>();                      // what the service sees: nothing is used
+      }
+
+      @Override
+      public List<VfsConnectionRecord> getForChange() {
+        throw new VfsConnectionStore.Untrusted( "The file that holds the VFS connections isn't administrator-only any more", null );
+      }
+
+      @Override
+      public void set( List<VfsConnectionRecord> connections ) {
+        fail( "a save must not write over a file that can't be trusted" );
+      }
+    };
+    VfsConnectionAdmin blocked = new VfsConnectionAdmin( new DatasetPermissions() {
+      @Override
+      public boolean canView() {
+        return true;
+      }
+
+      @Override
+      public boolean canManage() {
+        return true;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return true;
+      }
+    }, user::get, untrusting, new CloudSecrets( () -> folder.getRoot().toPath().resolve( "secrets.key" ) ), service, () -> List.of( memory ),
+      () -> List.of(), datasets::list, audit::add );
+    for ( Runnable change : List.<Runnable>of( () -> blocked.create( request( "New one" ) ), () -> blocked.update( kept.id, request( "Renamed" ) ),
+      () -> blocked.delete( kept.id, true ) ) ) {
+      DatasetApiException e = refused( change );
+      assertEquals( 409, e.getCode().getStatus() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "isn't administrator-only" ) && e.getMessage().contains( "Restore" ) );
+    }
+    assertEquals( "the connections are as they were", saved.size(), store.get().size() );
+  }
+
+  @Test
+  public void twoSavesAtTheSameMomentFromTwoRequestsDontUndoEachOther() throws Exception {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket", share( "role", "Business Analyst", "READ" ),
+      share( "role", "Power User", "READ" ) ) );
+    // every read waits a moment, so that two requests that were not held apart would both read the same list
+    VfsConnectionStore slow = new VfsConnectionStore() {
+      @Override
+      public List<VfsConnectionRecord> get() {
+        List<VfsConnectionRecord> copy = store.get();
+        try {
+          Thread.sleep( 150 );
+        } catch ( InterruptedException e ) {
+          Thread.currentThread().interrupt();
+        }
+        return copy;
+      }
+
+      @Override
+      public void set( List<VfsConnectionRecord> connections ) {
+        store.set( connections );
+      }
+    };
+    DatasetPermissions allowed = new DatasetPermissions() {
+      @Override
+      public boolean canView() {
+        return true;
+      }
+
+      @Override
+      public boolean canManage() {
+        return true;
+      }
+
+      @Override
+      public boolean canAdminister() {
+        return true;
+      }
+    };
+    // each request builds its own admin, as the REST layer does
+    java.util.function.Supplier<VfsConnectionAdmin> perRequest = () -> new VfsConnectionAdmin( allowed, user::get, slow,
+      new CloudSecrets( () -> folder.getRoot().toPath().resolve( "secrets.key" ) ), service, () -> List.of( memory ), () -> List.of(),
+      datasets::list, audit::add );
+
+    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool( 2 );
+    try {
+      java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch( 1 );
+      java.util.concurrent.Future<?> removes = pool.submit( () -> {
+        go.await();
+        return perRequest.get().update( v.id, request( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );   // Power User removed
+      } );
+      java.util.concurrent.Future<?> adds = pool.submit( () -> {
+        go.await();
+        return perRequest.get().create( request( "Archive", share( "role", "Business Analyst", "READ" ) ) );              // a second connection
+      } );
+      go.countDown();
+      removes.get( 20, java.util.concurrent.TimeUnit.SECONDS );
+      adds.get( 20, java.util.concurrent.TimeUnit.SECONDS );
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals( "the new connection is not lost", 2, store.get().size() );
+    assertEquals( "the removed share does not come back", List.of( "Business Analyst" ),
+      store.byId( v.id ).get().getShares().stream().map( VfsConnectionRecord.Share::getName ).collect( Collectors.toList() ) );
+  }
 }

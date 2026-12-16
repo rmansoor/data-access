@@ -1897,7 +1897,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "in-use", "stale-version", "version-required", "too-large", "unsupported-file", "not-implemented", "internal"]
+            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "conflict", "in-use", "stale-version", "version-required", "too-large", "unsupported-file", "not-implemented", "internal"]
           },
           "message": { "type": "string" },
           "path": { "type": "string" },

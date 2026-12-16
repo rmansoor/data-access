@@ -40,8 +40,26 @@ public interface VfsConnectionStore {
   /** Every connection, as copies: changing one changes nothing until {@link #set}. */
   List<VfsConnectionRecord> get();
 
+  /**
+   * The connections to change and save back. The same as {@link #get} except where {@code get} fails closed: when the
+   * file is there but isn't administrator-only any more, {@code get} answers no connections (so nothing is used), while
+   * this refuses with {@link Untrusted}, so that a save can't start from an empty list and make that permanent.
+   */
+  default List<VfsConnectionRecord> getForChange() {
+    return get();
+  }
+
   /** Replaces every connection. */
   void set( List<VfsConnectionRecord> connections );
+
+  /** The file with the connections is there but isn't administrator-only any more, so it is not used and not changed. */
+  class Untrusted extends IllegalStateException {
+    private static final long serialVersionUID = 1L;
+
+    public Untrusted( String message, Throwable cause ) {
+      super( message, cause );
+    }
+  }
 
   default Optional<VfsConnectionRecord> byId( String id ) {
     return get().stream().filter( c -> c.getId() != null && c.getId().equals( id ) ).findFirst();
@@ -93,6 +111,7 @@ public interface VfsConnectionStore {
       this.repository = repository;
     }
 
+    /** @throws Untrusted when the file is there but isn't administrator-only; its content is never read then */
     @Override
     public String read() {
       return asSystem( () -> {
@@ -100,7 +119,8 @@ public interface VfsConnectionStore {
           return SecureFiles.read( repository.get(), InRepository.NAME, null );
         } catch ( IllegalStateException untrusted ) {
           LOG.error( "The VFS connections aren't used: " + untrusted.getMessage() );
-          return "{\"version\":1,\"connections\":[]}";
+          throw new Untrusted( "The file that holds the VFS connections (" + SecureFiles.FOLDER + "/" + InRepository.NAME
+            + ") isn't administrator-only any more", untrusted );
         }
       } );
     }
@@ -148,6 +168,7 @@ public interface VfsConnectionStore {
         SecureFiles::adminRole );
     }
 
+    /** The document may throw {@link Untrusted} from {@code read} when the file is there but can't be trusted. */
     public InRepository( Document document, CloudConnections.Store former, Supplier<String> adminRole ) {
       this.document = document;
       this.former = former;
@@ -156,6 +177,19 @@ public interface VfsConnectionStore {
 
     @Override
     public List<VfsConnectionRecord> get() {
+      try {
+        return load();
+      } catch ( Untrusted untrusted ) {
+        return new ArrayList<>();                       // fail closed: no connection is used, and nothing is moved or replaced
+      }
+    }
+
+    @Override
+    public List<VfsConnectionRecord> getForChange() {
+      return load();
+    }
+
+    private List<VfsConnectionRecord> load() {
       try {
         String json = document.read();
         if ( json != null ) {

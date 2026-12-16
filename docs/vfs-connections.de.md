@@ -25,13 +25,22 @@ Eine Verbindung wird für **Rollen** und **Benutzer** freigegeben. Jede Freigabe
 
 Keine schließt eine andere ein. Ein Benutzer hat die Vereinigung der Freigaben, die ihn nennen, und der Freigaben für seine Rollen. Administratoren können jede Verbindung **lesen** und verwalten, schreiben oder Ausgaben empfangen aber nur dort, wo sie wie alle anderen freigegeben sind.
 
-Berechtigungen werden bei **jedem Aufruf** für den handelnden Benutzer geprüft: den Aufrufer oder, bei einem Lauf, den Besitzer des Zeitplans. Die Rollen werden in diesem Moment vom Server gelesen, nie aus einer Sitzung. Wird einem Benutzer eine Rolle oder einer Verbindung eine Freigabe entzogen, scheitert schon der nächste Aufruf.
+Berechtigungen werden bei **jedem Aufruf** für den handelnden Benutzer geprüft: den Aufrufer oder, bei einem Lauf, den Besitzer des Zeitplans. Die Rollen werden in diesem Moment vom Benutzer- und Rollendienst der Plattform gelesen, nie aus einer Sitzung: Eine Rolle, die nur die angemeldete Sitzung trägt, zählt nicht. Für Rollen, die die Plattform selbst führt, scheitert nach dem Entzug einer Rolle oder einer Freigabe schon der nächste Aufruf. Bei Gruppen aus Single Sign-on zählt eine Änderung ab der nächsten Anmeldung des Benutzers, und die anderen Server eines Clusters laden sie alle 5 Minuten neu.
+
+### Wer nach dem Update einen Unterschied bemerkt
+Bisher las ein Dataset Cloud-Dateien immer mit den Rollen **der angemeldeten Sitzung** (nicht nur als Ersatz), und die geplante Ausgabe nahm die Rollen der Sitzung, wenn die Plattform für den Benutzer keine nannte. Jetzt fragen beide bei jedem Aufruf den Rollendienst der Plattform, und nichts springt für ihn ein. Das merken:
+
+- **Single-Sign-on-Benutzer mit `sso.user-store=none`**, die der eingestellte Benutzerdienst nicht kennt: Die Plattform nennt für sie keine Rollen, es gelten nur Freigaben, die den Benutzer selbst nennen;
+- **Single-Sign-on-Benutzer, die auch LDAP kennt**: Es zählen nur ihre LDAP-Rollen, nicht die Gruppen der Anmeldung;
+- **Personen, die „Sicherheit verwalten“ über eine andere Rolle als Administrator haben**: Sie können Verbindungen verwalten, lesen aber alle Verbindungen nur über die Rolle Administrator. Geben Sie die Verbindung für ihre Rolle frei oder weisen Sie ihnen diese Rolle zu.
+
+Öffnen Sie nach dem Update einige Verbindungen als Benutzer jeder Art und prüfen Sie, dass weiter funktioniert, was vorher ging.
 
 ### Protokoll (Audit)
 Jede Verwendung des Speichers einer Verbindung, erlaubt oder abgewiesen, schreibt eine Zeile auf den Logger `org.pentaho.platform.vfs.audit` mit Stufe INFO (in der `log4j2.xml` der Webanwendung): Benutzer, Verbindung, Vorgang, Pfad und Ergebnis, nie ein Geheimnis oder Dateiinhalt. Änderungen an den Verbindungen selbst stehen auf demselben Logger.
 
 ### Umstieg von Cloud-Verbindungen
-Beim ersten Lesen nach dem Update überträgt der Server die Verbindungen des bisherigen Speichers (`cloud-connections.json`) einmalig nach `vfs-connections.json`. IDs, Namen, Einstellungen, Wurzel und Zeitstempel bleiben. Die verschlüsselten Geheimnisse bleiben Byte für Byte erhalten und werden mit demselben Schlüssel entschlüsselt: Es muss nichts neu eingegeben werden. Alle, für die eine Verbindung freigegeben war, können weiter lesen; war die geplante Ausgabe erlaubt, erhalten diese Freigaben und die Rolle Administrator zusätzlich **Geplante Ausgabe**. Niemand erhält **Schreiben**. Die alte Datei bleibt unverändert.
+Beim ersten Lesen nach dem Update überträgt der Server die Verbindungen des bisherigen Speichers (`cloud-connections.json`) einmalig nach `vfs-connections.json`. IDs, Namen, Einstellungen, Wurzel und Zeitstempel bleiben. Die verschlüsselten Geheimnisse bleiben Byte für Byte erhalten und werden mit demselben Schlüssel entschlüsselt: Es muss nichts neu eingegeben werden. Alle, für die eine Verbindung freigegeben war, können weiter lesen; war die geplante Ausgabe erlaubt, erhalten diese Freigaben und die Rolle Administrator zusätzlich **Geplante Ausgabe**. Niemand erhält **Schreiben**. Die alte Datei bleibt unverändert. Wird die vorherige Version wieder eingespielt, kehren deshalb auch Verbindungen und Freigaben zurück, die seit dem Update entfernt wurden, und die alte Datei enthält weiter die verschlüsselten Geheimnisse inzwischen gelöschter Verbindungen. Löschen Sie die alte Datei, sobald Sie nicht mehr zurück müssen.
 
 ### REST-API
 `/plugin/data-access/api/v2/settings/vfs-connections`. Der bisherige Pfad `/settings/cloud-connections` antwortet mit **308** und verweist auf denselben Pfad samt Query. Die alten Anfragefelder (`bucket`, `roles`, `users`, `allowOutput`) werden weiter gelesen; die Antworten haben die neue Form (`container`, `shares`).

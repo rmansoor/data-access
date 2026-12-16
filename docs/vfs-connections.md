@@ -27,7 +27,16 @@ A connection is shared with **roles** and **users**, and each share carries up t
 
 None implies another. A user holds the union of the shares that name them and the shares that name any of their roles. Administrators can **read** every connection and manage them, but write or receive output only where they are shared with, like everyone else.
 
-Permissions are checked on **every call**, as the acting user: the caller, or the owner of a schedule when it runs. Roles are read from the server at that moment, never from a session. Taking a role from a user, or a share from a connection, stops the very next call. A dataset whose owner lost access stops fetching; a schedule whose owner lost the permission fails its next run, with the reason in the run's history.
+Permissions are checked on **every call**, as the acting user: the caller, or the owner of a schedule when it runs. Roles are read at that moment from the platform's user and role service, never from a session: a role that only the signed-in session carries counts for nothing. For the roles the platform holds, taking a role from a user, or a share from a connection, stops the very next call. For groups that come from single sign-on, a change counts from the user's next sign-in, and the other servers of a cluster reload them every 5 minutes. A dataset whose owner lost access stops fetching; a schedule whose owner lost the permission fails its next run, with the reason in the run's history.
+
+### Who sees a difference after the upgrade
+Before this version, a dataset read cloud files with the roles **of the signed-in session**, always (not only as a fallback), and scheduled output used the session's roles when the platform listed none for the user. Now both ask the platform's role service on every call, and nothing stands in for it. You will notice it for:
+
+- **single sign-on users with `sso.user-store=none`** whom the configured user provider doesn't know: the platform lists no roles for them, so only shares that name the user directly apply;
+- **single sign-on users whom LDAP also knows**: only their LDAP roles count, not the groups that came with the sign-in;
+- **people who have Administer Security through a role other than Administrator**: they can manage connections, but they read every connection as an administrator only through the Administrator role. Share the connection with their role, or give them that role.
+
+After upgrading, open a few connections as people of each kind and check that what they could use before still works.
 
 ### Using the IAM method
 An S3 connection that signs in with **the server's IAM role** acts with the identity of the server process for everyone it is shared with. Share it only with people who may do that.
@@ -49,7 +58,7 @@ The first time the server reads the connections after the upgrade, it moves the 
 - ids, names, settings, roots, and the created and changed stamps are kept;
 - the encrypted secrets are kept byte for byte (they stay bound to the same id and field, so the same key decrypts them: nothing is entered again);
 - sharing keeps its meaning. Everyone a connection was shared with can still read. Where scheduled output was allowed, those shares also get **Scheduled output**, and so does the Administrator role (administrators could send output before). Nobody gets **Write**, which is new;
-- the former file is left as it was, so putting the previous version back still finds its connections. Changes made after the upgrade are in the new file only.
+- the former file is left as it was, so putting the previous version back still finds its connections. Changes made after the upgrade are in the new file only. Putting the previous version back therefore also brings back connections and shares that were removed since the upgrade, and the former file still holds the encrypted secrets of connections deleted since. Once you no longer need to go back, delete the former file.
 
 ### The REST API
 `/plugin/data-access/api/v2/settings/vfs-connections` (see the OpenAPI document of the Datasets API). The former `/settings/cloud-connections` answers **308 Permanent Redirect** to the same path and query, for every method, so a client that follows redirects keeps working. The old request fields still read: `bucket` for `container`, and `roles`, `users` and `allowOutput` for `shares`. Answers are in the new shape: `container`, and `shares: [{kind, name, access}]` in place of `bucket`, `roles`, `users` and `allowOutput`.

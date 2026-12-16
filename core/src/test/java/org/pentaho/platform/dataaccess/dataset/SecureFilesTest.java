@@ -128,25 +128,47 @@ public class SecureFilesTest {
   }
 
   @Test
-  public void writingLocksTheFileAndFolderDownAndMovesTheOldFile() {
+  public void writingCreatesANewFileWithItsPermissionsAndMovesTheOldFile() {
     IUnifiedRepository repo = mock( IUnifiedRepository.class );
     RepositoryFile folder = new RepositoryFile.Builder( "f", "secure" ).folder( true ).build();
     RepositoryFile file = new RepositoryFile.Builder( "a", "assistant.json" ).build();
     RepositoryFile legacy = new RepositoryFile.Builder( "old", "assistant.json" ).build();
     when( repo.getFile( SecureFiles.FOLDER ) ).thenReturn( folder );
     when( repo.getFile( "/etc/datasets/assistant.json" ) ).thenReturn( legacy );
-    when( repo.createFile( eq( "f" ), any( RepositoryFile.class ), any( SimpleRepositoryFileData.class ), anyString() ) ).thenReturn( file );
+    org.mockito.ArgumentCaptor<RepositoryFileAcl> created = org.mockito.ArgumentCaptor.forClass( RepositoryFileAcl.class );
+    when( repo.createFile( eq( "f" ), any( RepositoryFile.class ), any( SimpleRepositoryFileData.class ), created.capture(), anyString() ) )
+      .thenReturn( file );
     when( repo.getAcl( "f" ) ).thenReturn( acl( true ) );
-    when( repo.getAcl( "a" ) ).thenReturn( acl( true ) );
+    when( repo.getAcl( "a" ) ).thenAnswer( i -> created.getValue() );
 
     SecureFiles.write( repo, "assistant.json", "{}".getBytes( StandardCharsets.UTF_8 ), "save", "/etc/datasets/assistant.json" );
 
-    org.mockito.ArgumentCaptor<RepositoryFileAcl> acls = org.mockito.ArgumentCaptor.forClass( RepositoryFileAcl.class );
-    verify( repo, org.mockito.Mockito.times( 2 ) ).updateAcl( acls.capture() );
-    for ( RepositoryFileAcl a : acls.getAllValues() ) {
-      assertTrue( SecureFiles.isAdminOnly( a, "Administrator" ) );
-    }
+    // the new file is created administrator-only: it is never there with the permissions it would inherit
+    assertTrue( SecureFiles.isAdminOnly( created.getValue(), "Administrator" ) );
+    verify( repo, org.mockito.Mockito.never() ).createFile( any(), any( RepositoryFile.class ), any( SimpleRepositoryFileData.class ), anyString() );
+    // an existing folder that isn't administrator-only is still locked down, and the file needs nothing more
+    org.mockito.ArgumentCaptor<RepositoryFileAcl> updated = org.mockito.ArgumentCaptor.forClass( RepositoryFileAcl.class );
+    verify( repo, org.mockito.Mockito.times( 1 ) ).updateAcl( updated.capture() );
+    assertTrue( SecureFiles.isAdminOnly( updated.getValue(), "Administrator" ) );
     verify( repo ).deleteFile( eq( "old" ), eq( true ), anyString() );
-    assertNotEquals( null, acls.getAllValues().get( 0 ) );
+    assertNotEquals( null, updated.getValue() );
+  }
+
+  @Test
+  public void anExistingFileThatLostItsPermissionsIsLockedDownWhenItIsWrittenAgain() {
+    IUnifiedRepository repo = mock( IUnifiedRepository.class );
+    RepositoryFile folder = new RepositoryFile.Builder( "f", "secure" ).folder( true ).build();
+    RepositoryFile file = new RepositoryFile.Builder( "a", "assistant.json" ).build();
+    when( repo.getFile( SecureFiles.FOLDER ) ).thenReturn( folder );
+    when( repo.getFile( SecureFiles.FOLDER + "/assistant.json" ) ).thenReturn( file );
+    when( repo.updateFile( any( RepositoryFile.class ), any( SimpleRepositoryFileData.class ), anyString() ) ).thenReturn( file );
+    when( repo.getAcl( "f" ) ).thenReturn( acl( false, ADMIN ) );
+    when( repo.getAcl( "a" ) ).thenReturn( acl( true ) );
+
+    SecureFiles.write( repo, "assistant.json", "{}".getBytes( StandardCharsets.UTF_8 ), "save", null );
+
+    org.mockito.ArgumentCaptor<RepositoryFileAcl> updated = org.mockito.ArgumentCaptor.forClass( RepositoryFileAcl.class );
+    verify( repo ).updateAcl( updated.capture() );
+    assertTrue( SecureFiles.isAdminOnly( updated.getValue(), "Administrator" ) );
   }
 }

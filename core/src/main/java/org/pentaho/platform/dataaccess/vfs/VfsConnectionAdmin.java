@@ -57,6 +57,13 @@ import java.util.stream.Collectors;
 public class VfsConnectionAdmin {
 
   private static final Log LOG = LogFactory.getLog( VfsConnectionAdmin.class );
+
+  /**
+   * One lock for every change. Each request builds its own {@code VfsConnectionAdmin}, so a lock on the instance would
+   * exclude nothing: two saves at the same moment would each read the same list and the later write would undo the
+   * earlier one (a removed share could come back). This is held around the whole read, change and write.
+   */
+  private static final Object CHANGE_LOCK = new Object();
   static final String NAME_RULE = "[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}";
   static final int MAX_SHARES = 200;
   /** What each S3 preset asks the administrator to fill in (the console's hint). */
@@ -141,34 +148,104 @@ public class VfsConnectionAdmin {
     /** The old API: whether the shares in {@link #roles} and {@link #users} may also send scheduled output. */
     public Boolean allowOutput;
 
-    /** The request in the new shape: the old names mapped, the new ones winning when both are sent. */
-    Request normalized() {
+    /**
+     * The request in the new shape: the old names mapped, the new ones winning when both are sent.
+     *
+     * @param saved the connection's saved shares: the old fields are changes to them, as they were to the old fields
+     */
+    Request normalized( List<VfsConnectionRecord.Share> saved ) {
       if ( container == null && bucket != null ) {
         container = bucket;
       }
-      if ( shares == null && ( roles != null || users != null ) ) {
-        List<ShareView> out = new ArrayList<>();
-        Set<String> access = new TreeSet<>( Set.of( VfsMigration.READ ) );
-        if ( Boolean.TRUE.equals( allowOutput ) ) {
-          access.add( VfsMigration.OUTPUT );
-        }
-        for ( String role : roles == null ? List.<String>of() : roles ) {
-          ShareView v = new ShareView();
-          v.kind = VfsConnectionRecord.Share.ROLE;
-          v.name = role;
-          v.access = access;
-          out.add( v );
-        }
-        for ( String user : users == null ? List.<String>of() : users ) {
-          ShareView v = new ShareView();
-          v.kind = VfsConnectionRecord.Share.USER;
-          v.name = user;
-          v.access = access;
-          out.add( v );
-        }
-        shares = out;
+      if ( shares == null && ( roles != null || users != null || allowOutput != null ) ) {
+        shares = fromOldFields( saved == null ? List.of() : saved );
       }
       return this;
+    }
+
+    /**
+     * The saved shares with the old API's fields applied, each as it was: {@code roles} and {@code users} each replace the
+     * names that may read (left out, they keep them); {@code allowOutput} sets whether those may also send scheduled
+     * output (left out, it keeps what each share has, and a name that is new gets what the connection had). What the old
+     * fields can't say stays: a WRITE permission, and a share that only sends output (the Administrator role's, after an
+     * upgrade) unless {@code allowOutput} is false.
+     */
+    private List<ShareView> fromOldFields( List<VfsConnectionRecord.Share> saved ) {
+      boolean savedOutput = saved.stream().anyMatch( s -> s.getAccess().contains( VfsMigration.OUTPUT ) );
+      Set<String> wantRoles = names( roles );
+      Set<String> wantUsers = names( users );
+      List<ShareView> out = new ArrayList<>();
+      Set<String> seen = new java.util.HashSet<>();
+      for ( VfsConnectionRecord.Share s : saved ) {
+        Set<String> want = VfsConnectionRecord.Share.ROLE.equals( s.getKind() ) ? wantRoles : wantUsers;
+        boolean reader = s.getAccess().contains( VfsMigration.READ );
+        boolean listed = want != null && want.contains( s.getName() );
+        if ( reader && want != null && !listed ) {
+          continue;                                     // no longer named: not shared with any more
+        }
+        Set<String> access = new TreeSet<>( s.getAccess() );
+        if ( listed ) {
+          access.add( VfsMigration.READ );
+        }
+        if ( allowOutput != null ) {
+          if ( allowOutput ) {
+            if ( access.contains( VfsMigration.READ ) ) {
+              access.add( VfsMigration.OUTPUT );
+            }
+          } else {
+            access.remove( VfsMigration.OUTPUT );
+          }
+        }
+        if ( !access.isEmpty() ) {
+          out.add( view( s.getKind(), s.getName(), access ) );
+          seen.add( s.getKind() + "\n" + s.getName() );
+        }
+      }
+      boolean newOnes = allowOutput != null ? allowOutput : savedOutput;
+      for ( String role : wantRoles == null ? Set.<String>of() : wantRoles ) {
+        if ( seen.add( VfsConnectionRecord.Share.ROLE + "\n" + role ) ) {
+          out.add( view( VfsConnectionRecord.Share.ROLE, role, newShare( newOnes ) ) );
+        }
+      }
+      for ( String user : wantUsers == null ? Set.<String>of() : wantUsers ) {
+        if ( seen.add( VfsConnectionRecord.Share.USER + "\n" + user ) ) {
+          out.add( view( VfsConnectionRecord.Share.USER, user, newShare( newOnes ) ) );
+        }
+      }
+      if ( Boolean.TRUE.equals( allowOutput ) && out.stream().noneMatch( v -> v.access.contains( VfsMigration.OUTPUT ) ) ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "allowOutput",
+          "allowOutput has nobody to apply to: the connection isn't shared with anyone who may read it. Send roles or users too", null, null );
+      }
+      return out;
+    }
+
+    private static Set<String> names( List<String> given ) {
+      if ( given == null ) {
+        return null;
+      }
+      Set<String> out = new java.util.LinkedHashSet<>();
+      for ( String n : given ) {
+        if ( n != null && !n.isBlank() ) {
+          out.add( n.trim() );
+        }
+      }
+      return out;
+    }
+
+    private static Set<String> newShare( boolean output ) {
+      Set<String> a = new TreeSet<>( Set.of( VfsMigration.READ ) );
+      if ( output ) {
+        a.add( VfsMigration.OUTPUT );
+      }
+      return a;
+    }
+
+    private static ShareView view( String kind, String name, Set<String> access ) {
+      ShareView v = new ShareView();
+      v.kind = kind;
+      v.name = name;
+      v.access = access;
+      return v;
     }
   }
 
@@ -339,9 +416,15 @@ public class VfsConnectionAdmin {
     return new AdminView( find( id ), provider( find( id ).getType() ) );
   }
 
-  public synchronized AdminView create( Request r ) {
+  public AdminView create( Request r ) {
     requireAdmin( "create" );
-    List<VfsConnectionRecord> all = store.get();
+    synchronized ( CHANGE_LOCK ) {
+      return doCreate( r );
+    }
+  }
+
+  private AdminView doCreate( Request r ) {
+    List<VfsConnectionRecord> all = forChange();
     VfsConnectionRecord c = new VfsConnectionRecord();
     c.setId( UUID.randomUUID().toString() );
     apply( c, r, all );
@@ -357,9 +440,15 @@ public class VfsConnectionAdmin {
   }
 
   /** Changes a connection; a rename is refused while datasets read from it (they name it). */
-  public synchronized AdminView update( String id, Request r ) {
+  public AdminView update( String id, Request r ) {
     requireAdmin( "change" );
-    List<VfsConnectionRecord> all = store.get();
+    synchronized ( CHANGE_LOCK ) {
+      return doUpdate( id, r );
+    }
+  }
+
+  private AdminView doUpdate( String id, Request r ) {
+    List<VfsConnectionRecord> all = forChange();
     VfsConnectionRecord current = all.stream().filter( x -> x.getId().equals( id ) ).findFirst()
       .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No VFS connection " + id ) );
     VfsConnectionRecord before = current.copy();
@@ -378,9 +467,15 @@ public class VfsConnectionAdmin {
   }
 
   /** Deletes a connection; while datasets read from it, only with {@code confirm} (they then fail to fetch). */
-  public synchronized void delete( String id, boolean confirm ) {
+  public void delete( String id, boolean confirm ) {
     requireAdmin( "delete" );
-    List<VfsConnectionRecord> all = store.get();
+    synchronized ( CHANGE_LOCK ) {
+      doDelete( id, confirm );
+    }
+  }
+
+  private void doDelete( String id, boolean confirm ) {
+    List<VfsConnectionRecord> all = forChange();
     VfsConnectionRecord c = all.stream().filter( x -> x.getId().equals( id ) ).findFirst()
       .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No VFS connection " + id ) );
     List<Use> used = usage( c.getName() );
@@ -390,6 +485,17 @@ public class VfsConnectionAdmin {
     all.remove( c );
     store.set( all );
     log( "delete", c, used.isEmpty() ? "" : "datasets=" + used.stream().map( u -> u.id ).collect( Collectors.joining( "," ) ) );
+  }
+
+  /** The saved connections, to change and save back; refused with a clear message when the file can't be trusted. */
+  private List<VfsConnectionRecord> forChange() {
+    try {
+      return store.getForChange();
+    } catch ( VfsConnectionStore.Untrusted e ) {
+      throw new DatasetApiException( Code.CONFLICT, e.getMessage() + ", so it is not used and can't be changed from here. "
+        + "Restore its permissions (only the Administrator role, nothing inherited) or restore the file from a backup; "
+        + "saving now would replace every connection with this one" );
+    }
   }
 
   /** The datasets that read from the named connection. */
@@ -515,7 +621,7 @@ public class VfsConnectionAdmin {
     if ( r == null ) {
       throw new DatasetApiException( Code.INVALID_REQUEST, "Send the connection as JSON" );
     }
-    r.normalized();
+    r.normalized( c.getShares() );
     String name = r.name == null ? c.getName() : r.name.trim();
     if ( name == null || !name.matches( NAME_RULE ) ) {
       throw invalid( "name", "is letters, digits, spaces, _ . or - (at most 64), starting with a letter or digit" );
