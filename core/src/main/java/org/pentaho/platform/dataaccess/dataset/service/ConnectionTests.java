@@ -245,7 +245,7 @@ public class ConnectionTests {
   private List<String> target( IDatabaseConnection connection ) {
     try {
       String url = dialect( connection ).getURLWithExtraOptions( connection );
-      return url == null ? null : List.of( String.valueOf( driverClass( connection ) ), url );
+      return url == null || url.isBlank() ? null : List.of( String.valueOf( driverClass( connection ) ), url );
     } catch ( Exception noAddress ) {
       return null;
     }
