@@ -60,7 +60,10 @@
   <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudOutputResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
-  <bean class="org.pentaho.platform.dataaccess.dataset.output.CloudOutputRegistrar" init-method="register" destroy-method="unregister">
+  <!-- lazy-init="false": the context defaults to lazy beans, and nothing asks for this one, so without it register()
+       never runs and cloud output stays off -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.output.CloudOutputRegistrar" lazy-init="false" init-method="register"
+        destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
