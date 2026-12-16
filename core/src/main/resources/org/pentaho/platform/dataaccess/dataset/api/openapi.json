@@ -1112,28 +1112,28 @@
         }
       }
     },
-    "/data-access/api/v2/settings/cloud-connections": {
+    "/data-access/api/v2/settings/vfs-connections": {
       "get": {
         "tags": ["Datasets"],
-        "operationId": "listCloudConnections",
-        "summary": "Cloud storage connections",
-        "description": "CWBA-367. Administrators (Administer Security) only. Secrets are never returned: each shows only whether a value is saved.",
+        "operationId": "listVfsConnections",
+        "summary": "VFS connections",
+        "description": "CWBA-367, renamed by CWBA-392 (the old path, /settings/cloud-connections, answers 308 and redirects here). Administrators (Administer Security) only. Secrets are never returned: each shows only whether a value is saved.",
         "responses": {
-          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CloudConnection" } } } } },
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/VfsConnection" } } } } },
           "403": { "$ref": "#/components/responses/Forbidden" }
         }
       },
       "post": {
         "tags": ["Datasets"],
-        "operationId": "createCloudConnection",
-        "summary": "Create a cloud storage connection",
-        "description": "Administrators only. Secrets are stored encrypted (AES-256-GCM, with a key kept on the server outside the repository). Shared with nobody but administrators until roles or users are given.",
+        "operationId": "createVfsConnection",
+        "summary": "Create a VFS connection",
+        "description": "Administrators only. Secrets are stored encrypted (AES-256-GCM, with a key kept on the server outside the repository). Shared with nobody (administrators can read it) until shares are given: each share names a role or a user and the permissions it grants (READ, WRITE, SCHEDULED_OUTPUT).",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnectionChange" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnectionChange" } } }
         },
         "responses": {
-          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnection" } } } },
+          "201": { "description": "Created", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnection" } } } },
           "400": { "$ref": "#/components/responses/InvalidRequest" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "422": { "$ref": "#/components/responses/ValidationFailed" }
@@ -1172,11 +1172,11 @@
         }
       }
     },
-    "/data-access/api/v2/settings/cloud-connections/principals": {
+    "/data-access/api/v2/settings/vfs-connections/principals": {
       "get": {
         "tags": ["Datasets"],
-        "operationId": "cloudConnectionPrincipals",
-        "summary": "Roles or users to share a cloud connection with, searched on the server",
+        "operationId": "vfsConnectionPrincipals",
+        "summary": "Roles or users to share a VFS connection with, searched on the server",
         "description": "The platform's roles or users whose names contain q (ignoring case), at most limit (50, up to 100), and whether there are more. A name the server doesn't list can still be shared with; saving it answers a warning. Administrators only.",
         "parameters": [
           {"name": "kind", "in": "query", "required": true, "schema": {"type": "string", "enum": ["roles", "users"]}},
@@ -1190,11 +1190,11 @@
         }
       }
     },
-    "/data-access/api/v2/settings/cloud-connections/types": {
+    "/data-access/api/v2/settings/vfs-connections/types": {
       "get": {
         "tags": ["Datasets"],
-        "operationId": "cloudConnectionTypes",
-        "summary": "The cloud connection types this server can make",
+        "operationId": "vfsConnectionTypes",
+        "summary": "The connection types this server can make",
         "description": "Every provider (CWBA-376: each through its vendor's SDK), with its fields, which of them are secret, its authentication methods, and for S3 the S3-compatible presets (MinIO, Wasabi, Cloudflare R2, Backblaze B2, IBM COS, OCI). Administrators only.",
         "responses": {
           "200": { "description": "The types", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
@@ -1202,16 +1202,16 @@
         }
       }
     },
-    "/data-access/api/v2/settings/cloud-connections/test": {
+    "/data-access/api/v2/settings/vfs-connections/test": {
       "post": {
         "tags": ["Datasets"],
-        "operationId": "testCloudConnection",
-        "summary": "Test a cloud connection without saving it",
-        "description": "Lists the connection's root. With id, the saved connection, whose secrets fill those left out of the body. The error never contains a secret. Administrators only.",
+        "operationId": "testVfsConnection",
+        "summary": "Test a VFS connection without saving it",
+        "description": "Lists the connection's root. With id, the saved connection, whose secrets fill those left out of the body while the address stays the same; when it changes, send them again (422 on `secrets.<field>`). The error never contains a secret. Administrators only.",
         "parameters": [{ "name": "id", "in": "query", "required": false, "schema": { "type": "string" } }],
         "requestBody": {
           "required": false,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnectionChange" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnectionChange" } } }
         },
         "responses": {
           "200": { "description": "Whether it works", "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "error": { "type": "string" } } } } } },
@@ -1221,29 +1221,29 @@
         }
       }
     },
-    "/data-access/api/v2/settings/cloud-connections/{id}": {
+    "/data-access/api/v2/settings/vfs-connections/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": {
         "tags": ["Datasets"],
-        "operationId": "getCloudConnection",
-        "summary": "A cloud storage connection",
+        "operationId": "getVfsConnection",
+        "summary": "A VFS connection",
         "responses": {
-          "200": { "description": "The connection", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnection" } } } },
+          "200": { "description": "The connection", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnection" } } } },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" }
         }
       },
       "put": {
         "tags": ["Datasets"],
-        "operationId": "updateCloudConnection",
-        "summary": "Change a cloud storage connection",
-        "description": "Fields left out keep their values; a secret left out or null keeps the saved one. A rename is refused while datasets read from the connection.",
+        "operationId": "updateVfsConnection",
+        "summary": "Change a VFS connection",
+        "description": "Fields left out keep their values; a secret left out or null keeps the saved one, unless the connection's address changes (its endpoint, for instance): then every saved secret must be sent again (422 on `secrets.<field>`). A rename is refused while datasets read from the connection.",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnectionChange" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnectionChange" } } }
         },
         "responses": {
-          "200": { "description": "Changed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CloudConnection" } } } },
+          "200": { "description": "Changed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VfsConnection" } } } },
           "400": { "$ref": "#/components/responses/InvalidRequest" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "404": { "$ref": "#/components/responses/NotFound" },
@@ -1253,8 +1253,8 @@
       },
       "delete": {
         "tags": ["Datasets"],
-        "operationId": "deleteCloudConnection",
-        "summary": "Delete a cloud storage connection",
+        "operationId": "deleteVfsConnection",
+        "summary": "Delete a VFS connection",
         "description": "While datasets read from it, answers 409 listing them unless confirm=true; they then fail to fetch with a clear message.",
         "parameters": [{ "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
         "responses": {
@@ -1265,12 +1265,12 @@
         }
       }
     },
-    "/data-access/api/v2/settings/cloud-connections/{id}/usage": {
+    "/data-access/api/v2/settings/vfs-connections/{id}/usage": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": {
         "tags": ["Datasets"],
-        "operationId": "cloudConnectionUsage",
-        "summary": "The datasets that read from a cloud connection",
+        "operationId": "vfsConnectionUsage",
+        "summary": "The datasets that read from a VFS connection",
         "responses": {
           "200": { "description": "The datasets", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "owner": { "type": "string" } } } } } } },
           "403": { "$ref": "#/components/responses/Forbidden" },
@@ -1851,38 +1851,52 @@
           "access": { "type": "string", "enum": ["READ", "WRITE"], "description": "READ: see and use it. WRITE: also change and delete it." }
         }
       },
-      "CloudConnection": {
+      "VfsShare": {
+        "type": "object",
+        "required": ["kind", "name", "access"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["role", "user"] },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "access": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "enum": ["READ", "WRITE", "SCHEDULED_OUTPUT"] },
+            "description": "READ: list and read files. WRITE: create, replace and delete. SCHEDULED_OUTPUT: send the output of a scheduled run. Separate: none implies another."
+          }
+        }
+      },
+      "VfsConnection": {
         "type": "object",
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
-          "type": { "type": "string", "enum": ["s3", "azure", "gcs"] },
+          "type": { "type": "string", "description": "A provider on this server: s3, azure, gcs, ... (GET .../types)" },
           "settings": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Non-secret settings, such as auth, accessKey, region, endpoint, accountName" },
           "secrets": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "Each secret field and whether a value is saved. Values are never returned." },
-          "bucket": { "type": "string" },
+          "container": { "type": "string", "description": "The bucket (S3, Google Cloud Storage) or container (Azure)" },
           "prefix": { "type": ["string", "null"] },
-          "roles": { "type": "array", "items": { "type": "string" } },
-          "users": { "type": "array", "items": { "type": "string" } },
+          "shares": { "type": "array", "items": { "$ref": "#/components/schemas/VfsShare" } },
           "createdBy": { "type": "string" },
           "created": { "type": "string" },
           "changedBy": { "type": "string" },
           "changed": { "type": "string" },
-          "allowOutput": { "type": "boolean", "description": "CWBA-377: whether scheduled reports may write their output here (off by default)" },
           "warnings": { "type": "array", "items": { "type": "string" }, "description": "After a save: shared-with names this server doesn't list (kept)" }
         }
       },
-      "CloudConnectionChange": {
+      "VfsConnectionChange": {
         "type": "object",
         "properties": {
           "name": { "type": "string" },
-          "type": { "type": "string", "enum": ["s3", "azure", "gcs"] },
+          "type": { "type": "string" },
           "settings": { "type": "object", "additionalProperties": { "type": ["string", "null"] } },
-          "secrets": { "type": "object", "additionalProperties": { "type": ["string", "null"] }, "description": "Write-only. Left out or null keeps the saved value; an empty string removes it." },
-          "bucket": { "type": "string" },
+          "secrets": { "type": "object", "additionalProperties": { "type": ["string", "null"] }, "description": "Write-only. Left out or null keeps the saved value while the connection's address stays the same; an empty string removes it." },
+          "container": { "type": "string" },
           "prefix": { "type": ["string", "null"] },
-          "roles": { "type": "array", "items": { "type": "string" } },
-          "users": { "type": "array", "items": { "type": "string" } },
-          "allowOutput": { "type": ["boolean", "null"], "description": "CWBA-377: allow scheduled output; null keeps the saved choice" }
+          "shares": { "type": "array", "items": { "$ref": "#/components/schemas/VfsShare" }, "description": "Left out keeps the saved shares." },
+          "bucket": { "type": "string", "deprecated": true, "description": "The old name of container (CWBA-367), still read" },
+          "roles": { "type": "array", "items": { "type": "string" }, "deprecated": true, "description": "The old API, still read: roles that may read" },
+          "users": { "type": "array", "items": { "type": "string" }, "deprecated": true, "description": "The old API, still read: users that may read" },
+          "allowOutput": { "type": ["boolean", "null"], "deprecated": true, "description": "The old API, still read: whether the roles and users above may also send scheduled output" }
         }
       },
       "Problem": {
@@ -1899,7 +1913,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "in-use", "stale-version", "version-required", "too-large", "unsupported-file", "busy", "not-implemented", "internal"]
+            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "conflict", "in-use", "stale-version", "version-required", "too-large", "unsupported-file", "busy", "not-implemented", "internal"]
           },
           "message": { "type": "string" },
           "path": { "type": "string" },

@@ -770,15 +770,38 @@ public class DatasetService {
   }
 
   private CloudConnectionsService cloud;
+  private org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin;
 
-  /** Cloud connections administrators make in the console (CWBA-367). */
+  /**
+   * What datasets and scheduled output call (CWBA-367): an adapter over the VFS connections service (CWBA-392). It goes
+   * when they use {@code IVfsConnectionService} themselves (CWBA-393).
+   */
   public CloudConnectionsService cloud() {
     if ( cloud == null ) {
-      cloud = new CloudConnectionsService( permissions, currentUser, sources.cloudConnections(), sources.cloudSecrets(), sources.cloudFiles(),
-        this::pdiConnectionNames, sources.rolesOf(), org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(), store::list )
-        .withPrincipals( sources.allRoles(), sources.allUsers() );
+      cloud = new CloudConnectionsService( currentUser, sources.vfsConnections(), sources.vfsService(), permissions::canAdminister );
     }
     return cloud;
+  }
+
+  /** The platform's VFS connections service: the object other plugins get from PentahoSystem. */
+  public org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl vfsService() {
+    return sources.vfsService();
+  }
+
+  /** The storage providers on this server, found once. */
+  public List<io.github.rmansoor.vfs.VfsProvider> vfsProviders() {
+    return sources.vfsProviders();
+  }
+
+  /** Administrators' VFS connections (CWBA-367, renamed by CWBA-392): make, test, share and delete them in the console. */
+  public org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin() {
+    if ( vfsAdmin == null ) {
+      vfsAdmin = new org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin( permissions, currentUser, sources.vfsConnections(),
+        sources.cloudSecrets(), sources.vfsService(), sources::vfsProviders, this::pdiConnectionNames, store::list,
+        line -> org.apache.commons.logging.LogFactory.getLog( org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl.AUDIT_LOGGER )
+          .info( line ) ).withPrincipals( sources.allRoles(), sources.allUsers() );
+    }
+    return vfsAdmin;
   }
 
   private List<String> pdiConnectionNames() {
