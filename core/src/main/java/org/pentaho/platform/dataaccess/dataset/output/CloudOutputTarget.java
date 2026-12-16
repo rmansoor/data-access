@@ -55,29 +55,73 @@ public class CloudOutputTarget {
     }
     String name = objectKey.substring( objectKey.lastIndexOf( '/' ) + 1 );
     Path spool = Files.createTempFile( "cloud-output-", name.contains( "." ) ? name.substring( name.lastIndexOf( '.' ) ) : ".out" );
-    return new FilterOutputStream( Files.newOutputStream( spool ) ) {
-      private boolean closed;
-
-      @Override
-      public void write( byte[] b, int off, int len ) throws IOException {
-        out.write( b, off, len );
+    return new SpooledOutput( Files.newOutputStream( spool ), spool, () -> {
+      try {
+        service.writeOutput( connectionId, objectKey, user, scheduleName, spool, overwrite );
+      } catch ( CloudFiles.AlreadyExists e ) {
+        throw new FileAlreadyExistsException( objectKey, null, e.getMessage() );
       }
+    } );
+  }
 
-      @Override
-      public void close() throws IOException {
-        if ( closed ) {
-          return;
-        }
-        closed = true;
-        try {
-          super.close();
-          service.writeOutput( connectionId, objectKey, user, scheduleName, spool, overwrite );
-        } catch ( CloudFiles.AlreadyExists e ) {
-          throw new FileAlreadyExistsException( objectKey, null, e.getMessage() );
-        } finally {
-          Files.deleteIfExists( spool );
-        }
+  /** The upload a closed output does. */
+  @FunctionalInterface
+  interface Upload {
+    void run() throws IOException;
+  }
+
+  /**
+   * An output spooled to a temporary file: close() uploads it (a failed upload is a failed close), abort() drops it
+   * without uploading (a run that failed halfway mustn't save, or with overwriting replace, a good file). Either way the
+   * temporary file goes, and whatever comes second does nothing. Public, with a public abort(), so the platform finds
+   * it by reflection without the interface changing (CWBA-377).
+   */
+  public static final class SpooledOutput extends FilterOutputStream {
+    private final Path spool;
+    private final Upload upload;
+    private boolean done;
+
+    SpooledOutput( OutputStream out, Path spool, Upload upload ) {
+      super( out );
+      this.spool = spool;
+      this.upload = upload;
+    }
+
+    @Override
+    public void write( byte[] b, int off, int len ) throws IOException {
+      out.write( b, off, len );
+    }
+
+    @Override
+    public synchronized void close() throws IOException {
+      if ( done ) {
+        return;
       }
-    };
+      done = true;
+      try {
+        super.close();
+        upload.run();
+      } finally {
+        Files.deleteIfExists( spool );
+      }
+    }
+
+    /** Drops the output: nothing is uploaded and the temporary file is deleted; a later close() does nothing. */
+    public synchronized void abort() {
+      if ( done ) {
+        return;
+      }
+      done = true;
+      try {
+        super.close();
+      } catch ( IOException e ) {
+        // dropping it anyway
+      }
+      try {
+        Files.deleteIfExists( spool );
+      } catch ( IOException e ) {
+        spool.toFile().deleteOnExit();
+      }
+    }
   }
 }
