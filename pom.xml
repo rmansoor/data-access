@@ -31,6 +31,8 @@
     <azure-core-http-okhttp.version>1.13.4</azure-core-http-okhttp.version>
     <azure-identity.version>1.18.2</azure-identity.version>
     <google-cloud-storage.version>2.62.0</google-cloud-storage.version>
+    <!-- CWBA-392: the VFS connections library (rmansoor/vfs): its core and the three cloud providers. -->
+    <vfs.version>0.1.0-SNAPSHOT</vfs.version>
     <pentaho-reporting.version>11.1.0.0-SNAPSHOT</pentaho-reporting.version>
     <mockito.version>5.10.0</mockito.version>
     <objenesis.version>3.3</objenesis.version>

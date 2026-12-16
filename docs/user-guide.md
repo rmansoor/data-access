@@ -58,7 +58,7 @@ as a draft as soon as you preview its source, so you can leave and come back.
 1. **Source**: give the dataset a name and an optional description (people see it when they choose data for a report).
    Then choose where the data comes from:
     - **File**: a CSV, Excel, Parquet or JSON file. You can upload it, take the newest file in a cloud storage folder
-      (Amazon S3, Azure Blob Storage or Google Cloud Storage), call a REST API, or run a PDI transformation.
+      (Amazon S3, Azure Blob Storage or Google Cloud Storage) through a VFS connection that an administrator shared with you ([VFS connections](vfs-connections.md)), call a REST API, or run a PDI transformation.
       The data is loaded into a table on the server.
     - **SQL query**: one read-only SELECT on a database connection. It runs with a 30-second limit.
     - **Database tables**: one or more tables or views on a database connection.

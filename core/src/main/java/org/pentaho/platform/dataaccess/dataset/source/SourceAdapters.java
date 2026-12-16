@@ -85,9 +85,8 @@ public final class SourceAdapters {
     adapters.transformationSettings = new TransformationSettings.InRepository();
     adapters.transformationFiles = new TransformationFiles.InRepository();
     adapters.fileAccess = new FileConnectionAccess.InRepository();
-    adapters.cloudConnections = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.InRepository();
+    adapters.vfsStore = new org.pentaho.platform.dataaccess.vfs.VfsConnectionStore.InRepository();
     adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile );
-    adapters.cloudFiles = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles.Sdk();
     adapters.rolesOf = SourceAdapters::platformRolesOf;
     adapters.allRoles = () -> platformList( true );
     adapters.allUsers = () -> platformList( false );
@@ -249,13 +248,14 @@ public final class SourceAdapters {
   private ApiConnections.Store apiConnections = new ApiConnections.InMemory();
   private FileConnectionAccess.Store fileAccess = new FileConnectionAccess.InMemory();
 
-  private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store cloudConnections =
-    new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.InMemory();
+  /** CWBA-392: the VFS connections (the former cloud connections), their secrets encrypted. */
+  private org.pentaho.platform.dataaccess.vfs.VfsConnectionStore vfsStore = new org.pentaho.platform.dataaccess.vfs.VfsConnectionStore.InMemory();
   private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets cloudSecrets =
     new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( () -> {
       throw new IllegalStateException( "This server can't keep secrets: no key is configured" );
     } );
-  private org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles cloudFiles;
+  private java.util.function.Supplier<java.util.List<io.github.rmansoor.vfs.VfsProvider>> vfsProviders = SourceAdapters::installedProviders;
+  private org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl vfsService;
   private java.util.function.Function<String, java.util.List<String>> rolesOf = user -> java.util.List.of();
   /** CWBA-376: every role and user the platform lists (none unless set). */
   private java.util.function.Supplier<java.util.List<String>> allRoles = java.util.List::of;
@@ -277,9 +277,9 @@ public final class SourceAdapters {
     return this;
   }
 
-  /** Cloud connections administrators made in the console (CWBA-367), their secrets encrypted. */
-  public org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store cloudConnections() {
-    return cloudConnections;
+  /** The VFS connections administrators made in the console (CWBA-367, renamed by CWBA-392), their secrets encrypted. */
+  public org.pentaho.platform.dataaccess.vfs.VfsConnectionStore vfsConnections() {
+    return vfsStore;
   }
 
   /** What encrypts their secrets; without a key unless set, so no secret can be saved or read. */
@@ -287,53 +287,56 @@ public final class SourceAdapters {
     return cloudSecrets;
   }
 
-  /** What reads their files; none unless set (no types offered, nothing read). */
-  public org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles cloudFiles() {
-    return cloudFiles != null ? cloudFiles : NO_CLOUD;
+  /** Every storage provider on this server (S3, Azure, Google Cloud Storage, ...), found once. */
+  public java.util.List<io.github.rmansoor.vfs.VfsProvider> vfsProviders() {
+    return vfsProviders.get();
   }
 
-  private static final org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles NO_CLOUD =
-    new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles() {
-      @Override
-      public java.util.List<RemoteFiles.Found> list( Opened c, String folder, String pattern ) throws java.io.IOException {
-        throw new java.io.IOException( "This server can't read cloud storage" );
-      }
+  private static volatile java.util.List<io.github.rmansoor.vfs.VfsProvider> installed;
 
-      @Override
-      public java.util.List<String> folders( Opened c, String folder ) throws java.io.IOException {
-        throw new java.io.IOException( "This server can't read cloud storage" );
+  /**
+   * The providers in this plugin's class loader (the vfs-* jars in its lib), found once for the whole server: the
+   * service they belong to is the only one that opens them, so every plugin shares them through it.
+   */
+  static java.util.List<io.github.rmansoor.vfs.VfsProvider> installedProviders() {
+    java.util.List<io.github.rmansoor.vfs.VfsProvider> found = installed;
+    if ( found == null ) {
+      synchronized ( SourceAdapters.class ) {
+        found = installed;
+        if ( found == null ) {
+          found = io.github.rmansoor.vfs.VfsProviders.load( SourceAdapters.class.getClassLoader() );
+          installed = found;
+        }
       }
+    }
+    return found;
+  }
 
-      @Override
-      public java.io.InputStream open( Opened c, String folder, String name ) throws java.io.IOException {
-        throw new java.io.IOException( "This server can't read cloud storage" );
-      }
-
-      @Override
-      public Written write( Opened c, String folder, String name, java.nio.file.Path file, String contentType, boolean overwrite )
-        throws java.io.IOException {
-        throw new java.io.IOException( "This server can't write cloud storage" );
-      }
-
-      @Override
-      public void test( Opened c ) throws java.io.IOException {
-        throw new java.io.IOException( "This server can't read cloud storage" );
-      }
-    };
+  /** The platform's VFS connections service: the one object every plugin reaches through PentahoSystem. */
+  public synchronized org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl vfsService() {
+    if ( vfsService == null ) {
+      vfsService = new org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl( vfsStore, cloudSecrets, rolesOf,
+        org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(),
+        type -> vfsProviders().stream().filter( p -> p.type().equals( type ) ).findFirst() );
+    }
+    return vfsService;
+  }
 
   /** A user's roles, for checking a dataset owner's access; none known unless set. */
   public java.util.function.Function<String, java.util.List<String>> rolesOf() {
     return rolesOf;
   }
 
-  public SourceAdapters withCloud( org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections.Store store,
-                                   org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets secrets,
-                                   org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles files,
-                                   java.util.function.Function<String, java.util.List<String>> rolesOf ) {
-    this.cloudConnections = store;
+  /** The VFS connections, their encryption, providers and the platform's roles (tests set their own). */
+  public SourceAdapters withVfs( org.pentaho.platform.dataaccess.vfs.VfsConnectionStore store,
+                                 org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets secrets,
+                                 java.util.function.Supplier<java.util.List<io.github.rmansoor.vfs.VfsProvider>> providers,
+                                 java.util.function.Function<String, java.util.List<String>> rolesOf ) {
+    this.vfsStore = store;
     this.cloudSecrets = secrets;
-    this.cloudFiles = files;
+    this.vfsProviders = providers;
     this.rolesOf = rolesOf;
+    this.vfsService = null;
     return this;
   }
 

@@ -634,6 +634,29 @@
       <artifactId>metastore</artifactId>
       <scope>provided</scope>
     </dependency>
+    <!-- VFS connections (CWBA-392): the library and its three cloud providers, loaded once by the service (ServiceLoader)
+         from the plugin's lib. Each provider brings its own SDK; the SDK dependencies below are the ones the cloud
+         connections' own stores (CloudFiles, removed with CWBA-393) still use, at the same versions. -->
+    <dependency>
+      <groupId>io.github.rmansoor.vfs</groupId>
+      <artifactId>vfs-core</artifactId>
+      <version>${vfs.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.rmansoor.vfs</groupId>
+      <artifactId>vfs-s3</artifactId>
+      <version>${vfs.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.rmansoor.vfs</groupId>
+      <artifactId>vfs-azure</artifactId>
+      <version>${vfs.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.rmansoor.vfs</groupId>
+      <artifactId>vfs-gcs</artifactId>
+      <version>${vfs.version}</version>
+    </dependency>
     <!-- Cloud connections (CWBA-376): each provider's own SDK, shipped in the plugin's lib (its classloader loads them
          first). HTTP through the JDK (AWS) and OkHttp (Azure, already in lib) or Google's HTTP transport: no Netty, no
          gRPC. Jackson and SLF4J come from the webapp. -->
@@ -801,7 +824,7 @@
             <configuration>
               <outputDirectory>${project.build.directory}/cloud-libs</outputDirectory>
               <includeScope>runtime</includeScope>
-              <includeGroupIds>software.amazon.awssdk,software.amazon.eventstream,com.azure,com.microsoft.azure,io.projectreactor,org.reactivestreams,com.google.cloud,com.google.api,com.google.api.grpc,com.google.apis,com.google.auth,com.google.http-client,com.google.oauth-client,com.google.api-client,com.google.protobuf,com.google.guava,com.google.re2j,io.opencensus,org.threeten,com.nimbusds,net.minidev,com.github.stephenc.jcip</includeGroupIds>
+              <includeGroupIds>software.amazon.awssdk,software.amazon.eventstream,com.azure,com.microsoft.azure,io.projectreactor,org.reactivestreams,com.google.cloud,com.google.api,com.google.api.grpc,com.google.apis,com.google.auth,com.google.http-client,com.google.oauth-client,com.google.api-client,com.google.protobuf,com.google.guava,com.google.re2j,io.opencensus,org.threeten,com.nimbusds,net.minidev,com.github.stephenc.jcip,io.github.rmansoor.vfs</includeGroupIds>
               <excludeArtifactIds>listenablefuture</excludeArtifactIds>
             </configuration>
           </execution>

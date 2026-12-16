@@ -37,7 +37,17 @@ public final class CloudConnections {
   private CloudConnections() {
   }
 
+  /** The file is there but isn't administrator-only any more, so it is not used. */
+  public static final class Untrusted extends IllegalStateException {
+    private static final long serialVersionUID = 1L;
+
+    public Untrusted( String message, Throwable cause ) {
+      super( message, cause );
+    }
+  }
+
   public interface Store {
+    /** @throws Untrusted when the connections are there but can't be trusted: not the same as having none */
     List<CloudConnection> get();
 
     void set( List<CloudConnection> connections );
@@ -90,7 +100,8 @@ public final class CloudConnections {
           json = SecureFiles.read( repository.get(), NAME, null );
         } catch ( IllegalStateException untrusted ) {
           LOG.error( "The cloud connections aren't used: " + untrusted.getMessage() );
-          return new ArrayList<>();
+          throw new Untrusted( "The file that holds the former cloud connections (" + SecureFiles.FOLDER + "/" + NAME
+            + ") isn't administrator-only any more", untrusted );
         }
         return json == null ? new ArrayList<>() : MAPPER.readValue( json, LIST );
       } );
