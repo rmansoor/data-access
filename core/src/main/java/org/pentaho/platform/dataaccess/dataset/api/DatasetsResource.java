@@ -209,9 +209,9 @@ public class DatasetsResource {
    */
   @POST
   @Path( "wizard-sources/{domainId}/upgrade" )
-  public Response upgradeWizardSource( @PathParam( "domainId" ) String domainId ) {
+  public Response upgradeWizardSource( @PathParam( "domainId" ) String domainId, @QueryParam( "keepTable" ) String keepTable ) {
     return handle( () -> {
-      DatasetService.Upgrade u = service.get().upgrade( domainId );
+      DatasetService.Upgrade u = service.get().upgrade( domainId, keepTable );
       StoredDataset s = u.getDataset();
       URI location = URI.create( BASE + URLEncoder.encode( s.getDefinition().getId(), StandardCharsets.UTF_8 ) );
       return definition( u.isCreated() ? Response.created( location ) : Response.ok().location( location ), s );
@@ -516,6 +516,19 @@ public class DatasetsResource {
     return handle( () -> {
       java.util.Map<String, Object> body = java.util.Map.of( "refreshes", service.get().refreshes( id ) );
       return Response.ok( mapper.writeValueAsString( body ) ).type( MediaType.APPLICATION_JSON ).build();
+    } );
+  }
+
+  /**
+   * Administrators: keeps the table the Data Source Wizard loaded for a dataset upgraded before the table check
+   * ({@code ?table=} its name, as the dataset's message gives it). Answers the dataset; its ETag is the new version.
+   */
+  @POST
+  @Path( "{id}/keep-table" )
+  public Response keepTable( @PathParam( "id" ) String id, @QueryParam( "table" ) String table ) {
+    return handle( () -> {
+      StoredDataset kept = service.get().keepWizardTable( id, table );
+      return Response.ok( mapper.writeValueAsString( kept.getDefinition() ) ).tag( etag( kept ) ).type( MediaType.APPLICATION_JSON ).build();
     } );
   }
 

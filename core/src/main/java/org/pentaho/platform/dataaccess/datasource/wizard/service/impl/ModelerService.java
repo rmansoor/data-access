@@ -206,6 +206,14 @@ public class ModelerService extends PentahoBase implements IModelerService {
 
             // Stores metadata into JCR.
             IMetadataDomainRepository metadataDomainRep = PentahoSystem.get( IMetadataDomainRepository.class );
+            // the platform's own databases are never a model's source (as for datasets)
+            String refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.domainReason( model.getDomain() );
+            if ( refused == null && doOlap ) {
+              refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.mondrianReason( connectString( domain ) );
+            }
+            if ( refused != null ) {
+              throw new IllegalArgumentException( refused );
+            }
             if ( metadataDomainRep != null ) {
               metadataDomainRep.storeDomain( model.getDomain(), true );
             }
@@ -229,7 +237,7 @@ public class ModelerService extends PentahoBase implements IModelerService {
                 }
 
                 session.setAttribute( "MONDRIAN_SCHEMA_XML_CONTENT", mondrianSchema );
-                String catConnectStr = "Provider=mondrian;DataSource=\"" + getMondrianDatasource( domain ) + "\""; //$NON-NLS-1$
+                String catConnectStr = connectString( domain );
                 addCatalog( catName, catConnectStr, session );
               }
             }
@@ -247,6 +255,10 @@ public class ModelerService extends PentahoBase implements IModelerService {
 
   public static String getMondrianDatasource( Domain domain ) {
     return ( (SqlPhysicalModel) domain.getPhysicalModels().get( 0 ) ).getId();
+  }
+
+  private static String connectString( Domain domain ) {
+    return "Provider=mondrian;DataSource=\"" + getMondrianDatasource( domain ) + "\""; //$NON-NLS-1$
   }
 
   private void addCatalog( String catName, String catConnectStr, IPentahoSession session ) {

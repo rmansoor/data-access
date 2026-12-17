@@ -41,10 +41,14 @@ import org.glassfish.jersey.test.JerseyTest;
 import org.glassfish.jersey.test.grizzly.GrizzlyTestContainerFactory;
 import org.glassfish.jersey.test.spi.TestContainerFactory;
 import org.junit.Before;
+import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
+import org.pentaho.platform.dataaccess.dataset.source.InternalDatabases;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IAclAwareMondrianCatalogService;
@@ -88,6 +92,13 @@ public class AnalysisUploadTest extends JerseyTest {
     platform.defineInstance( IAuthorizationPolicy.class, policy );
     platform.defineInstance( IMondrianCatalogService.class, catalogs );
     platform.start();
+
+    TestConnections.modelsNameOrdinaryConnections();
+  }
+
+  @AfterClass
+  public static void forgetConnections() {
+    ModelSourceGuard.use( null );
   }
 
   @Before
@@ -200,6 +211,32 @@ public class AnalysisUploadTest extends JerseyTest {
       reset( catalogs );
       assertAnswer( 201, "", CATALOG, FILE + part( "datasourceName", name ) );
       assertStored( false, "false", name );
+    }
+  }
+
+  /** The name is one value to everything that reads it, or the upload is refused: it never adds settings of its own. */
+  @Test
+  public void aNameIsAskedForWholeAndNeverAddsSettings() throws Exception {
+    java.util.Set<String> asked = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    ModelSourceGuard.use( new InternalDatabases( name -> {
+      asked.add( name );
+      if ( InternalDatabases.NAMES.contains( name ) ) {
+        throw new java.util.NoSuchElementException( name );
+      }
+      return java.sql.DriverManager.getConnection( "jdbc:hsqldb:mem:asked", "SA", "" );
+    }, () -> null, System::currentTimeMillis ) );
+    try {
+      assertAnswer( 201, "", CATALOG, FILE + part( "datasourceName", "Sales; EnableXmla=true" ) );
+      asked.removeAll( InternalDatabases.NAMES );
+      assertEquals( java.util.Set.of( "Sales; EnableXmla=true" ), asked );
+      reset( catalogs );
+      for ( String name : new String[] { "a\";DataSource=Other;Role=\"b", "a&quot;;DataSource=Other;Role=&quot;b" } ) {
+        HttpResponse<String> answer = put( CATALOG, FILE + part( "datasourceName", name ) );
+        assertEquals( answer.body(), 412, answer.statusCode() );
+      }
+      assertNothingStored();
+    } finally {
+      TestConnections.modelsNameOrdinaryConnections();
     }
   }
 

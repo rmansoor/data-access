@@ -447,6 +447,11 @@ public class DSWDatasourceServiceImpl implements IDSWDatasourceService {
     }
 
     String domainName = domain.getId();
+    // the platform's own databases are never a model's source (as for datasets)
+    String refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.domainReason( domain );
+    if ( refused != null ) {
+      throw new DatasourceServiceException( refused );
+    }
     try {
       getMetadataDomainRepository().storeDomain( domain, overwrite );
       return true;

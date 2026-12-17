@@ -15,6 +15,7 @@ package org.pentaho.platform.dataaccess.dataset.source;
 import org.pentaho.platform.api.data.DBDatasourceServiceException;
 import org.pentaho.platform.api.data.IDBDatasourceService;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.PooledDatasourceHelper;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -38,6 +39,26 @@ public class PlatformConnectionProvider implements ConnectionProvider {
     }
     if ( ds == null ) {
       throw new NoSuchElementException( "No connection named \"" + name + "\"" );
+    }
+    return ds.getConnection();
+  }
+
+  /**
+   * A connection of the server's own configuration (JNDI). {@link #open} looks at the saved connections first, so a
+   * saved connection of the same name would answer there.
+   */
+  static Connection openServerConnection( String name ) throws SQLException {
+    Thread thread = Thread.currentThread();
+    ClassLoader before = thread.getContextClassLoader();
+    DataSource ds;
+    try {
+      // the directory belongs to the web application: background threads find it too
+      thread.setContextClassLoader( PentahoSystem.class.getClassLoader() );
+      ds = PooledDatasourceHelper.getJndiDataSource( name );
+    } catch ( DBDatasourceServiceException e ) {
+      throw new NoSuchElementException( "The server has no connection named \"" + name + "\"" );
+    } finally {
+      thread.setContextClassLoader( before );
     }
     return ds.getConnection();
   }

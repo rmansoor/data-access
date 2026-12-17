@@ -50,6 +50,7 @@ public class WizardUpgradeTest {
   private InMemoryDatasetStore store;
   private WizardSources.InMemory wizard;
   private boolean manage = true;
+  private boolean admin = true;
   private String user = "admin";
   private DatasetService service;
   private InMemoryModelPublisher publisher;
@@ -90,7 +91,7 @@ public class WizardUpgradeTest {
 
       @Override
       public boolean canAdminister() {
-        return false;
+        return admin;
       }
     }, () -> user, new InMemoryDatasetSharing( () -> user, List::of ), SourceAdapters.none().withWizardSources( wizard ).withPublisher( publisher ) );
   }
@@ -123,7 +124,8 @@ public class WizardUpgradeTest {
 
   @Test
   public void upgradeStoresTheDefinitionAndKeepsTheOriginal() throws Exception {
-    DatasetService.Upgrade u = service.upgrade( "Sample_CSV.xmi" );
+    // this server can't load the file again: an administrator keeps the wizard's table after seeing its name
+    DatasetService.Upgrade u = service.upgrade( "Sample_CSV.xmi", "sample_csv" );
     assertTrue( u.isCreated() );
     DatasetDefinition d = u.getDataset().getDefinition();
     assertEquals( "sample-csv", d.getId() );
@@ -134,6 +136,7 @@ public class WizardUpgradeTest {
     assertNotNull( d.getLegacy().getUpgradedAt() );
     assertEquals( 25, d.getLegacy().getColumnIds().size() );
     assertEquals( "sample_csv", d.getSource().getFile().getStagingTable() );
+    assertEquals( "sample_csv", d.getSource().getFile().getKeptTable() );
     assertEquals( 25, d.getSource().getFile().getStagedColumns().size() );
     assertEquals( "Hibernate", d.getSource().getConnection() );
 
@@ -150,7 +153,8 @@ public class WizardUpgradeTest {
   /** CWBA-194: the original files hold the source's data or SQL, so only those who may change the dataset get them. */
   @Test
   public void theOriginalFilesAreForThoseWhoMayChangeTheDataset() {
-    service.upgradeWizardSource( "Sample_CSV.xmi" );
+    service.upgrade( "Sample_CSV.xmi", "sample_csv" );
+    admin = false; // administrators see every dataset; this is about sharing
     assertTrue( service.wizardOriginal( "sample-csv" ).length > 0 );
     // Shared with joe to use, not to change: he sees the dataset, but not its original files.
     service.setSharing( "sample-csv", DatasetShare.restricted( List.of(
@@ -305,5 +309,96 @@ public class WizardUpgradeTest {
       }
     }
     return out;
+  }
+
+  /** Review of the internal-database guard: a wizard CSV's table name isn't trusted when its file can't be loaded again. */
+  @Test
+  public void aWizardTableIsKeptOnlyByAnAdministratorWhoNamedIt() {
+    admin = false;
+    try {
+      service.upgrade( "Sample_CSV.xmi", "sample_csv" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+      assertFalse( "the table's name is for administrators", e.getMessage().contains( "sample_csv" ) );
+    }
+    assertTrue( "nothing left behind", store.load( "sample-csv" ).isEmpty() );
+    admin = true;
+    try {
+      service.upgrade( "Sample_CSV.xmi" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertTrue( e.getMessage(), e.getMessage().contains( "\"sample_csv\"" ) );
+    }
+    assertTrue( store.load( "sample-csv" ).isEmpty() );
+    assertEquals( "sample_csv", service.upgrade( "Sample_CSV.xmi", "sample_csv" ).getDataset().getDefinition().getSource().getFile().getKeptTable() );
+  }
+
+  @Test
+  public void thePlatformsOwnTablesAreNeverKept() {
+    for ( String t : List.of( "DATASOURCE", "PUBLIC.DATASOURCE", "QRTZ_JOB_DETAILS", "pentaho_users", "AUDIT_LOG", "INFORMATION_SCHEMA.TABLES",
+      "ds_other_dataset_1a2b3c4d" ) ) {
+      assertTrue( t, DatasetService.platformTable( "sample-csv", t ) );
+    }
+    assertFalse( DatasetService.platformTable( "sample-csv", "sample_csv" ) );
+    assertFalse( DatasetService.platformTable( "sample-csv", "ds_sample_csv_1a2b3c4d" ) );
+  }
+
+  /** An older upgrade: the wizard's table recorded, keptTable never set (as on servers upgraded before the check). */
+  private StoredDataset olderUpgrade( String table ) {
+    StoredDataset s = service.upgrade( "Sample_CSV.xmi", "sample_csv" ).getDataset();
+    DatasetDefinition old = new org.pentaho.platform.dataaccess.dataset.DatasetJson().read( new org.pentaho.platform.dataaccess.dataset.DatasetJson()
+      .write( s.getDefinition() ) );
+    old.getSource().getFile().setKeptTable( null );
+    old.getSource().getFile().setStagingTable( table );
+    return store.update( old, s.getVersion() );
+  }
+
+  private String publishRefusal( StoredDataset s ) {
+    try {
+      service.publish( "sample-csv", s.getVersion() );
+      return null;
+    } catch ( DatasetApiException e ) {
+      return e.getMessage();
+    }
+  }
+
+  @Test
+  public void anOlderWizardUpgradeStopsWithAWayOutUntilAnAdministratorKeepsItsTable() {
+    StoredDataset s = olderUpgrade( "sample_csv" );
+    admin = false;
+    String why = publishRefusal( s );
+    assertTrue( why, why != null && why.contains( "Data Source Wizard" ) && why.contains( "Load the file again" ) && !why.contains( "sample_csv" ) );
+    try {
+      service.keepWizardTable( "sample-csv", "sample_csv" );
+      fail( "only administrators keep a table" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+    admin = true;
+    assertTrue( publishRefusal( s ).contains( "\"sample_csv\"" ) );
+    try {
+      service.keepWizardTable( "sample-csv", "orders" );
+      fail( "only the table its record names" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+    }
+    StoredDataset kept = service.keepWizardTable( "sample-csv", "sample_csv" );
+    assertEquals( "sample_csv", kept.getDefinition().getSource().getFile().getKeptTable() );
+    String after = publishRefusal( kept );
+    assertTrue( after, after == null || !after.contains( "Data Source Wizard" ) );
+  }
+
+  @Test
+  public void anOlderRecordNamingAPlatformTableIsNeverKept() {
+    StoredDataset s = olderUpgrade( "DATASOURCE" );
+    assertTrue( publishRefusal( s ).contains( "Data Source Wizard" ) );
+    try {
+      service.keepWizardTable( "sample-csv", "DATASOURCE" );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+    assertNull( service.get( "sample-csv" ).getDefinition().getSource().getFile().getKeptTable() );
   }
 }

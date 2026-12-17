@@ -26,9 +26,25 @@ public class PlatformDatasetPermissions implements DatasetPermissions {
     return DataAccessPermissionUtil.hasViewAccess() || DataAccessPermissionUtil.hasManageAccess();
   }
 
+  /** The platform's Create Content permission (RepositoryCreateAction). */
+  static final String CREATE_CONTENT = "org.pentaho.repository.create";
+  /** Replaceable in tests: whether the caller has Manage Data Sources, and whether the policy allows an action. */
+  static java.util.function.BooleanSupplier manageDataSources = DataAccessPermissionUtil::hasManageAccess;
+  static java.util.function.Predicate<String> allowed = PlatformDatasetPermissions::policyAllows;
+
+  /**
+   * Creating and managing datasets needs both Manage Data Sources and Create Content (the user's rule, 2026-12-15):
+   * a dataset is content its author publishes.
+   */
   @Override
   public boolean canManage() {
-    return DataAccessPermissionUtil.hasManageAccess();
+    return manageDataSources.getAsBoolean() && allowed.test( CREATE_CONTENT );
+  }
+
+  @SuppressWarnings( "removal" )
+  private static boolean policyAllows( String action ) {
+    IAuthorizationPolicy policy = PentahoSystem.get( IAuthorizationPolicy.class );
+    return policy != null && policy.isAllowed( action );
   }
 
   // The same policy check the rest of data-access makes (SimpleDataAccessPermissionHandler); 11.1 deprecates it for

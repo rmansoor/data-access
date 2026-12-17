@@ -127,7 +127,7 @@ public class MetadataDatasourceService {
       DatasourceService.validateAccess();
       PentahoMetadataDomainRepository metadataImporter =
           new PentahoMetadataDomainRepository( PentahoSystem.get( IUnifiedRepository.class ) );
-      metadataImporter.storeDomain( metadataFile, domainId, true );
+      metadataImporter.storeDomain( guarded( metadataFile ), domainId, true );
       return Response.ok( "SUCCESS" ).type( MediaType.TEXT_PLAIN ).build();
     } catch ( PentahoAccessControlException e ) {
       return Response.serverError().entity( e.toString() ).build();
@@ -175,7 +175,7 @@ public class MetadataDatasourceService {
       String TMP_FILE_PATH = File.separatorChar + "system" + File.separatorChar + "tmp" + File.separatorChar;
       String sysTmpDir = PentahoSystem.getApplicationContext().getSolutionPath( TMP_FILE_PATH );
       FileInputStream metadataInputStream = new FileInputStream( sysTmpDir + File.separatorChar + metadataFile );
-      metadataImporter.storeDomain( metadataInputStream, domainId, true );
+      metadataImporter.storeDomain( guarded( metadataInputStream ), domainId, true );
       metadataDomainRepository.getDomain( domainId );
 
       StringTokenizer bundleEntriesParam = new StringTokenizer( localizeBundleEntries, ";" );
@@ -299,5 +299,15 @@ public class MetadataDatasourceService {
       @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
     return new MetadataResource().importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo, overwrite,
         localeFiles, localeFilesInfo, acl );
+  }
+
+  /** The domain, once its connections are checked: the platform's own databases are never a model's source. */
+  private static java.io.InputStream guarded( java.io.InputStream xmi ) throws Exception {
+    byte[] bytes = org.apache.commons.io.IOUtils.toByteArray( xmi );
+    String refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.domainReason( new org.pentaho.metadata.util.XmiParser().parseXmi( new java.io.ByteArrayInputStream( bytes ) ) );
+    if ( refused != null ) {
+      throw new PentahoAccessControlException( refused );
+    }
+    return new java.io.ByteArrayInputStream( bytes );
   }
 }

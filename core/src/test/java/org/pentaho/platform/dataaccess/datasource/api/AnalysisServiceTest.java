@@ -26,6 +26,8 @@ import org.mockito.Mockito;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.LogicalModel;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
@@ -106,11 +108,13 @@ public class AnalysisServiceTest {
   @Before
   public void setUp() {
     analysisService = new AnalysisService();
+    TestConnections.modelsNameOrdinaryConnections();
   }
 
   @After
   public void tearDown() throws Exception {
     Mockito.reset( metadataRepository, importer, policy, catalogService, permissionHandler );
+    ModelSourceGuard.use( null );
   }
 
   private void policyAccess() {

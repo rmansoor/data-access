@@ -42,6 +42,8 @@ import org.pentaho.metadata.repository.DomainIdNullException;
 import org.pentaho.metadata.repository.DomainStorageException;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
 import org.pentaho.metadata.util.SerializationService;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.api.engine.IPentahoObjectFactory;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.dataaccess.datasource.DatasourceType;
@@ -135,6 +137,7 @@ public class DSWDatasourceServiceImplTest {
 
   @Before
   public void setUp() throws Exception {
+    TestConnections.modelsNameOrdinaryConnections();
     SqlDataSource dataSource = new SqlDataSource();
     dataSource.setDatabaseName( CONNECTION_NAME );
     SqlPhysicalTable sqlTable = new SqlPhysicalTable();
@@ -220,6 +223,7 @@ public class DSWDatasourceServiceImplTest {
 
   @After
   public void tearDown() {
+    ModelSourceGuard.use( null );
     PentahoSystem.deregisterObjectFactory( pentahoObjectFactory );
     PentahoSystem.clearObjectFactory();
     PentahoSessionHolder.removeSession();

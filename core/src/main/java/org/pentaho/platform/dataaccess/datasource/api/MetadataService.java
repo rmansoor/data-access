@@ -246,6 +246,7 @@ public class MetadataService extends DatasourceService {
     }
 
     metadataFile = validateFileSize( metadataFile, domainId );
+    metadataFile = checkedModel( metadataFile );
 
     // domain ID comes with ".xmi" suffix when creating or editing domain
     // (see ModelerService.serializeModels( Domain, String, boolean ) ),
@@ -424,5 +425,24 @@ public class MetadataService extends DatasourceService {
 
   private static String forceXmiSuffix( String domainId ) {
     return domainId.toLowerCase().endsWith( XMI_EXTENSION ) ? domainId : domainId + XMI_EXTENSION;
+  }
+
+  /**
+   * The domain, once its connections are checked: the platform's own databases are never a model's source (as for
+   * datasets). Answers the same bytes to import.
+   */
+  protected InputStream checkedModel( InputStream metadataFile ) throws PlatformImportException, java.io.IOException {
+    byte[] xmi = org.apache.commons.io.IOUtils.toByteArray( metadataFile );
+    org.pentaho.metadata.model.Domain parsed;
+    try {
+      parsed = new org.pentaho.metadata.util.XmiParser().parseXmi( new java.io.ByteArrayInputStream( xmi ) );
+    } catch ( Exception e ) {
+      throw new PlatformImportException( "The metadata file can't be read: " + e.getMessage(), PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
+    String refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.domainReason( parsed );
+    if ( refused != null ) {
+      throw new PlatformImportException( refused, PlatformImportException.PUBLISH_DATASOURCE_ERROR );
+    }
+    return new java.io.ByteArrayInputStream( xmi );
   }
 }

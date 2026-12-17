@@ -242,6 +242,11 @@ public class AnalysisService extends DatasourceService {
                                         boolean overwrite, boolean xmlaEnabledFlag, String parameters, String fileName,
                                         RepositoryFileAclDto acl )
     throws PlatformImportException {
+    // the platform's own databases are never a model's source (as for datasets)
+    String refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.mondrianReason( parameters );
+    if ( refused != null ) {
+      throw new PlatformImportException( refused, PlatformImportException.PUBLISH_DATASOURCE_ERROR );
+    }
     boolean overWriteInRepository = determineOverwriteFlag( parameters, overwrite );
     IPlatformImportBundle bundle =
       createPlatformBundle(
