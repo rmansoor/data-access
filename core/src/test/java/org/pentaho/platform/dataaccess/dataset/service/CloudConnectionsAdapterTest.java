@@ -78,22 +78,37 @@ public class CloudConnectionsAdapterTest {
   private final DatasetJson json = new DatasetJson();
   private final InMemoryDatasetStore datasets = new InMemoryDatasetStore();
 
-  /** PDI's own connections: one, "etl", that datasets haven't been allowed. */
-  private static final class Pdi implements RemoteFiles {
+  /** PDI's own connections: "etl", that datasets haven't been allowed, and any a test adds. */
+  private final List<String> pdiNames = new java.util.ArrayList<>( List.of( "etl" ) );
+  private final FileConnectionAccess.InMemory pdiAllowed = new FileConnectionAccess.InMemory();
+  /** What was read from a PDI connection, by name: none of it should be, where a VFS one is meant. */
+  private final List<String> pdiRead = new java.util.ArrayList<>();
+
+  private final class Pdi implements RemoteFiles {
     @Override
     public List<RemoteFiles.Connection> connections() {
-      return List.of( new RemoteFiles.Connection( "etl", "s3" ) );
+      return pdiNames.stream().map( n -> new RemoteFiles.Connection( n, "s3" ) ).collect( Collectors.toList() );
     }
 
     @Override
-    public List<Found> list( String connection, String folder, String pattern ) throws IOException {
-      throw new IOException( "not used" );
+    public List<Found> list( String connection, String folder, String pattern ) {
+      pdiRead.add( connection );
+      return List.of( new Found( "sales-pdi.csv", Instant.parse( "2030-01-01T00:00:00Z" ), 20 ) );
     }
 
     @Override
-    public InputStream open( String connection, String folder, String name ) throws IOException {
-      throw new IOException( "not used" );
+    public InputStream open( String connection, String folder, String name ) {
+      pdiRead.add( connection );
+      return new java.io.ByteArrayInputStream( "region,amount\nPDI,1\n".getBytes( StandardCharsets.UTF_8 ) );
     }
+  }
+
+  /** A PDI connection with this name, allowed for datasets. */
+  private void pdiConnection( String name ) {
+    pdiNames.add( name );
+    List<FileConnectionAccess.Allowed> a = new java.util.ArrayList<>( pdiAllowed.get() );
+    a.add( new FileConnectionAccess.Allowed( name, "" ) );
+    pdiAllowed.set( a );
   }
 
   private void drop( String key, String text, String modified ) {
@@ -119,7 +134,7 @@ public class CloudConnectionsAdapterTest {
     CsvStager stager = new CsvStager( csv, connections, config::connection, config::schema, 1_000_000, clock::incrementAndGet );
     Path key = folder.getRoot().toPath().resolve( "secrets.key" );
     SourceAdapters sources = new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections )
-      .withPublisher( new InMemoryModelPublisher() ).withRemote( new Pdi() ).withFileAccess( new FileConnectionAccess.InMemory() )
+      .withPublisher( new InMemoryModelPublisher() ).withRemote( new Pdi() ).withFileAccess( pdiAllowed )
       .withVfs( stored, new CloudSecrets( () -> key ), () -> List.<VfsProvider>of( memory ), u -> roles.getOrDefault( u, List.of() ) )
       .withPrincipals( () -> List.of( "Administrator", "Business Analyst", "Power User", "Report Author" ), () -> List.of( "suzy", "tiffany", "pat" ) );
     service = new DatasetService( datasets, new DatasetPermissions() {
@@ -413,5 +428,164 @@ public class CloudConnectionsAdapterTest {
 
     DatasetService.Pulled p = service.pull( "sales", back.getVersion(), false );
     assertEquals( "decided by the name, as before", "sales-2026-12-02.csv", p.file.getName() );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-393 review: the kind is decided by which connections exist, never by what the caller may read
+
+  /** A dataset as stored before CWBA-393 (no kind, no id), owned by suzy, on the VFS connection "Sales bucket". */
+  private StoredDataset oldDataset() {
+    user.set( "suzy" );
+    StoredDataset s = service.create( remote( "Sales bucket", "sales" ) );
+    DatasetDefinition old = s.getDefinition();
+    old.getSource().getFile().getRemote().setConnectionKind( null );
+    old.getSource().getFile().getRemote().setConnectionId( null );
+    return datasets.update( old, s.getVersion() );
+  }
+
+  private void oldDatasetFetchedByAnOwnerWhoLostAccess( boolean pdiWithTheName ) throws Exception {
+    service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    if ( pdiWithTheName ) {
+      pdiConnection( "sales BUCKET" );
+    }
+    String version = oldDataset().getVersion();
+    roles.put( "suzy", List.of( "Authenticated" ) );
+
+    DatasetApiException mine = refused( () -> service.pull( "sales", version, false ) );
+    assertEquals( 403, mine.getCode().getStatus() );
+    assertTrue( mine.getMessage(), mine.getMessage().contains( "isn't shared with you" ) );
+    user.set( "admin" );
+    DatasetApiException theirs = refused( () -> service.pull( "sales", version, false ) );
+    assertEquals( 403, theirs.getCode().getStatus() );
+    assertTrue( theirs.getMessage(), theirs.getMessage().contains( "its owner, suzy, may no longer use" ) );
+    assertEquals( "the PDI connection with the name is never read instead", List.of(), pdiRead );
+    assertEquals( "a fetch saves no kind", null, remoteOf( datasets.load( "sales" ).get() ).getConnectionKind() );
+  }
+
+  @Test
+  public void anOldDatasetFetchedByAnOwnerWhoLostAccessIsRefusedAsAVfsOne() throws Exception {
+    oldDatasetFetchedByAnOwnerWhoLostAccess( false );
+  }
+
+  @Test
+  public void anOldDatasetFetchedByAnOwnerWhoLostAccessNeverReadsAPdiConnectionWithTheName() throws Exception {
+    oldDatasetFetchedByAnOwnerWhoLostAccess( true );
+  }
+
+  private void oldDatasetSavedBySomeoneWithoutAccess( boolean pdiWithTheName ) throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    if ( pdiWithTheName ) {
+      pdiConnection( "Sales bucket" );
+    }
+    StoredDataset old = oldDataset();
+    roles.put( "suzy", List.of( "Authenticated" ) );
+
+    // suzy, who may no longer read the connection, saves her dataset (a description, say): it stays on the VFS connection
+    DatasetDefinition edited = json.read( json.write( old.getDefinition() ) );
+    edited.setDescription( "Daily sales" );
+    StoredDataset saved = service.update( "sales", edited, old.getVersion() );
+    assertEquals( "vfs", remoteOf( saved ).getConnectionKind() );
+    assertEquals( v.id, remoteOf( saved ).getConnectionId() );
+    assertEquals( 403, refused( () -> service.pull( "sales", saved.getVersion(), false ) ).getCode().getStatus() );
+
+    // given the role back, it fetches from the VFS connection
+    roles.put( "suzy", List.of( "Business Analyst" ) );
+    assertEquals( "sales-2026-12-02.csv", service.pull( "sales", saved.getVersion(), false ).file.getName() );
+    assertEquals( List.of(), pdiRead );
+  }
+
+  @Test
+  public void anOldDatasetSavedBySomeoneWithoutAccessStaysOnItsVfsConnection() throws Exception {
+    oldDatasetSavedBySomeoneWithoutAccess( false );
+  }
+
+  @Test
+  public void anOldDatasetSavedBySomeoneWithoutAccessIsNotMovedToAPdiConnectionWithTheName() throws Exception {
+    oldDatasetSavedBySomeoneWithoutAccess( true );
+  }
+
+  @Test
+  public void aPdiConnectionNamedLikeAnyVfsConnectionIsNotListedEvenToThoseWhoCantReadThatOne() throws Exception {
+    service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    pdiConnection( "SALES bucket" );
+    pdiConnection( "Landing" );
+    user.set( "tiffany" );
+    assertEquals( List.of( "Landing" ), service.fileConnections().stream().map( c -> c.name ).collect( Collectors.toList() ) );
+    user.set( "suzy" );
+    assertEquals( List.of( "Sales bucket", "Landing" ), service.fileConnections().stream().map( c -> c.name ).collect( Collectors.toList() ) );
+  }
+
+  @Test
+  public void aDeliberateSaveRepairsADatasetWhoseConnectionWasReplacedButAFetchNeverDoes() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    StoredDataset s = service.create( remote( "Sales bucket", "sales" ) );
+    user.set( "admin" );
+    service.vfsAdmin().delete( v.id, true );
+    VfsConnectionAdmin.AdminView replacement = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+
+    user.set( "suzy" );
+    String version = s.getVersion();
+    assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().contains( "any more" ) );
+    assertEquals( "a fetch keeps the old id", v.id, remoteOf( datasets.load( "sales" ).get() ).getConnectionId() );
+
+    // choosing "Sales bucket" again in the editor sends the same name: the save decides again, as the old id is gone
+    StoredDataset repaired = service.update( "sales", remote( "Sales bucket", "sales" ), version );
+    assertEquals( "vfs", remoteOf( repaired ).getConnectionKind() );
+    assertEquals( replacement.id, remoteOf( repaired ).getConnectionId() );
+    assertEquals( "sales-2026-12-02.csv", service.pull( "sales", repaired.getVersion(), false ).file.getName() );
+  }
+
+  @Test
+  public void afterARenameTheEditorShowsTheConnectionsNameNowAndASaveKeepsIt() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    service.create( remote( "Sales bucket", "sales" ) );
+    List<org.pentaho.platform.dataaccess.vfs.VfsConnectionRecord> all = stored.get();
+    all.get( 0 ).setName( "Sales archive" );
+    stored.set( all );
+
+    StoredDataset shown = service.get( "sales" );
+    assertEquals( "Sales archive", remoteOf( shown ).getConnection() );
+    assertEquals( "nothing saved by reading it", "Sales bucket", remoteOf( datasets.load( "sales" ).get() ).getConnection() );
+
+    // saving what the editor shows keeps the connection (by id) and saves its name now
+    StoredDataset saved = service.update( "sales", json.read( json.write( shown.getDefinition() ) ), shown.getVersion() );
+    assertEquals( "Sales archive", remoteOf( saved ).getConnection() );
+    assertEquals( v.id, remoteOf( saved ).getConnectionId() );
+
+    // someone who may not read the connection is shown the saved name, not the new one
+    all = stored.get();
+    all.get( 0 ).setName( "Sales 2027" );
+    stored.set( all );
+    roles.put( "suzy", List.of( "Authenticated" ) );
+    assertEquals( "Sales archive", remoteOf( service.get( "sales" ) ).getConnection() );
+  }
+
+  @Test
+  public void anExportCarriesNoConnectionIdAndAnImportNeverKeepsAForeignOne() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    StoredDataset s = service.create( remote( "Sales bucket", "sales" ) );
+    byte[] exported = service.export( "sales" );
+    DatasetDefinition.RemoteSource out = DatasetPackage.read( exported, json ).definition.getSource().getFile().getRemote();
+    assertEquals( "Sales bucket", out.getConnection() );
+    assertEquals( null, out.getConnectionId() );
+    assertEquals( null, out.getConnectionKind() );
+
+    // a package from another server, or edited by hand, with that server's id: over the dataset here, and as a new one
+    DatasetDefinition foreign = DatasetPackage.read( exported, json ).definition;
+    foreign.getSource().getFile().getRemote().setConnectionKind( "vfs" );
+    foreign.getSource().getFile().getRemote().setConnectionId( "id-on-another-server" );
+    byte[] pkg = DatasetPackage.write( foreign, List.of(), Map.of(), json );
+    service.importPackage( pkg, true, false, null );
+    assertEquals( v.id, remoteOf( datasets.load( "sales" ).get() ).getConnectionId() );
+
+    service.delete( "sales", datasets.load( "sales" ).get().getVersion(), true );
+    service.importPackage( pkg, true, false, null );
+    DatasetDefinition.RemoteSource imported = remoteOf( datasets.load( "sales" ).get() );
+    assertEquals( "vfs", imported.getConnectionKind() );
+    assertEquals( "found here by its name", v.id, imported.getConnectionId() );
+    assertFalse( json.write( datasets.load( "sales" ).get().getDefinition() ).contains( "id-on-another-server" ) );
   }
 }

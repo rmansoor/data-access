@@ -81,12 +81,16 @@ public class VfsDatasetFiles {
       .collect( Collectors.toList() );
   }
 
-  /** The connection the caller may read with this name, if any: used to decide a new source's kind and id. */
-  public Optional<VfsConnectionSummary> readable( String name ) {
-    if ( name == null || name.isBlank() ) {
+  /** The name now of the connection with this id, when the caller may read it; empty otherwise. */
+  public Optional<String> currentName( String id ) {
+    if ( id == null || id.isBlank() ) {
       return Optional.empty();
     }
-    return svc().find( currentUser.get(), name.trim() ).filter( c -> c.access().contains( VfsAccess.READ ) );
+    String caller = currentUser.get();
+    IVfsConnectionService s = svc();
+    return s.accessOf( caller, id ).contains( VfsAccess.READ )
+      ? s.usable( caller, VfsAccess.READ ).stream().filter( c -> c.id().equals( id ) ).map( VfsConnectionSummary::name ).findFirst()
+      : Optional.empty();
   }
 
   /** The connection of a source, by id when it has one, else by name, as the caller. */

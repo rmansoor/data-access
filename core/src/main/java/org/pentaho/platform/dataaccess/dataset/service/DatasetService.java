@@ -166,7 +166,7 @@ public class DatasetService {
 
   public StoredDataset get( String id ) {
     requireView();
-    return readable( id );
+    return withCurrentNames( readable( id ) );
   }
 
   /**
@@ -552,8 +552,10 @@ public class DatasetService {
   /**
    * Says, on save, which kind of connection a remote file source names, and for a Helix VFS connection keeps its id
    * (CWBA-393). Nothing is guessed later from the name: a dataset stays on the connection it was saved with even when a
-   * PDI connection with the same name appears, or the VFS connection is renamed. The kind and id sent by a client are not
-   * trusted: when the name and kind are unchanged they are kept as saved, otherwise they are decided again here.
+   * PDI connection with the same name appears, or the VFS connection is renamed. The kind and id sent by a client
+   * (or found in an imported package) are not trusted: when the connection is unchanged they are kept as saved here,
+   * otherwise they are decided again. A saved VFS connection that no longer exists is decided again too, so choosing a
+   * new connection with the old name repairs the dataset; a fetch never does that.
    */
   private void stampConnection( DatasetDefinition incoming, DatasetDefinition current ) {
     DatasetDefinition.RemoteSource in = remoteOf( incoming );
@@ -565,32 +567,90 @@ public class DatasetService {
       return;
     }
     DatasetDefinition.RemoteSource was = remoteOf( current );
-    if ( was != null && was.getConnectionKind() != null && in.getConnection().equals( was.getConnection() ) ) {
-      in.setConnectionKind( was.getConnectionKind() );
-      in.setConnectionId( was.getConnectionId() );
-      return;
+    if ( was != null && was.getConnectionKind() != null && sameConnection( in.getConnection(), was ) ) {
+      if ( !was.isVfsConnection() ) {
+        in.setConnectionKind( was.getConnectionKind() );
+        in.setConnectionId( null );
+        return;
+      }
+      java.util.Optional<org.pentaho.platform.dataaccess.vfs.VfsConnectionRecord> still = vfsRecord( was.getConnectionId() );
+      if ( still.isPresent() ) {
+        in.setConnectionKind( was.getConnectionKind() );
+        in.setConnectionId( was.getConnectionId() );
+        in.setConnection( still.get().getName() );
+        return;
+      }
     }
     decideKind( in );
   }
 
-  /** The kind (and id) of a source that has none yet: a Helix VFS connection the caller may read, else a PDI one. */
+  /** Whether a name sent on save still names the saved connection: its saved name, or its name now after a rename. */
+  private boolean sameConnection( String name, DatasetDefinition.RemoteSource was ) {
+    if ( name.trim().equalsIgnoreCase( was.getConnection() == null ? "" : was.getConnection().trim() ) ) {
+      return true;
+    }
+    return was.isVfsConnection() && vfsRecord( was.getConnectionId() ).map( c -> name.trim().equalsIgnoreCase( c.getName() ) ).orElse( false );
+  }
+
+  private java.util.Optional<org.pentaho.platform.dataaccess.vfs.VfsConnectionRecord> vfsRecord( String id ) {
+    return id == null || id.isBlank() ? java.util.Optional.empty() : sources.vfsConnections().byId( id );
+  }
+
+  /**
+   * The kind (and id) of a source that has none yet, decided by which connections <b>exist</b> (by name, ignoring case),
+   * never by what the caller may read: a Helix VFS connection with the name, else a PDI one. Whether the caller and the
+   * owner may read it is checked afterwards, and refused as before.
+   */
   private void decideKind( DatasetDefinition.RemoteSource r ) {
-    java.util.Optional<org.pentaho.platform.api.vfs.VfsConnectionSummary> vfs = vfsFiles().readable( r.getConnection() );
+    java.util.Optional<org.pentaho.platform.dataaccess.vfs.VfsConnectionRecord> vfs = r.getConnection() == null || r.getConnection().isBlank()
+      ? java.util.Optional.empty() : sources.vfsConnections().named( r.getConnection().trim() );
     if ( vfs.isPresent() ) {
       r.setConnectionKind( DatasetDefinition.RemoteSource.KIND_VFS );
-      r.setConnectionId( vfs.get().id() );
+      r.setConnectionId( vfs.get().getId() );
     } else {
       r.setConnectionKind( DatasetDefinition.RemoteSource.KIND_PDI );
       r.setConnectionId( null );
     }
   }
 
-  /** A remote source as it is read: one saved before CWBA-393 gets its kind decided now (not saved until the next save). */
+  /**
+   * A remote source as a fetch reads it. One saved before CWBA-393 gets its kind decided now, on a copy, so the fetch
+   * doesn't save it (the next deliberate save does). A saved kind and id are used as they are.
+   */
   private DatasetDefinition.RemoteSource kindOf( DatasetDefinition.RemoteSource r ) {
-    if ( r.getConnectionKind() == null ) {
-      decideKind( r );
+    if ( r.getConnectionKind() != null ) {
+      return r;
     }
-    return r;
+    DatasetDefinition.RemoteSource copy = new DatasetDefinition.RemoteSource();
+    copy.setConnection( r.getConnection() );
+    copy.setFolder( r.getFolder() );
+    copy.setPattern( r.getPattern() );
+    decideKind( copy );
+    return copy;
+  }
+
+  /**
+   * The dataset as the editor shows it: a Helix VFS connection renamed since the save is shown by its name now, to
+   * people who may read it (CWBA-393). Nothing is saved.
+   */
+  private StoredDataset withCurrentNames( StoredDataset s ) {
+    DatasetDefinition.RemoteSource r = remoteOf( s.getDefinition() );
+    if ( r == null || !r.isVfsConnection() || r.getConnectionId() == null ) {
+      return s;
+    }
+    String now;
+    try {
+      now = vfsFiles().currentName( r.getConnectionId() ).orElse( null );
+    } catch ( RuntimeException e ) {
+      LOG.debug( "The current name of VFS connection " + r.getConnectionId() + " couldn't be read", e );
+      return s;
+    }
+    if ( now == null || now.equals( r.getConnection() ) ) {
+      return s;
+    }
+    DatasetDefinition d = json.read( json.write( s.getDefinition() ) );
+    remoteOf( d ).setConnection( now );
+    return new StoredDataset( d, s.getVersion(), s.getUpdated() );
   }
 
   /** Before a run: the file is in the trusted folder, only administrators can change it, and it's the approved version. */
@@ -670,7 +730,8 @@ public class DatasetService {
       List<org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed> allowed = sources.fileAccess().get();
       sources.remote().connections().stream()
         .filter( c -> org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.find( allowed, c.name ).isPresent() )
-        .filter( c -> out.stream().noneMatch( v -> v.name.equalsIgnoreCase( c.name ) ) )
+        // A PDI connection whose name is a Helix VFS connection's is hidden, whether or not the caller may read that one.
+        .filter( c -> !sources.vfsConnections().named( c.name ).isPresent() )
         .forEach( out::add );
       return out;
     } catch ( RuntimeException e ) {
