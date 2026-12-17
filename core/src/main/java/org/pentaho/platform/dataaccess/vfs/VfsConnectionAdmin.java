@@ -292,11 +292,15 @@ public class VfsConnectionAdmin {
     public final String id;
     public final String name;
     public final String owner;
+    /** Whether the dataset keeps the connection's id (CWBA-393): then a rename doesn't break it. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public final boolean byId;
 
-    Use( String id, String name, String owner ) {
+    Use( String id, String name, String owner, boolean byId ) {
       this.id = id;
       this.name = name;
       this.owner = owner;
+      this.byId = byId;
     }
   }
 
@@ -455,9 +459,11 @@ public class VfsConnectionAdmin {
     VfsConnectionRecord before = current.copy();
     apply( current, r, all );
     if ( !before.getName().equals( current.getName() ) ) {
-      List<Use> used = usage( before.getName() );
-      if ( !used.isEmpty() ) {
-        throw inUse( "renamed", before.getName(), used );
+      // A dataset that keeps the connection's id follows it through a rename. One saved before ids were kept finds it by
+      // name, and would lose it (or, after a swap, read another connection): the rename waits until it is saved again.
+      List<Use> byName = uses( before ).stream().filter( u -> !u.byId ).collect( Collectors.toList() );
+      if ( !byName.isEmpty() ) {
+        throw inUse( "renamed", before.getName(), byName );
       }
     }
     current.setChangedBy( currentUser.get() );
@@ -479,7 +485,7 @@ public class VfsConnectionAdmin {
     List<VfsConnectionRecord> all = forChange();
     VfsConnectionRecord c = all.stream().filter( x -> x.getId().equals( id ) ).findFirst()
       .orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND, "No VFS connection " + id ) );
-    List<Use> used = usage( c.getName() );
+    List<Use> used = uses( c );
     if ( !used.isEmpty() && !confirm ) {
       throw inUse( "deleted", c.getName(), used );
     }
@@ -499,16 +505,30 @@ public class VfsConnectionAdmin {
     }
   }
 
-  /** The datasets that read from the named connection. */
+  /** The datasets that read from the named connection (see {@link #uses}); none when there is no such connection. */
   public List<Use> usage( String name ) {
     requireAdmin( "see which datasets use" );
+    return name == null ? List.of() : store.named( name ).map( this::uses ).orElse( List.of() );
+  }
+
+  /**
+   * The datasets that read from a connection: those that keep its id, and those saved before ids were kept (no id, not
+   * a PDI connection) that name it, ignoring case, as they are resolved. A dataset that keeps another connection's id
+   * doesn't read from this one, whatever name it shows.
+   */
+  private List<Use> uses( VfsConnectionRecord c ) {
     List<Use> out = new ArrayList<>();
     for ( StoredDataset s : datasets.get() ) {
       DatasetDefinition d = s.getDefinition();
       DatasetDefinition.RemoteSource r = d == null || d.getSource() == null || d.getSource().getFile() == null ? null
         : d.getSource().getFile().getRemote();
-      if ( r != null && name.equals( r.getConnection() ) ) {
-        out.add( new Use( d.getId(), d.getName(), d.getOwner() ) );
+      if ( r == null || r.getConnection() == null || r.getConnection().isBlank()
+        || DatasetDefinition.RemoteSource.KIND_PDI.equals( r.getConnectionKind() ) ) {
+        continue;
+      }
+      boolean hasId = r.getConnectionId() != null && !r.getConnectionId().isBlank();
+      if ( hasId ? r.getConnectionId().equals( c.getId() ) : r.getConnection().trim().equalsIgnoreCase( c.getName() ) ) {
+        out.add( new Use( d.getId(), d.getName(), d.getOwner(), hasId ) );
       }
     }
     return out;
@@ -609,7 +629,9 @@ public class VfsConnectionAdmin {
     List<DatasetProblem> problems = used.stream().map( u -> new DatasetProblem( "datasets." + u.id, u.name + " (" + u.owner + ")" ) )
       .collect( Collectors.toList() );
     return new DatasetApiException( Code.IN_USE, "", used.size() + " dataset" + ( used.size() == 1 ? " reads" : "s read" ) + " from "
-      + name + "; it can't be " + what + ( "deleted".equals( what ) ? " without confirming (they will fail to fetch)" : " while they do" ),
+      + name + ( "deleted".equals( what ) ? "; it can't be deleted without confirming (they will fail to fetch)"
+      : " by its name; it can't be renamed until " + ( used.size() == 1 ? "that dataset is" : "they are" ) + " saved again, which keeps the "
+      + "connection itself rather than its name" ),
       problems, null );
   }
 

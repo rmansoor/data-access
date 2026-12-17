@@ -634,4 +634,124 @@ public class CloudConnectionsAdapterTest {
     assertEquals( "found here by its name", v.id, imported.getConnectionId() );
     assertFalse( json.write( datasets.load( "sales" ).get().getDefinition() ).contains( "id-on-another-server" ) );
   }
+
+  // ------------------------------------------------------------------------------------------------
+  // Renaming a connection that datasets keep by id
+
+  private VfsConnectionAdmin.Request renamed( String name ) {
+    VfsConnectionAdmin.Request r = new VfsConnectionAdmin.Request();
+    r.name = name;
+    return r;
+  }
+
+  private StoredDataset dataset( String id, String connection ) {
+    DatasetDefinition d = remote( connection, "sales" );
+    d.setId( id );
+    d.setName( "Sales " + id );
+    return service.create( d );
+  }
+
+  @Test
+  public void renamingAConnectionWhoseDatasetsKeepItsIdIsAllowedAndTheyKeepWorkingAlsoFromASchedule() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    StoredDataset one = dataset( "one", "Sales bucket" );
+    dataset( "two", "Sales bucket" );
+
+    user.set( "admin" );
+    assertEquals( "Sales archive", service.vfsAdmin().update( v.id, renamed( "Sales archive" ) ).name );
+
+    user.set( "suzy" );
+    assertEquals( "sales-2026-12-02.csv", service.pull( "one", one.getVersion(), false ).file.getName() );
+    DatasetRefresh scheduled = service.reload( "two", DatasetRefresh.Trigger.SCHEDULE );
+    assertEquals( scheduled.getError(), DatasetRefresh.State.SUCCEEDED, scheduled.getState() );
+    assertEquals( "the editor shows the name now", "Sales archive", remoteOf( service.get( "two" ) ).getConnection() );
+
+    // they still count as using it, by id, whatever name they show
+    user.set( "admin" );
+    DatasetApiException del = refused( () -> service.vfsAdmin().delete( v.id, false ) );
+    assertEquals( 409, del.getCode().getStatus() );
+    assertEquals( 2, del.getProblems().size() );
+    assertEquals( 2, service.vfsAdmin().usage( "Sales archive" ).size() );
+  }
+
+  @Test
+  public void oneDatasetWithoutTheIdStillStopsTheRenameAndIsNamed() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    dataset( "kept", "Sales bucket" );
+    StoredDataset old = dataset( "older", "Sales bucket" );
+    DatasetDefinition before = old.getDefinition();
+    before.getSource().getFile().getRemote().setConnectionKind( null );
+    before.getSource().getFile().getRemote().setConnectionId( null );
+    before.getSource().getFile().getRemote().setConnection( "SALES BUCKET" );
+    old = datasets.update( before, old.getVersion() );
+
+    user.set( "admin" );
+    DatasetApiException e = refused( () -> service.vfsAdmin().update( v.id, renamed( "Sales archive" ) ) );
+    assertEquals( 409, e.getCode().getStatus() );
+    assertEquals( "only the one without the id", List.of( "datasets.older" ), e.getProblems().stream().map( p -> p.getPath() )
+      .collect( Collectors.toList() ) );
+    assertTrue( e.getMessage(), e.getMessage().contains( "1 dataset reads from Sales bucket by its name" ) );
+    assertTrue( e.getMessage(), e.getMessage().contains( "saved again" ) );
+    assertEquals( "Sales bucket", service.vfsAdmin().get( v.id ).name );
+
+    // once it is saved (which keeps the id), the rename goes through
+    user.set( "suzy" );
+    service.update( "older", json.read( json.write( old.getDefinition() ) ), old.getVersion() );
+    user.set( "admin" );
+    assertEquals( "Sales archive", service.vfsAdmin().update( v.id, renamed( "Sales archive" ) ).name );
+  }
+
+  @Test
+  public void scheduledOutputToARenamedConnectionStillWorks() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ",
+      "SCHEDULED_OUTPUT" ) ) );
+    user.set( "pat" );
+    dataset( "sales", "Reports bucket" );
+    user.set( "admin" );
+    service.vfsAdmin().update( v.id, renamed( "Reports archive" ) );
+
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+    assertEquals( "OK", target.check( v.id, "reports/daily", "pat" ) );
+    assertEquals( "Reports archive", target.describe( v.id ) );
+    try ( java.io.OutputStream o = target.open( v.id, "reports/daily/after-rename.csv", "pat", "Daily sales", false ) ) {
+      o.write( "a\n1\n".getBytes( StandardCharsets.UTF_8 ) );
+    }
+    assertEquals( "a\n1\n", new String( memory.objects.get( "data/exports/reports/daily/after-rename.csv" ), StandardCharsets.UTF_8 ) );
+  }
+
+  @Test
+  public void twoConnectionsThatSwapNamesNeverServeEachOthersDatasets() throws Exception {
+    VfsConnectionAdmin.AdminView alpha = service.vfsAdmin().create( mem( "Alpha", share( "role", "Business Analyst", "READ" ) ) );
+    VfsConnectionAdmin.Request b = mem( "Beta", share( "role", "Business Analyst", "READ" ) );
+    b.prefix = "other";
+    VfsConnectionAdmin.AdminView beta = service.vfsAdmin().create( b );
+    drop( "data/other/sales/sales-beta.csv", "region,amount\nBeta,1\n", "2026-12-03T06:00:00Z" );
+    user.set( "suzy" );
+    StoredDataset onAlpha = dataset( "on-alpha", "Alpha" );
+    StoredDataset onBeta = dataset( "on-beta", "Beta" );
+
+    // swap: Alpha -> Gamma, Beta -> Alpha, Gamma -> Beta (names are unique ignoring case, so it takes three steps)
+    user.set( "admin" );
+    service.vfsAdmin().update( alpha.id, renamed( "Gamma" ) );
+    service.vfsAdmin().update( beta.id, renamed( "Alpha" ) );
+    service.vfsAdmin().update( alpha.id, renamed( "Beta" ) );
+
+    user.set( "suzy" );
+    assertEquals( "the first connection's file", "sales-2026-12-02.csv", service.pull( "on-alpha", onAlpha.getVersion(), false ).file.getName() );
+    assertEquals( "the second connection's file", "sales-beta.csv", service.pull( "on-beta", onBeta.getVersion(), false ).file.getName() );
+    assertEquals( alpha.id, remoteOf( datasets.load( "on-alpha" ).get() ).getConnectionId() );
+    assertEquals( "shown by the name it has now", "Beta", remoteOf( service.get( "on-alpha" ) ).getConnection() );
+    assertEquals( "Alpha", remoteOf( service.get( "on-beta" ) ).getConnection() );
+
+    // saving what the editor shows keeps each on its own connection
+    StoredDataset shown = service.get( "on-alpha" );
+    StoredDataset saved = service.update( "on-alpha", json.read( json.write( shown.getDefinition() ) ), shown.getVersion() );
+    assertEquals( alpha.id, remoteOf( saved ).getConnectionId() );
+    // and a dataset made now on "Alpha" is on the second connection
+    assertEquals( beta.id, remoteOf( dataset( "new-alpha", "Alpha" ) ).getConnectionId() );
+  }
 }
