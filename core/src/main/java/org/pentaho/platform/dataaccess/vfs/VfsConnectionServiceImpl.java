@@ -59,6 +59,8 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
   /** The audit logger: one line for each use of a connection's storage, at INFO (log4j2.xml). */
   public static final String AUDIT_LOGGER = "org.pentaho.platform.vfs.audit";
   private static final Log AUDIT = LogFactory.getLog( AUDIT_LOGGER );
+  /** Writes a line to the audit logger. */
+  public static final Consumer<String> AUDIT_LINES = AUDIT::info;
   private static final Log LOG = LogFactory.getLog( VfsConnectionServiceImpl.class );
   /** Folders listed for the output picker: at most this many pages of 1,000. */
   private static final int MAX_FOLDER_PAGES = 10;
@@ -72,7 +74,7 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
 
   public VfsConnectionServiceImpl( VfsConnectionStore store, CloudSecrets secrets, Function<String, List<String>> rolesOf,
                                    String adminRole, Function<String, Optional<VfsProvider>> providers ) {
-    this( store, secrets, rolesOf, adminRole, providers, AUDIT::info );
+    this( store, secrets, rolesOf, adminRole, providers, AUDIT_LINES );
   }
 
   /** With another place for the audit lines (tests). */
@@ -461,6 +463,17 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
 
   // ------------------------------------------------------------------------------------------------
   // Audit: one line for each use, allowed or refused. Never a secret or content.
+
+  /** The audit line of a use that a caller's own check refused, so it never reached an operation here. */
+  public void refused( String user, String id, String name, String op, String path, Kind kind ) {
+    VfsConnectionRecord c = blank( id ) ? null : store.byId( id ).orElse( null );
+    if ( c == null && !blank( name ) ) {
+      audit.accept( "vfs " + op + " by=" + quote( user ) + " id=" + ( blank( id ) ? "-" : quote( id ) ) + " name=" + quote( name ) + " path="
+        + quote( path == null ? "" : path ) + " result=refused " + kind );
+    } else {
+      record( user, c, id, op, path, "refused " + kind, "" );
+    }
+  }
 
   private void record( String user, VfsConnectionRecord c, String id, String op, String path, String result, String extra ) {
     audit.accept( "vfs " + op + " by=" + quote( user ) + " id=" + ( c == null ? ( blank( id ) ? "-" : quote( id ) ) : quote( c.getId() ) ) + " name="

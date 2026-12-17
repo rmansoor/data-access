@@ -896,7 +896,8 @@ public class DatasetService {
   VfsDatasetFiles vfsFiles() {
     if ( vfsFiles == null ) {
       vfsFiles = new VfsDatasetFiles( currentUser, sources::vfsService, r -> r.getConnectionId() != null && !r.getConnectionId().isBlank()
-        ? sources.vfsConnections().byId( r.getConnectionId() ).isPresent() : sources.vfsConnections().named( r.getConnection() ).isPresent() );
+        ? sources.vfsConnections().byId( r.getConnectionId() ).isPresent() : sources.vfsConnections().named( r.getConnection() ).isPresent(),
+        ( user, id, name, op, path, kind ) -> sources.vfsService().refused( user, id, name, op, path, kind ) );
     }
     return vfsFiles;
   }

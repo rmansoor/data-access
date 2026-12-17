@@ -50,6 +50,8 @@ vfs delete by="suzy" id="6d1c…" name="Sales bucket" path="sales/q1.csv" result
 vfs output-write by="olga" id="6d1c…" name="Sales bucket" path="reports/q1.pdf" schedule="Nightly sales" result=ok
 ```
 
+A refusal that datasets or scheduled output decide before they reach the storage writes the same line: a dataset's under `list` or `read`, with the dataset's owner in `by` when it is the owner who may not read it, and scheduled output's under `output-check` when a schedule is saved or runs, or `output-folders` in the schedule dialog.
+
 Changes to the connections themselves are on the same logger: `vfs-connection create|change|delete|test by=… id=… name=… …` (which settings and which secrets changed, never their values, and the shares with their permissions). The lines never hold a secret or file content. To send them to a file of their own, add an appender for that logger in `log4j2.xml`.
 
 ### Upgrading from cloud connections

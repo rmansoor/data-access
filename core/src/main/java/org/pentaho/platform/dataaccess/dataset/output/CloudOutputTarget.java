@@ -39,7 +39,7 @@ public class CloudOutputTarget {
 
   /** The name of the platform's {@code Check} constant: OK, NO_CONNECTION, OUTPUT_NOT_ALLOWED, NOT_SHARED, BAD_PATH. */
   public String check( String connectionId, String folder, String user ) {
-    return cloud.get().checkOutput( connectionId, folder, user ).name();
+    return cloud.get().checkOutputAudited( connectionId, folder, user, "output-check" ).name();
   }
 
   public String describe( String connectionId ) {
