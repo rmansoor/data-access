@@ -266,9 +266,12 @@ public class VfsConnectionAdminTest {
     VfsConnectionAdmin.Request auth = request( "Sales" );
     auth.settings.put( "auth", "magic" );
     assertEquals( "settings.auth", refused( () -> admin.create( auth ) ).getPath() );
+    assertEquals( "The VFS connection's \"Authentication\" must be one of keys", refused( () -> admin.create( auth ) ).getMessage() );
     VfsConnectionAdmin.Request noKey = request( "Sales" );
     noKey.secrets = new LinkedHashMap<>();
-    assertEquals( "secrets.secretKey", refused( () -> admin.create( noKey ) ).getPath() );
+    DatasetApiException named = refused( () -> admin.create( noKey ) );
+    assertEquals( "secrets.secretKey", named.getPath() );
+    assertEquals( "a message calls the field what the form calls it", "The VFS connection's \"Secret key\" is required", named.getMessage() );
     VfsConnectionAdmin.Request noAccess = request( "Sales" );
     noAccess.settings.remove( "accessKey" );
     assertEquals( "settings.accessKey", refused( () -> admin.create( noAccess ) ).getPath() );

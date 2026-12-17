@@ -167,6 +167,7 @@ public class VfsAddressChangeTest {
       r.run();
     } catch ( DatasetApiException e ) {
       assertEquals( 422, e.getCode().getStatus() );
+      assertFalse( "the field is called by its label: " + e.getMessage(), e.getMessage().contains( e.getPath() ) );
       return e.getPath();
     }
     return "accepted";

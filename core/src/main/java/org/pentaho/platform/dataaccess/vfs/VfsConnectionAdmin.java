@@ -655,7 +655,7 @@ public class VfsConnectionAdmin {
         } else {
           VfsField f = fields.get( key );
           if ( f == null || f.secret() ) {
-            throw invalid( "settings." + key, "isn't a setting of a " + t.label() + " connection" );
+            throw invalid( t, "settings." + key, "isn't a setting of a " + t.label() + " connection" );
           }
           choices = f.choices().isEmpty() ? null : f.choices();
         }
@@ -663,10 +663,10 @@ public class VfsConnectionAdmin {
           settings.remove( key );
         } else {
           if ( choices != null && !choices.contains( v ) ) {
-            throw invalid( "settings." + key, "must be one of " + String.join( ", ", choices ) );
+            throw invalid( t, "settings." + key, "must be one of " + String.join( ", ", choices ) );
           }
           if ( v.length() > 2048 ) {
-            throw invalid( "settings." + key, "is too long" );
+            throw invalid( t, "settings." + key, "is too long" );
           }
           settings.put( key, v );
         }
@@ -674,11 +674,11 @@ public class VfsConnectionAdmin {
     }
     String method = settings.getOrDefault( "auth", t.authMethods().get( 0 ) );
     if ( !t.authMethods().contains( method ) ) {
-      throw invalid( "settings.auth", "must be one of " + String.join( ", ", t.authMethods() ) );
+      throw invalid( t, "settings.auth", "must be one of " + String.join( ", ", t.authMethods() ) );
     }
     String region = settings.get( "region" );
     if ( region != null && !region.matches( VfsAddress.REGION_RULE ) ) {
-      throw invalid( "settings.region", "must be letters, digits and -, such as us-east-1" );
+      throw invalid( t, "settings.region", "must be letters, digits and -, such as us-east-1" );
     }
     String endpoint = settings.get( "endpoint" );
     if ( endpoint != null ) {
@@ -689,11 +689,11 @@ public class VfsConnectionAdmin {
           throw new IllegalArgumentException();
         }
       } catch ( IllegalArgumentException e ) {
-        throw invalid( "settings.endpoint", "must be an http(s) address such as https://s3.example.com, without a user name" );
+        throw invalid( t, "settings.endpoint", "must be an http(s) address such as https://s3.example.com, without a user name" );
       }
       String identityProblem = VfsAddress.serverIdentityProblem( t, settings );
       if ( identityProblem != null ) {
-        throw invalid( "settings.endpoint", identityProblem );
+        throw invalid( t, "settings.endpoint", identityProblem );
       }
     }
 
@@ -702,7 +702,7 @@ public class VfsConnectionAdmin {
       for ( Map.Entry<String, String> e : r.secrets.entrySet() ) {
         VfsField f = fields.get( e.getKey() );
         if ( f == null || !f.secret() ) {
-          throw invalid( "secrets." + e.getKey(), "isn't a secret of a " + t.label() + " connection" );
+          throw invalid( t, "secrets." + e.getKey(), "isn't a secret of a " + t.label() + " connection" );
         }
         if ( e.getValue() == null ) {
           continue; // left as saved
@@ -711,7 +711,7 @@ public class VfsConnectionAdmin {
           stored.remove( f.name() );
         } else {
           if ( e.getValue().length() > 65536 ) {
-            throw invalid( "secrets." + f.name(), "is too long" );
+            throw invalid( t, "secrets." + f.name(), "is too long" );
           }
           stored.put( f.name(), secrets.seal( e.getValue(), VfsConnectionServiceImpl.context( c.getId(), f.name() ) ) );
         }
@@ -724,7 +724,7 @@ public class VfsConnectionAdmin {
       if ( f.required() && f.appliesTo( method ) ) {
         String v = f.secret() ? stored.get( f.name() ) : settings.get( f.name() );
         if ( v == null || v.isEmpty() ) {
-          throw invalid( ( f.secret() ? "secrets." : "settings." ) + f.name(), "is required" );
+          throw invalid( t, ( f.secret() ? "secrets." : "settings." ) + f.name(), "is required" );
         }
       }
     }
@@ -795,7 +795,7 @@ public class VfsConnectionAdmin {
     }
     if ( !missing.isEmpty() ) {
       DatasetProblem first = missing.get( 0 );
-      throw new DatasetApiException( Code.VALIDATION_FAILED, first.getPath(), "The VFS connection's " + first.getPath() + " " + first.getMessage(),
+      throw new DatasetApiException( Code.VALIDATION_FAILED, first.getPath(), "The VFS connection's " + label( t, first.getPath() ) + " " + first.getMessage(),
         missing, null );
     }
   }
@@ -835,8 +835,21 @@ public class VfsConnectionAdmin {
   }
 
   private static DatasetApiException invalid( String path, String message ) {
-    return new DatasetApiException( Code.VALIDATION_FAILED, path, "The VFS connection's " + path + " " + message,
+    return invalid( null, path, message );
+  }
+
+  private static DatasetApiException invalid( VfsProvider t, String path, String message ) {
+    return new DatasetApiException( Code.VALIDATION_FAILED, path, "The VFS connection's " + label( t, path ) + " " + message,
       List.of( new DatasetProblem( path, message ) ), null );
+  }
+
+  /** What a message calls the field at {@code path}: its label on the form, in quotes, or the path when it has none. */
+  private static String label( VfsProvider t, String path ) {
+    if ( t == null ) {
+      return path;
+    }
+    return new TypeView( t ).fields.stream().filter( f -> path.equals( ( f.secret ? "secrets." : "settings." ) + f.name ) )
+      .map( f -> "\"" + f.label + "\"" ).findFirst().orElse( path );
   }
 
   private static String root( VfsConnectionRecord c ) {
