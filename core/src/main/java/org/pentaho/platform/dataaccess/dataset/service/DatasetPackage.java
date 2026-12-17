@@ -91,6 +91,9 @@ public final class DatasetPackage {
         if ( f.getRemote() != null ) {
           f.getRemote().setLastFile( null );
           f.getRemote().setTransformationVersion( null );
+          // A Helix VFS connection's id is this server's; the importing server finds the connection by name (CWBA-393).
+          f.getRemote().setConnectionId( null );
+          f.getRemote().setConnectionKind( null );
         }
       }
     }

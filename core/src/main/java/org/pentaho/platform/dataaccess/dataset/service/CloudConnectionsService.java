@@ -21,7 +21,7 @@ import org.pentaho.platform.api.vfs.VfsListing;
 import org.pentaho.platform.api.vfs.VfsOutputCheck;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.dataset.source.RemoteFiles;
-import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles;
+import org.pentaho.platform.dataaccess.dataset.output.CloudOutput;
 import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudPaths;
 import org.pentaho.platform.dataaccess.vfs.VfsConnectionRecord;
 import org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl;
@@ -51,7 +51,7 @@ public class CloudConnectionsService {
 
   private static final Log LOG = LogFactory.getLog( CloudConnectionsService.class );
   /** The most entries one listing returns, as before (a folder with more lists its first ones). */
-  private static final int MAX_ENTRIES = CloudFiles.MAX_ENTRIES;
+  private static final int MAX_ENTRIES = 10_000;
 
   private final Supplier<String> currentUser;
   private final VfsConnectionStore store;
@@ -268,19 +268,19 @@ public class CloudConnectionsService {
 
   /**
    * Writes a run's output (CWBA-377) as {@code <root>/<objectKey>} as {@code user}, the schedule's owner, who is checked
-   * again now; refuses to replace an object unless {@code overwrite} ({@link CloudFiles.AlreadyExists}). Each write is
+   * again now; refuses to replace an object unless {@code overwrite} ({@link CloudOutput.AlreadyExists}). Each write is
    * audited by the service.
    */
-  public CloudFiles.Written writeOutput( String id, String objectKey, String user, String schedule, Path file, boolean overwrite )
+  public CloudOutput.Written writeOutput( String id, String objectKey, String user, String schedule, Path file, boolean overwrite )
     throws IOException {
     String key = requireKey( objectKey );
     long size = Files.size( file );
     try ( InputStream in = Files.newInputStream( file ) ) {
       vfs.writeOutput( user, id, key, in, size, contentType( key.substring( key.lastIndexOf( '/' ) + 1 ) ), overwrite, schedule );
-      return new CloudFiles.Written( key, size );
+      return new CloudOutput.Written( key, size );
     } catch ( VfsConnectionException e ) {
       if ( e.getKind() == VfsConnectionException.Kind.ALREADY_EXISTS ) {
-        throw new CloudFiles.AlreadyExists( key );
+        throw new CloudOutput.AlreadyExists( key );
       }
       String name = describeOutput( id );
       throw new IOException( e.getKind() == VfsConnectionException.Kind.FORBIDDEN || e.getKind() == VfsConnectionException.Kind.NOT_FOUND

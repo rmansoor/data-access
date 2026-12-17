@@ -12,7 +12,6 @@
 package org.pentaho.platform.dataaccess.dataset.output;
 
 import org.pentaho.platform.dataaccess.dataset.service.CloudConnectionsService;
-import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudFiles;
 
 import java.io.FilterOutputStream;
 import java.io.IOException;
@@ -58,7 +57,7 @@ public class CloudOutputTarget {
     return new SpooledOutput( Files.newOutputStream( spool ), spool, () -> {
       try {
         service.writeOutput( connectionId, objectKey, user, scheduleName, spool, overwrite );
-      } catch ( CloudFiles.AlreadyExists e ) {
+      } catch ( CloudOutput.AlreadyExists e ) {
         throw new FileAlreadyExistsException( objectKey, null, e.getMessage() );
       }
     } );
