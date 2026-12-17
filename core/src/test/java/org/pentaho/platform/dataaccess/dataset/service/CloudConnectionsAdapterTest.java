@@ -351,7 +351,7 @@ public class CloudConnectionsAdapterTest {
     audited( "output-check", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
     assertEquals( "BAD_PATH", target.check( v.id, "../x", "pat" ) );
     audited( "output-check", "pat", "\"Sales bucket\"", "../x", "INVALID_PATH" );
-    assertEquals( "NO_CONNECTION", target.check( "gone", "reports", "pat" ) );
+    assertEquals( "an id that names nothing is answered as one not shared (CWBA-422)", "NOT_SHARED", target.check( "gone", "reports", "pat" ) );
     audited( "output-check", "pat", "-", "reports", "NOT_FOUND" );
     refused( () -> service.cloud().outputFolders( v.id, "reports", "pat" ) );
     audited( "output-folders", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
@@ -380,7 +380,7 @@ public class CloudConnectionsAdapterTest {
     assertEquals( 403, e.getCode().getStatus() );
     assertTrue( e.getMessage(), e.getMessage().contains( "its owner, suzy, may no longer use" ) );
     user.set( "suzy" );
-    assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().contains( "isn't shared with you" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), refused( () -> service.pull( "sales", version, false ) ).getMessage() );
 
     // the same by taking the role from suzy: her next fetch fails with no change to the connection
     user.set( "admin" );
@@ -399,7 +399,7 @@ public class CloudConnectionsAdapterTest {
     DatasetApiException inUse = refused( () -> service.vfsAdmin().delete( v.id, false ) );
     assertEquals( 409, inUse.getCode().getStatus() );
     service.vfsAdmin().delete( v.id, true );
-    assertTrue( refused( () -> service.pull( "sales", again, false ) ).getMessage().contains( "no cloud or file connection named \"Sales bucket\" any more" ) );
+    assertEquals( "deleted: the same answer as not shared", org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), refused( () -> service.pull( "sales", again, false ) ).getMessage() );
   }
 
   @Test
@@ -415,7 +415,7 @@ public class CloudConnectionsAdapterTest {
     assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
     assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "", "pat" ) );
     assertEquals( CloudConnectionsService.OutputCheck.NOT_SHARED, cloud.checkOutput( v.id, "reports", "suzy" ) );
-    assertEquals( CloudConnectionsService.OutputCheck.NO_CONNECTION, cloud.checkOutput( "nope", "reports", "pat" ) );
+    assertEquals( "the same as not shared (CWBA-422)", CloudConnectionsService.OutputCheck.NOT_SHARED, cloud.checkOutput( "nope", "reports", "pat" ) );
     for ( String bad : List.of( "../up", "/abs", "a\\b", "a/%2e%2e", "${x}" ) ) {
       assertEquals( bad, CloudConnectionsService.OutputCheck.BAD_PATH, cloud.checkOutput( v.id, bad, "pat" ) );
     }
@@ -457,7 +457,7 @@ public class CloudConnectionsAdapterTest {
     // revoked: the next run fails with the reason and writes nothing
     roles.put( "pat", List.of() );
     IOException revoked = assertThrows( IOException.class, () -> target.open( v.id, "reports/daily/later.pdf", "pat", "Daily sales", true ).close() );
-    assertTrue( revoked.getMessage(), revoked.getMessage().contains( "isn't shared with pat" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forOutput( "pat" ), revoked.getMessage() );
     assertFalse( memory.objects.containsKey( "data/exports/reports/daily/later.pdf" ) );
     assertEquals( "application/pdf", CloudConnectionsService.contentType( "x.PDF" ) );
     assertEquals( "application/octet-stream", CloudConnectionsService.contentType( "x" ) );
@@ -524,7 +524,7 @@ public class CloudConnectionsAdapterTest {
     String version = s.getVersion();
     DatasetApiException e = refused( () -> service.pull( "sales", version, false ) );
     assertEquals( 403, e.getCode().getStatus() );
-    assertTrue( e.getMessage(), e.getMessage().contains( "any more" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), e.getMessage() );
   }
 
   @Test
@@ -583,7 +583,7 @@ public class CloudConnectionsAdapterTest {
 
     DatasetApiException mine = refused( () -> service.pull( "sales", version, false ) );
     assertEquals( 403, mine.getCode().getStatus() );
-    assertTrue( mine.getMessage(), mine.getMessage().contains( "isn't shared with you" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), mine.getMessage() );
     user.set( "admin" );
     DatasetApiException theirs = refused( () -> service.pull( "sales", version, false ) );
     assertEquals( 403, theirs.getCode().getStatus() );
@@ -656,7 +656,7 @@ public class CloudConnectionsAdapterTest {
 
     user.set( "suzy" );
     String version = s.getVersion();
-    assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().contains( "any more" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), refused( () -> service.pull( "sales", version, false ) ).getMessage() );
     assertEquals( "a fetch keeps the old id", v.id, remoteOf( datasets.load( "sales" ).get() ).getConnectionId() );
 
     // choosing "Sales bucket" again in the editor sends the same name: the save decides again, as the old id is gone
@@ -837,5 +837,92 @@ public class CloudConnectionsAdapterTest {
     assertEquals( alpha.id, remoteOf( saved ).getConnectionId() );
     // and a dataset made now on "Alpha" is on the second connection
     assertEquals( beta.id, remoteOf( dataset( "new-alpha", "Alpha" ) ).getConnectionId() );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-422: a connection that doesn't exist and one that isn't shared look the same, in every way
+
+  /** Everything a refusal shows a user: status, code, path, problems and words. */
+  private static String shown( DatasetApiException e ) {
+    return e.getCode().getStatus() + "|" + e.getCode() + "|" + e.getPath() + "|" + e.getProblems() + "|" + e.getMessage();
+  }
+
+  @Test
+  public void datasetsAnswerTheSameForAConnectionThatIsGoneAndOneThatIsntShared() throws Exception {
+    VfsConnectionAdmin.AdminView payroll = service.vfsAdmin().create( mem( "Payroll" ) );   // shared with nobody
+    user.set( "suzy" );
+    String listUnshared = shown( refused( () -> service.remoteFiles( "Payroll", "", null ) ) );
+    String foldersUnshared = shown( refused( () -> service.remoteFolders( "Payroll", "" ) ) );
+    user.set( "admin" );
+    audit.clear();
+    service.vfsAdmin().delete( payroll.id, true );
+    user.set( "suzy" );
+    assertEquals( listUnshared, shown( refused( () -> service.remoteFiles( "Payroll", "", null ) ) ) );
+    assertEquals( foldersUnshared, shown( refused( () -> service.remoteFolders( "Payroll", "" ) ) ) );
+    assertTrue( listUnshared, listUnshared.startsWith( "403|FORBIDDEN|source.file.remote.connection|" ) );
+    assertFalse( listUnshared, listUnshared.contains( "shared with you" ) || listUnshared.contains( "any more" ) );
+
+    // a PDI connection datasets may not use, and a name that is nothing at all: the same answer as well
+    String pdi = shown( refused( () -> service.remoteFiles( "etl", "", null ) ) ).replace( "\"etl\"", "\"X\"" );
+    String nothing = shown( refused( () -> service.remoteFiles( "zzz", "", null ) ) ).replace( "\"zzz\"", "\"X\"" );
+    assertEquals( pdi, nothing );
+    assertEquals( listUnshared.replace( "\"Payroll\"", "\"X\"" ), nothing );
+  }
+
+  @Test
+  public void aDatasetsFetchAnswersTheSameWhenItsConnectionIsGoneOrNoLongerShared() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    String version = service.create( remote( "Sales bucket", "sales" ) ).getVersion();
+    user.set( "admin" );
+    VfsConnectionAdmin.Request unshare = new VfsConnectionAdmin.Request();
+    unshare.shares = List.of();
+    service.vfsAdmin().update( v.id, unshare );
+    user.set( "suzy" );
+    audit.clear();
+    String unshared = shown( refused( () -> service.pull( "sales", version, false ) ) );
+    assertTrue( audit.toString(), audit.get( 0 ).endsWith( "result=refused FORBIDDEN" ) );
+    user.set( "admin" );
+    service.vfsAdmin().delete( v.id, true );
+    user.set( "suzy" );
+    audit.clear();
+    assertEquals( unshared, shown( refused( () -> service.pull( "sales", version, false ) ) ) );
+    assertTrue( "the administrators' log keeps the reason: " + audit, audit.get( 0 ).endsWith( "result=refused NOT_FOUND" ) );
+  }
+
+  @Test
+  public void scheduledOutputAnswersTheSameForAnIdThatIsGoneAndOneThatIsntShared() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    VfsConnectionAdmin.AdminView secret = service.vfsAdmin().create( mem( "Board reports" ) );   // shared with nobody
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+    user.set( "pat" );
+    audit.clear();
+    String[] unshared = { target.check( secret.id, "x", "pat" ), String.valueOf( target.describe( secret.id ) ),
+      shown( refused( () -> service.cloud().outputFolders( secret.id, "", null ) ) ),
+      service.cloud().outputMessage( service.cloud().checkOutput( secret.id, "x", "pat" ), secret.id, "pat" ) };
+    String[] gone = { target.check( "no-such-id", "x", "pat" ), String.valueOf( target.describe( "no-such-id" ) ),
+      shown( refused( () -> service.cloud().outputFolders( "no-such-id", "", null ) ) ),
+      service.cloud().outputMessage( service.cloud().checkOutput( "no-such-id", "x", "pat" ), "no-such-id", "pat" ) };
+    assertEquals( List.of( unshared ), List.of( gone ) );
+    assertEquals( "NOT_SHARED", unshared[ 0 ] );
+    assertEquals( "no name for an id the user may not use: the platform puts it in its messages", "null", unshared[ 1 ] );
+    assertFalse( unshared[ 2 ], unshared[ 2 ].contains( "Board reports" ) );
+    assertTrue( audit.toString(), audit.stream().anyMatch( l -> l.contains( "id=\"no-such-id\"" ) && l.endsWith( "refused NOT_FOUND" ) ) );
+    assertTrue( audit.toString(), audit.stream().anyMatch( l -> l.contains( "name=\"Board reports\"" ) && l.endsWith( "refused FORBIDDEN" ) ) );
+
+    // someone who may use it still gets its name
+    user.set( "admin" );
+    assertEquals( "Board reports", target.describe( secret.id ) );
+  }
+
+  @Test
+  public void theConnectionTestAnswersTheSameToNonAdministrators() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Payroll" ) );
+    user.set( "suzy" );
+    String there = shown( refused( () -> service.vfsAdmin().test( v.id, null ) ) );
+    String gone = shown( refused( () -> service.vfsAdmin().test( "no-such-id", null ) ) );
+    assertEquals( there, gone );
+    assertTrue( there, there.startsWith( "403|" ) );
   }
 }
