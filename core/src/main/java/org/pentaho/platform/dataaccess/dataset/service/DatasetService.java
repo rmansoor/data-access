@@ -96,10 +96,131 @@ public class DatasetService {
     this.sources = sources;
   }
 
+  /**
+   * A dataset's tables on its connection: the one place every model read (preview, publish, suggestions, checks) goes
+   * through. Table, SQL and live sources may not reach the platform's own databases. A file dataset reads only the
+   * table the server recorded for that stored dataset, on its recorded connection: compared with the stored definition,
+   * never the incoming one, and of the stager's shape for its id (or kept by an administrator at upgrade).
+   */
+  private PhysicalSource physical( DatasetDefinition d, String connection, org.pentaho.platform.dataaccess.dataset.model.ModelPublisher publisher ) {
+    Source s = d.getSource();
+    if ( s != null && s.getType() == SourceType.FILE && !DataServices.isLive( s ) ) {
+      requireOwnStagedTable( d, connection );
+    } else {
+      sources.requireDatasetConnection( d, connection );
+    }
+    return PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+  }
+
+  /**
+   * Why a file dataset can't be read, with the way out: an older wizard upgrade's table can be kept by an administrator
+   * (who alone is told its name), else the file is loaded again.
+   */
+  private String unloadedMessage( DatasetDefinition stored, String table ) {
+    boolean wizard = stored != null && stored.getLegacy() != null && stored.getLegacy().getUpgradedFrom() != null && table != null
+      && !org.pentaho.platform.dataaccess.dataset.source.CsvStager.isOwnTable( stored.getId(), table );
+    if ( !wizard ) {
+      return "Load the file first: this dataset has no table the server loaded its file into";
+    }
+    String keep = permissions.canAdminister() && !platformTable( stored.getId(), table )
+      ? " or keep the table the wizard loaded, \"" + table + "\" (POST .../keep-table?table=)" : " or ask an administrator to keep the"
+      + " table the wizard loaded";
+    return "This dataset was upgraded from the Data Source Wizard, and the server no longer reads the wizard's table unchecked."
+      + " Load the file again," + keep + ".";
+  }
+
+  /**
+   * Administrators: keeps the table the Data Source Wizard loaded for a dataset upgraded before the table check, after
+   * seeing its name. Only the table its stored record already names, never one of the platform's or another dataset's.
+   */
+  public StoredDataset keepWizardTable( String id, String table ) {
+    requireAdministrator( "Only administrators may keep a wizard's loaded table" );
+    StoredDataset s = load( id );
+    DatasetDefinition d = s.getDefinition();
+    Source src = d.getSource();
+    FileSource f = src == null || src.getType() != SourceType.FILE ? null : src.getFile();
+    if ( d.getLegacy() == null || d.getLegacy().getUpgradedFrom() == null || f == null || f.getStagingTable() == null
+      || !f.getStagingTable().equals( table ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "table", "Name the table this dataset's wizard upgrade loaded", null, null );
+    }
+    if ( platformTable( id, table ) ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "table", "\"" + table + "\" is one of the server's own tables or another"
+        + " dataset's: it can't be kept", null, null );
+    }
+    DatasetDefinition k = json.read( json.write( d ) );
+    k.getSource().getFile().setKeptTable( table );
+    LOG.warn( "Dataset " + id + ": " + currentUser.get() + " kept the wizard's loaded table \"" + table + "\" on \""
+      + src.getConnection() + "\"" );
+    return store.update( k, s.getVersion() );
+  }
+
+  private void requireOwnStagedTable( DatasetDefinition d, String connection ) {
+    DatasetDefinition stored = d.getId() == null ? null : store.load( d.getId() ).map( StoredDataset::getDefinition ).orElse( null );
+    Source was = stored == null ? null : stored.getSource();
+    FileSource wasFile = was != null && was.getType() == SourceType.FILE ? was.getFile() : null;
+    String table = wasFile == null ? null : wasFile.getStagingTable();
+    FileSource in = d.getSource().getFile();
+    boolean recorded = table != null && in != null && table.equals( in.getStagingTable() ) && connection != null
+      && connection.equals( was.getConnection() );
+    boolean own = table != null && ( org.pentaho.platform.dataaccess.dataset.source.CsvStager.isOwnTable( d.getId(), table )
+      || table.equals( wasFile.getKeptTable() ) );
+    if ( !recorded || !own ) {
+      LOG.warn( "Dataset " + d.getId() + ": refused to read table \"" + ( in == null ? null : in.getStagingTable() ) + "\" on \""
+        + connection + "\": it isn't the table the server loaded the dataset's file into" );
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.file", unloadedMessage( stored, table ), null, null );
+    }
+  }
+
+  private static final java.util.concurrent.atomic.AtomicBoolean INTERNAL_SCANNED = new java.util.concurrent.atomic.AtomicBoolean();
+
+  /**
+   * Once a server run: names in the log, at ERROR, every dataset whose table or SQL source reads one of the platform's
+   * own databases. They no longer refresh or publish; nothing is deleted.
+   */
+  private void logInternalSources( List<StoredDataset> all ) {
+    if ( !INTERNAL_SCANNED.compareAndSet( false, true ) ) {
+      return;
+    }
+    for ( StoredDataset s : all ) {
+      DatasetDefinition d = s.getDefinition();
+      Source src = d == null ? null : d.getSource();
+      if ( src != null && src.getType() == SourceType.FILE && !DataServices.isLive( src ) ) {
+        FileSource f = src.getFile();
+        String t = f == null ? null : f.getStagingTable();
+        if ( t != null && !org.pentaho.platform.dataaccess.dataset.source.CsvStager.isOwnTable( d.getId(), t ) && !t.equals( f.getKeptTable() ) ) {
+          LOG.error( "Dataset " + d.getId() + " (" + d.getName() + ", owner " + d.getOwner() + ") names table \"" + t + "\" on \""
+            + src.getConnection() + "\", which the server didn't load its file into" + ( d.getLegacy() != null && d.getLegacy().getUpgradedFrom()
+            != null ? " (a Data Source Wizard upgrade)" : "" ) + ". It won't preview or publish until its file is loaded again or an"
+            + " administrator keeps the table; nothing was deleted." );
+        }
+        continue;
+      }
+      if ( sources.internal() == null || src == null || src.getConnection() == null ) {
+        continue;
+      }
+      try {
+        if ( sources.internal().reason( src.getConnection() ) != null ) {
+          LOG.error( "Dataset " + d.getId() + " (" + d.getName() + ", owner " + d.getOwner() + ") reads connection \""
+            + src.getConnection() + "\", one of the server's own databases. It won't refresh or publish until its source changes;"
+            + " nothing was deleted." );
+        }
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Could not check the connection of dataset " + d.getId(), e );
+      }
+    }
+  }
+
+  /** At start-up, as the system: names in the log every dataset that this server's source checks now stop. */
+  public void logBlockedSources() {
+    logInternalSources( store.list() );
+  }
+
   /** Every dataset the caller may see: certified ones first, then by name. */
   public List<StoredDataset> list() {
     requireView();
-    return store.list().stream()
+    List<StoredDataset> all = store.list();
+    logInternalSources( all );
+    return all.stream()
       .filter( s -> mayRead( s.getDefinition() ) )
       .sorted( Comparator.comparing( ( StoredDataset s ) -> s.getDefinition().getCertification() == null )
         .thenComparing( s -> String.valueOf( s.getDefinition().getName() ).toLowerCase( Locale.ROOT ) )
@@ -382,7 +503,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
         d.getSource().getType() == SourceType.FILE ? "Load the file before publishing" : "The source has no connection", null, null );
     }
-    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    PhysicalSource source = physical( d, connection, publisher );
     boolean fixedNow = !PublishedIds.assigned( d );
     PublishedIds ids = fixedNow ? unique( PublishedIds.of( d ), publisher ) : PublishedIds.of( d );
     DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
@@ -1385,7 +1506,7 @@ public class DatasetService {
   private java.util.Set<String> fields( DatasetDefinition d ) {
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
-    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    PhysicalSource source = physical( d, connection, publisher );
     return org.pentaho.platform.dataaccess.dataset.lineage.PublishedFields.of( generator.generate( d, source, PublishedIds.of( d ) ) );
   }
 
@@ -1600,7 +1721,7 @@ public class DatasetService {
       r.setMeasures( List.of() );
       r.setLimit( 20 );
       ModelPublisher publisher = sources.publisher();
-      PhysicalSource source = PhysicalSource.of( d, d.getSource().getConnection(), publisher.dataSource( d.getSource().getConnection() ) );
+      PhysicalSource source = physical( d, d.getSource().getConnection(), publisher );
       DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
       Viewer viewer = permissions.viewer();
       org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result rows = org.pentaho.platform.dataaccess.dataset.model.DatasetPreview
@@ -1670,7 +1791,7 @@ public class DatasetService {
       DatasetDefinition d = json.read( json.write( stored ) );
       if ( validator.validate( d ).isEmpty() && d.getSource().getConnection() != null && sources.canPublish() ) {
         ModelPublisher publisher = sources.publisher();
-        PhysicalSource source = PhysicalSource.of( d, d.getSource().getConnection(), publisher.dataSource( d.getSource().getConnection() ) );
+        PhysicalSource source = physical( d, d.getSource().getConnection(), publisher );
         PublishedIds ids = PublishedIds.of( d );
         DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
         generated.put( ids.getDomainId().endsWith( ".xmi" ) ? ids.getDomainId() : ids.getDomainId() + ".xmi", g.getXmi() );
@@ -2012,7 +2133,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
         d.getSource().getType() == SourceType.FILE ? "Load the file first" : "The source has no connection", null, null );
     }
-    return generator.suggest( d, PhysicalSource.of( d, connection, sources.publisher().dataSource( connection ) ) );
+    return generator.suggest( d, physical( d, connection, sources.publisher() ) );
   }
 
   /** A first publish takes the dataset's id and name unless another data source has them; then "name (2)", and so on. */
@@ -2150,9 +2271,10 @@ public class DatasetService {
       if ( d.getLegacy() == null ) {
         d.setLegacy( stored.getLegacy() );
       }
+      // The server's fields (a file's connection and staged table among them) come from the stored dataset, never the
+      // draft; a live draft runs only what an administrator approved, through the server-set connection.
+      keepServerFields( d, stored );
       if ( DataServices.isLive( d.getSource() ) || DataServices.isLive( stored.getSource() ) ) {
-        // A live draft runs its transformation: only what an administrator approved, through the server-set connection.
-        keepServerFields( d, stored );
         guardTransformation( d, stored );
       }
     } else {
@@ -2173,7 +2295,7 @@ public class DatasetService {
       throw new DatasetApiException( Code.INTERNAL, "", "Previews aren't available on this server", null, null );
     }
     ModelPublisher publisher = sources.publisher();
-    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    PhysicalSource source = physical( d, connection, publisher );
     DatasetModelGenerator.Generated g = generator.generate( d, source, PublishedIds.of( d ) );
     // One preview query per user: the editor previews as the author types, and a newer preview stops the older one.
     // Rows as the dataset's row rules grant them (CWBA-75): to the caller, or, for administrators, to a role.
@@ -2656,6 +2778,7 @@ public class DatasetService {
       }
       source.setConnection( connection );
       file.setStagingTable( table.getTable() );
+      file.setKeptTable( null ); // a table of its own now
       file.setStagedColumns( table.getColumns().stream()
         .map( c -> new DatasetDefinition.StagedColumn( c.getSourceName(), c.getName() ) ).collect( Collectors.toList() ) );
       List<String> replaced = new ArrayList<>();
@@ -2719,7 +2842,7 @@ public class DatasetService {
   private void republish( DatasetDefinition d ) {
     ModelPublisher publisher = sources.publisher();
     String connection = d.getSource().getConnection();
-    PhysicalSource source = PhysicalSource.of( d, connection, publisher.dataSource( connection ) );
+    PhysicalSource source = physical( d, connection, publisher );
     publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ), reportAccess( d ) ),
       !PublishedIds.domainDetached( d ), !PublishedIds.catalogDetached( d ) );
   }
@@ -2921,6 +3044,7 @@ public class DatasetService {
       // Queried live through a data service (CWBA-197): read through its connection, nothing staged.
       in.setConnection( file.getRemote().getDataServiceConnection().trim() );
       file.setStagingTable( null );
+      file.setKeptTable( null );
       file.setStagedColumns( null );
       file.setAppended( null );
       return;
@@ -2929,6 +3053,7 @@ public class DatasetService {
       in.setConnection( null ); // the data service's connection isn't a staging connection
     }
     file.setStagingTable( wasFile == null ? null : wasFile.getStagingTable() );
+    file.setKeptTable( wasFile == null ? null : wasFile.getKeptTable() );
     file.setStagedColumns( wasFile == null ? null : wasFile.getStagedColumns() );
     file.setAppended( wasFile == null ? null : wasFile.getAppended() );
   }
@@ -3114,6 +3239,16 @@ public class DatasetService {
 
   /** As {@link #upgradeWizardSource}, saying whether the dataset was created now. */
   public Upgrade upgrade( String domainId ) {
+    return upgrade( domainId, null );
+  }
+
+  /**
+   * Upgrades a wizard source. A CSV source's file is loaded again into a table of the dataset's own: the table name the
+   * wizard's domain gives isn't trusted (a hand-made domain could name any table). When the file is gone, only an
+   * administrator may keep the wizard's loaded table, by naming it in {@code keepTable} after seeing it; a table of the
+   * platform's own, or another dataset's, is refused in any case.
+   */
+  public Upgrade upgrade( String domainId, String keepTable ) {
     requireManage();
     WizardSources wizard = sources.wizardSources();
     synchronized ( UPGRADE_LOCK ) {
@@ -3136,10 +3271,69 @@ public class DatasetService {
       d.setOwner( currentUser.get() );
       d.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
       d.getLegacy().setUpgradedAt( java.time.Instant.now().toString() );
+      FileSource wizardFile = d.getSource() != null && d.getSource().getType() == SourceType.FILE ? d.getSource().getFile() : null;
+      String wizardTable = wizardFile == null ? null : wizardFile.getStagingTable();
+      String wizardConnection = wizardFile == null ? null : d.getSource().getConnection();
+      if ( wizardFile != null ) {
+        wizardFile.setStagingTable( null );
+        wizardFile.setKeptTable( null );
+        d.getSource().setConnection( null );
+      }
       StoredDataset created = store.create( d );
+      if ( wizardFile != null ) {
+        created = loadWizardFile( created, wizardTable, wizardConnection, keepTable );
+      }
       keepOriginal( d.getId(), domainId, domain, d.getLegacy().getCatalogName() );
       return new Upgrade( created, true );
     }
+  }
+
+  /**
+   * A wizard CSV source's file loaded again into the new dataset's own table; when it can't be, the wizard's table kept
+   * by an administrator who named it, else the new dataset removed and the upgrade refused.
+   */
+  private StoredDataset loadWizardFile( StoredDataset created, String wizardTable, String wizardConnection, String keepTable ) {
+    String id = created.getDefinition().getId();
+    String why;
+    try {
+      if ( !sources.canStage() ) {
+        throw new DatasetApiException( Code.NOT_IMPLEMENTED, "This server can't load files into staging tables" );
+      }
+      return stage( id, created.getVersion() ).getDataset();
+    } catch ( DatasetApiException e ) {
+      why = e.getMessage();
+    }
+    boolean admin = permissions.canAdminister();
+    boolean keep = admin && wizardTable != null && wizardTable.equals( keepTable ) && wizardConnection != null
+      && !platformTable( id, wizardTable );
+    if ( keep ) {
+      StoredDataset now = load( id );
+      DatasetDefinition k = json.read( json.write( now.getDefinition() ) );
+      k.getSource().setConnection( wizardConnection );
+      k.getSource().getFile().setStagingTable( wizardTable );
+      k.getSource().getFile().setKeptTable( wizardTable );
+      LOG.warn( "Dataset " + id + ": the wizard's file couldn't be loaded again (" + why + "); " + currentUser.get()
+        + " kept its loaded table \"" + wizardTable + "\" on \"" + wizardConnection + "\"" );
+      return store.update( k, now.getVersion() );
+    }
+    store.delete( id, load( id ).getVersion() );
+    String table = admin && wizardTable != null && !platformTable( id, wizardTable )
+      ? " An administrator can keep the table the wizard loaded, \"" + wizardTable + "\", by naming it (keepTable)." : "";
+    throw new DatasetApiException( Code.VALIDATION_FAILED, "source.file", "The wizard source's file can't be loaded again (" + why + ")."
+      + table + " Otherwise upload the file to a new dataset.", null, null );
+  }
+
+  /** A table the platform keeps, or another dataset's staged table: never kept for a wizard upgrade. */
+  static boolean platformTable( String datasetId, String table ) {
+    String full = table.toLowerCase( Locale.ROOT ).trim();
+    String schema = full.contains( "." ) ? full.substring( 0, full.lastIndexOf( '.' ) ) : "";
+    String name = full.substring( full.lastIndexOf( '.' ) + 1 ).replace( "\"", "" );
+    if ( schema.contains( "information_schema" ) || schema.startsWith( "system" ) || schema.equals( "pg_catalog" ) || schema.equals( "sys" ) ) {
+      return true;
+    }
+    return name.equals( "datasource" ) || name.startsWith( "qrtz_" ) || name.startsWith( "pentaho_" ) || name.startsWith( "pro_" )
+      || name.startsWith( "jcr" ) || name.contains( "audit" ) || name.startsWith( "system_" ) || name.startsWith( "sys_" )
+      || ( name.startsWith( "ds_" ) && !org.pentaho.platform.dataaccess.dataset.source.CsvStager.isOwnTable( datasetId, name ) );
   }
 
   /** The original files of the wizard source a dataset was upgraded from (a zip). */

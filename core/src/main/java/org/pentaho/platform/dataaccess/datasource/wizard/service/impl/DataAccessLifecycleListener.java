@@ -41,6 +41,15 @@ public class DataAccessLifecycleListener implements IPluginLifecycleListener, IP
   @Override
   public void ready() throws PluginLifecycleException {
     // the platform is booted, spring initialized, all plugins init and loaded
+    try {
+      // datasets that this server's source checks now stop (the platform's own databases, tables it didn't load)
+      SecurityHelper.getInstance().runAsSystem( () -> {
+        new org.pentaho.platform.dataaccess.dataset.service.PlatformDatasetServiceFactory().get().logBlockedSources();
+        return null;
+      } );
+    } catch ( Throwable t ) {
+      log.warn( "Could not check the datasets' sources at start-up", t );
+    }
     boolean enableAgilemartDatasource = false;
     try {
       IPluginResourceLoader resLoader = PentahoSystem.get( IPluginResourceLoader.class, null );

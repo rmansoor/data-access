@@ -208,6 +208,11 @@ public class DataSourceWizardService extends DatasourceService {
       throw new DswPublishValidationException( DswPublishValidationException.Type.INVALID_XMI, e.getMessage() );
     }
     domain.setId( domainId );
+    // the platform's own databases are never a model's source (as for datasets)
+    String refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.domainReason( domain );
+    if ( refused != null ) {
+      throw new PentahoAccessControlException( refused );
+    }
     if ( checkConnection ) {
       final String connectionId = getMondrianDatasourceWrapper( domain );
       //Left second check with non-escaped name for backward compatibility
@@ -216,6 +221,11 @@ public class DataSourceWizardService extends DatasourceService {
         final String msg = "connection not found: '" + connectionId + "'";
         throw new DswPublishValidationException( Type.MISSING_CONNECTION, msg );
       }
+    }
+    // the analysis schema's connection is named by the physical model, not by its data source
+    refused = org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard.mondrianReason( mondrianParameters( getMondrianDatasourceWrapper( domain ) ) );
+    if ( refused != null ) {
+      throw new PentahoAccessControlException( refused );
     }
     // build bundles
     IPlatformImportBundle mondrianBundle = createMondrianDswBundle( domain, acl );
@@ -411,11 +421,15 @@ public class DataSourceWizardService extends DatasourceService {
         .overwriteFile( true )
         .mime( MONDRIAN_MIME )
         .withParam( IMPORT_DOMAIN_ID, analysisDomainId )
-        .withParam( MONDRIAN_CONNECTION_PARAM, "DataSource=" + dataSource );
+        .withParam( MONDRIAN_CONNECTION_PARAM, mondrianParameters( dataSource ) );
     if ( acl != null ) {
       builder.acl( repositoryFileAclAdapter.unmarshal( acl ) ).applyAclSettings( true );
     }
     return builder.build();
+  }
+
+  private static String mondrianParameters( String connection ) {
+    return "DataSource=" + connection;
   }
 
   protected boolean canAdministerCheck() {

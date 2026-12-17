@@ -73,6 +73,7 @@ import static org.junit.Assert.fail;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.argThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -131,8 +132,10 @@ public class MetadataServiceTest {
   }
 
   @Before
-  public void setUp() {
+  public void setUp() throws Exception {
     metadataService = spy( new MetadataServiceMock() );
+    // the model's connections are checked in ModelSourceGuardTest; these streams are mocks
+    doAnswer( a -> a.getArgument( 0 ) ).when( metadataService ).checkedModel( any() );
     metadataService.metadataDomainRepository = mock( PentahoMetadataDomainRepository.class );
     metadataService.aclAwarePentahoMetadataDomainRepositoryImporter =
       mock( IAclAwarePentahoMetadataDomainRepositoryImporter.class );

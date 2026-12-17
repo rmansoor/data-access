@@ -749,7 +749,7 @@ public class CsvStager {
    * Whether {@code table} ({@code [schema.]name}) has the shape {@link #tableName} gives this
    * dataset's tables: {@code ds_<id, made safe and possibly shortened>_<time>}, in any case.
    */
-  static boolean isOwnTable( String datasetId, String table ) {
+  public static boolean isOwnTable( String datasetId, String table ) {
     if ( datasetId == null || table == null ) {
       return false;
     }

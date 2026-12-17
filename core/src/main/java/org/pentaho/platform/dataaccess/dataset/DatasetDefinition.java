@@ -278,6 +278,11 @@ public class DatasetDefinition {
     private int startRow;
     /** The table the file is staged into ({@code schema.table} when a staging schema is set); set by the server. */
     private String stagingTable;
+    /**
+     * A table the Data Source Wizard loaded whose file was gone at upgrade, kept by an administrator who saw its name;
+     * set by the server only, never read from a request or a package.
+     */
+    private String keptTable;
     /** The staging table's column for each of the file's columns, in file order; set by the server. */
     private List<StagedColumn> stagedColumns = new ArrayList<>();
     /** Files appended after this one (each refresh with mode APPEND adds one), loaded after it in order; set by the server. */
@@ -377,6 +382,15 @@ public class DatasetDefinition {
 
     public void setStagingTable( String stagingTable ) {
       this.stagingTable = stagingTable;
+    }
+
+    @JsonInclude( JsonInclude.Include.NON_NULL )
+    public String getKeptTable() {
+      return keptTable;
+    }
+
+    public void setKeptTable( String keptTable ) {
+      this.keptTable = keptTable;
     }
 
     public List<StagedColumn> getStagedColumns() {

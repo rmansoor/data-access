@@ -88,11 +88,11 @@ public class WizardSourcesResourceTest {
     assertEquals( 0, chain.at( "/publish/differences" ).size() );
     assertEquals( 1, chain.get( "notes" ).size() );
 
-    Response created = resource.upgradeWizardSource( "Sample_SQL_Query.xmi" );
+    Response created = resource.upgradeWizardSource( "Sample_SQL_Query.xmi", null );
     assertEquals( 201, created.getStatus() );
     assertEquals( "data-access/api/v2/datasets/sample-sql-query", created.getLocation().toString() );
     assertEquals( "SQL", body( created ).at( "/legacy/upgradedFrom" ).asText() );
-    assertEquals( 200, resource.upgradeWizardSource( "Sample_SQL_Query.xmi" ).getStatus() );
+    assertEquals( 200, resource.upgradeWizardSource( "Sample_SQL_Query.xmi", null ).getStatus() );
 
     JsonNode listed = body( resource.list() ).get( "datasets" ).get( 0 );
     assertEquals( "SQL", listed.at( "/upgraded/from" ).asText() );
@@ -106,6 +106,6 @@ public class WizardSourcesResourceTest {
     assertEquals( 200, zip.getStatus() );
     assertTrue( ( (byte[]) zip.getEntity() ).length > 1000 );
     assertEquals( 404, resource.wizardSource( "Nope.xmi" ).getStatus() );
-    assertEquals( 404, resource.upgradeWizardSource( "Nope.xmi" ).getStatus() );
+    assertEquals( 404, resource.upgradeWizardSource( "Nope.xmi", null ).getStatus() );
   }
 }

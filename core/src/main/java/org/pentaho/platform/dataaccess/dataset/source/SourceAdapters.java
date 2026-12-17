@@ -65,8 +65,13 @@ public final class SourceAdapters {
       AgileHelper::getJndiName, AgileHelper::getSchemaName );
     CsvStager stager = new CsvStager( csv, connections, staging::connection, staging::schema, MAX_STAGED_ROWS,
       System::currentTimeMillis );
-    SourceAdapters adapters = new SourceAdapters( List.of( new TablesSourceAdapter( connections, SourceLimits.standard() ),
-      new SqlSourceAdapter( connections, SourceLimits.standard() ), csv ), stager, files );
+    // the platform's own databases are never an author-chosen source; the stager alone uses the staging connection
+    InternalDatabases internal = new InternalDatabases( PlatformConnectionProvider::openServerConnection, connections, staging::connection,
+      System::currentTimeMillis );
+    ConnectionProvider authored = new GuardedConnections( connections, internal );
+    SourceAdapters adapters = new SourceAdapters( List.of( new TablesSourceAdapter( authored, SourceLimits.standard() ),
+      new SqlSourceAdapter( authored, SourceLimits.standard() ), csv ), stager, files );
+    adapters.internal = internal;
     adapters.staging = staging;
     adapters.connections = connections;
     adapters.publisher = new org.pentaho.platform.dataaccess.dataset.model.PlatformModelPublisher( connections );
@@ -188,6 +193,36 @@ public final class SourceAdapters {
   }
 
   private ConnectionProvider connections;
+  private InternalDatabases internal;
+
+  /** The platform's own databases, or null (tests without them). */
+  public InternalDatabases internal() {
+    return internal;
+  }
+
+  /** Sets the platform's own databases; for tests. */
+  public SourceAdapters withInternal( InternalDatabases internal ) {
+    this.internal = internal;
+    return this;
+  }
+
+  /**
+   * Refuses a dataset whose source would read one of the platform's own databases (table, SQL and live sources; a
+   * file dataset's own staged table is checked by the dataset service against the stored dataset).
+   */
+  public void requireDatasetConnection( org.pentaho.platform.dataaccess.dataset.DatasetDefinition d, String connection ) {
+    if ( internal == null || connection == null || d == null || d.getSource() == null ) {
+      return;
+    }
+    String why = internal.reason( connection );
+    if ( why != null ) {
+      LOG_INTERNAL.error( "Dataset " + d.getId() + " (" + d.getName() + ") reads connection \"" + connection
+        + "\", one of the server's own databases: refused. Change its source; nothing was deleted." );
+      throw InternalDatabases.refused( connection );
+    }
+  }
+
+  private static final org.apache.commons.logging.Log LOG_INTERNAL = org.apache.commons.logging.LogFactory.getLog( InternalDatabases.class );
 
   /** The connections datasets read, for queries on a generated model (previews); null when not set. */
   public ConnectionProvider connections() {

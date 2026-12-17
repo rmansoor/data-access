@@ -22,6 +22,8 @@ import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
 import org.pentaho.agilebi.modeler.ModelerPerspective;
 import org.pentaho.agilebi.modeler.ModelerWorkspace;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.dataaccess.datasource.modeler.IModelerService;
 import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.metadata.model.Domain;
@@ -132,8 +134,14 @@ public class DataSourceWizardServiceTest {
     final IUnifiedRepository unifiedRepository = new FileSystemBackedUnifiedRepository( "target/test-classes/solution1" );
     platform.defineInstance( IUnifiedRepository.class, unifiedRepository );
     platform.start();
+    TestConnections.modelsNameOrdinaryConnections();
     acl.setOwner( "owner" );
     acl.setOwnerType( RepositoryFileSid.Type.USER.ordinal() );
+  }
+
+  @org.junit.AfterClass
+  public static void forgetConnections() {
+    ModelSourceGuard.use( null );
   }
 
   @Before
@@ -391,6 +399,7 @@ public class DataSourceWizardServiceTest {
     doReturn( mockMondrianBundle ).when( dataSourceWizardService ).createMondrianDswBundle( mockDomain, aclDto );
     doReturn( mockIPlatformImporter ).when( dataSourceWizardService ).getIPlatformImporter();
     doReturn( mockIPentahoSession ).when( dataSourceWizardService ).getSession();
+    doReturn( "SampleData" ).when( dataSourceWizardService ).getMondrianDatasourceWrapper( mockDomain );
 
     String response = dataSourceWizardService.publishDsw( domainId, metadataFile, overwrite, checkConnection, aclDto );
 
@@ -407,6 +416,30 @@ public class DataSourceWizardServiceTest {
     verify( dataSourceWizardService.sanitizer ).escape( testName );
 
     verify( dataSourceWizardService, times( 1 ) ).publishDsw( domainId, metadataFile, overwrite, checkConnection, aclDto );
+  }
+
+  /** The analysis schema takes its connection from the physical model's id, whatever the model's data source is. */
+  @Test
+  public void theConnectionOfTheAnalysisSchemaIsCheckedToo() throws Exception {
+    InputStream metadataFile = mock( InputStream.class );
+    XmiParser parser = mock( XmiParser.class );
+    Domain domain = mock( Domain.class );
+    IPlatformImporter platformImporter = mock( IPlatformImporter.class );
+    doReturn( true ).when( dataSourceWizardService ).hasManageAccessCheck();
+    doReturn( true ).when( dataSourceWizardService ).endsWith( anyString(), anyString() );
+    doReturn( parser ).when( dataSourceWizardService ).createXmiParser();
+    doReturn( domain ).when( parser ).parseXmi( metadataFile );
+    doReturn( platformImporter ).when( dataSourceWizardService ).getIPlatformImporter();
+    for ( String id : new String[] { "Hibernate", "SampleData;DataSource=Hibernate" } ) {
+      doReturn( id ).when( dataSourceWizardService ).getMondrianDatasourceWrapper( domain );
+      try {
+        dataSourceWizardService.publishDsw( DOMAIN_ID, metadataFile, true, false, null );
+        fail( id );
+      } catch ( PentahoAccessControlException expected ) {
+        // refused before anything is stored
+      }
+    }
+    org.mockito.Mockito.verifyNoInteractions( platformImporter );
   }
 
   @Test
@@ -437,6 +470,7 @@ public class DataSourceWizardServiceTest {
     doReturn( mockMondrianBundle ).when( dataSourceWizardService ).createMondrianDswBundle( mockDomain, aclDto );
     doReturn( mockIPlatformImporter ).when( dataSourceWizardService ).getIPlatformImporter();
     doReturn( mockIPentahoSession ).when( dataSourceWizardService ).getSession();
+    doReturn( "SampleData" ).when( dataSourceWizardService ).getMondrianDatasourceWrapper( mockDomain );
     doReturn( metadataFile ).when( dataSourceWizardService ).createInputStreamFromFile( anyString() );
 
     MetadataTempFilesListDto fileList = new MetadataTempFilesListDto();

@@ -106,6 +106,7 @@
           }
         },
         "stagingTable": { "type": "string" },
+        "keptTable": { "type": "string", "readOnly": true, "description": "A Data Source Wizard table an administrator kept at upgrade; set by the server only" },
         "stagedColumns": {
           "type": "array",
           "items": {

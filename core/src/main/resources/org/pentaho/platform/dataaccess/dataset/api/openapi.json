@@ -235,6 +235,22 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/keep-table": {
+      "parameters": [ { "$ref": "#/components/parameters/Id" } ],
+      "post": {
+        "tags": [ "Datasets" ],
+        "operationId": "keepWizardTable",
+        "summary": "Administrators: keep the table a Data Source Wizard upgrade loaded",
+        "description": "For a dataset upgraded from a Data Source Wizard CSV source before the server checked staged tables: keeps the table its record names (as the dataset's message gives it to administrators), so it previews and publishes again. Only that table, never one of the server's own tables or another dataset's. Loading the file again is the other way out.",
+        "parameters": [ { "name": "table", "in": "query", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "The dataset, with its new version as the ETag" },
+          "403": { "description": "Not an administrator, or a table that can't be kept" },
+          "404": { "description": "No such dataset" },
+          "422": { "description": "Not the table this dataset's wizard upgrade loaded" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/stage": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
@@ -712,6 +728,7 @@
     "/data-access/api/v2/datasets/wizard-sources/{domainId}/upgrade": {
       "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
       "post": {
+        "parameters": [ { "name": "keepTable", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Administrators: the table the wizard loaded, kept when its CSV file can no longer be loaded again (the refusal names it)" } ],
         "tags": ["Datasets"],
         "operationId": "upgradeWizardSource",
         "summary": "Upgrade a Data Source Wizard source to a dataset",

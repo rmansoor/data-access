@@ -26,6 +26,17 @@ public final class TestConnections {
   private TestConnections() {
   }
 
+  /** For tests of imports: every connection a model may name opens one ordinary database; undo with {@code ModelSourceGuard.use( null )}. */
+  public static void modelsNameOrdinaryConnections() {
+    String url = "jdbc:hsqldb:mem:ordinary" + java.util.UUID.randomUUID();
+    ModelSourceGuard.use( new InternalDatabases( name -> {
+      if ( InternalDatabases.NAMES.contains( name ) ) {
+        throw new NoSuchElementException( name );
+      }
+      return java.sql.DriverManager.getConnection( url, "SA", "" );
+    }, () -> null, System::currentTimeMillis ) );
+  }
+
   /** {@code name} opens {@code db}; any other name is unknown. */
   public static ConnectionProvider pooled( Connection db, String name ) {
     return pooled( db, name, -1 );
