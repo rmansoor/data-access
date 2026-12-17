@@ -89,12 +89,16 @@ public class VfsDatasetFiles {
       .collect( Collectors.toList() );
   }
 
-  /** The connection the caller may read with this name, if any: used to decide a new source's kind and id. */
-  public Optional<VfsConnectionSummary> readable( String name ) {
-    if ( name == null || name.isBlank() ) {
+  /** The name now of the connection with this id, when the caller may read it; empty otherwise. */
+  public Optional<String> currentName( String id ) {
+    if ( id == null || id.isBlank() ) {
       return Optional.empty();
     }
-    return svc().find( currentUser.get(), name.trim() ).filter( c -> c.access().contains( VfsAccess.READ ) );
+    String caller = currentUser.get();
+    IVfsConnectionService s = svc();
+    return s.accessOf( caller, id ).contains( VfsAccess.READ )
+      ? s.usable( caller, VfsAccess.READ ).stream().filter( c -> c.id().equals( id ) ).map( VfsConnectionSummary::name ).findFirst()
+      : Optional.empty();
   }
 
   /** The connection of a source, by id when it has one, else by name, as the caller. */
@@ -157,18 +161,17 @@ public class VfsDatasetFiles {
   }
 
   /**
-   * One page of a folder. A bucket has no folders of its own, so one whose last file went is gone too: it lists as empty
-   * while the connection's root can still be listed. A missing bucket stays the failure it is.
+   * One page of a folder. A bucket has no folders of its own, so one whose last file went is gone too: it lists as
+   * empty. A missing bucket stays the failure it is.
    */
   private VfsListing page( String who, VfsConnectionSummary c, String folder, String token ) throws VfsConnectionException {
     try {
       return svc().list( who, c.id(), folder, null, 0, token );
     } catch ( VfsConnectionException e ) {
-      if ( e.getKind() != VfsConnectionException.Kind.NOT_FOUND || folder.isEmpty() ) {
-        throw e;
+      if ( CloudConnectionsService.isMissingFolder( e ) ) {
+        return new VfsListing( List.of(), null );
       }
-      svc().list( who, c.id(), "", null, 1, null );
-      return new VfsListing( List.of(), null );
+      throw e;
     }
   }
 

@@ -224,20 +224,26 @@ public class CloudConnectionsService {
     try {
       return vfs.outputFolders( who, id, f );
     } catch ( VfsConnectionException e ) {
-      if ( e.getKind() == VfsConnectionException.Kind.NOT_FOUND && !f.isEmpty() && rootListed( who, id ) ) {
-        return List.of(); // a folder nothing was written to yet, or whose last file went
+      if ( isMissingFolder( e ) ) {
+        // the first run creates it, so the schedule dialog can still offer it
+        throw new DatasetApiException( Code.NOT_FOUND, "folder", "There is no folder \"" + f + "\" yet: the first run creates it", null,
+          null );
       }
       throw new DatasetApiException( Code.SOURCE_FAILED, "folder", "The folder couldn't be read: " + e.getMessage(), null, null );
     }
   }
 
-  private boolean rootListed( String user, String id ) {
-    try {
-      vfs.outputFolders( user, id, "" );
-      return true;
-    } catch ( VfsConnectionException e ) {
+  /**
+   * Whether listing failed only because the folder isn't there yet. The storage library reports a missing bucket or
+   * container as not found too, with its own words; a run can't create those, so they stay a failure (422), as does
+   * a connection deleted since the check. Only the library's words for a missing folder count: "There is no folder …"
+   * (S3, Azure, GCS when the folder has nothing in it) and "There is nothing at …" (the store's own 404).
+   */
+  static boolean isMissingFolder( VfsConnectionException e ) {
+    if ( e.getKind() != VfsConnectionException.Kind.NOT_FOUND || e.getMessage() == null ) {
       return false;
     }
+    return e.getMessage().startsWith( "There is no folder " ) || e.getMessage().startsWith( "There is nothing at " );
   }
 
   /** Whether {@code user} may write output under {@code folder} of connection {@code id}, their roles read now. */
