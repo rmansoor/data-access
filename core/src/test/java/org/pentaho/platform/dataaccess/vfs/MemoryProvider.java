@@ -65,6 +65,8 @@ public final class MemoryProvider implements VfsProvider {
   public final Map<String, Instant> modified = new TreeMap<>();
   public final AtomicInteger opened = new AtomicInteger();
   public final AtomicInteger closed = new AtomicInteger();
+  /** When set, listing a folder fails with it, as a real store does for a folder or bucket that isn't there. */
+  public volatile VfsException listFailure;
 
   @Override
   public String type() {
@@ -120,7 +122,10 @@ public final class MemoryProvider implements VfsProvider {
       }
 
       @Override
-      public Page list( VfsPath folder, String glob, int limit, String pageToken ) {
+      public Page list( VfsPath folder, String glob, int limit, String pageToken ) throws VfsException {
+        if ( listFailure != null ) {
+          throw listFailure;
+        }
         String d = dir( folder );
         TreeSet<String> names = new TreeSet<>();
         for ( String k : objects.keySet() ) {

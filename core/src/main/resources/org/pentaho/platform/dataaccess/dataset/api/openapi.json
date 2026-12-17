@@ -1158,7 +1158,7 @@
         "tags": ["Datasets"],
         "operationId": "cloudOutputFolders",
         "summary": "The subfolders of a folder of an output target",
-        "description": "CWBA-377: the folder is relative to the connection's root (empty for the root). The same rights as the targets; a folder that would leave the root answers 400.",
+        "description": "CWBA-377: the folder is relative to the connection's root (empty for the root). The same rights as the targets; a folder that would leave the root answers 400. A folder that isn't there yet answers 404 with `path` \"folder\" (the first run creates it); a bucket or container that isn't there answers 422 `source-failed`, since a run can't create it.",
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
           {"name": "folder", "in": "query", "schema": {"type": "string"}},
@@ -1168,7 +1168,8 @@
           "200": {"description": "Subfolder names", "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}}},
           "400": {"$ref": "#/components/responses/InvalidRequest"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"$ref": "#/components/responses/NotFound"}
+          "404": {"description": "`not-found`: no such output target (`path` \"id\"), or the folder isn't there yet (`path` \"folder\")", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "422": {"description": "`source-failed`: the bucket or container isn't there, or the store refused or failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }
     },

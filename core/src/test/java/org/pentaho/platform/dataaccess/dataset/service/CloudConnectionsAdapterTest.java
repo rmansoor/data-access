@@ -192,6 +192,52 @@ public class CloudConnectionsAdapterTest {
       + "\"type\":\"DECIMAL\"}]}" );
   }
 
+  @Test
+  public void aFolderNotThereYetIsNotFoundButAMissingBucketStaysAFailure() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ",
+      "SCHEDULED_OUTPUT" ) ) );
+    user.set( "pat" );
+
+    // the stores' words for a folder that isn't there: the first run creates it, so the dialog can still offer it
+    for ( String missing : List.of( "There is no folder reports/daily.", "There is nothing at reports/daily." ) ) {
+      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
+      DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
+      assertEquals( missing, DatasetApiException.Code.NOT_FOUND, e.getCode() );
+      assertEquals( "folder", e.getPath() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "reports/daily" ) );
+    }
+
+    // a bucket or container that isn't there is not found too, but a run can't create it: still a failure
+    for ( String missing : List.of( "The bucket does not exist.", "The container does not exist." ) ) {
+      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
+      DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
+      assertEquals( missing, DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
+      assertEquals( "folder", e.getPath() );
+    }
+
+    // anything else the store reports stays a failure
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
+    assertEquals( DatasetApiException.Code.SOURCE_FAILED, refused( () -> service.cloud().outputFolders( v.id, "", null ) ).getCode() );
+
+    memory.listFailure = null;
+    assertEquals( List.of(), service.cloud().outputFolders( v.id, "reports/daily", null ) );
+  }
+
+  @Test
+  public void theFoldersEndpointSaysWhenAFolderIsNotThereYet() throws Exception {
+    com.fasterxml.jackson.databind.JsonNode get;
+    try ( InputStream in = getClass().getResourceAsStream( "/org/pentaho/platform/dataaccess/dataset/api/openapi.json" ) ) {
+      get = new com.fasterxml.jackson.databind.ObjectMapper().readTree( in ).path( "paths" )
+        .path( "/data-access/api/v2/cloud-output/targets/{id}/folders" ).path( "get" );
+    }
+    String description = get.path( "description" ).asText();
+    assertTrue( description, description.contains( "isn't there yet answers 404" ) );
+    assertTrue( description, description.contains( "bucket or container that isn't there answers 422" ) );
+    assertTrue( get.path( "responses" ).path( "404" ).path( "description" ).asText().contains( "the folder isn't there yet" ) );
+    assertTrue( get.path( "responses" ).path( "422" ).path( "description" ).asText().contains( "bucket or container" ) );
+  }
+
   private static DatasetApiException refused( Runnable r ) {
     try {
       r.run();
