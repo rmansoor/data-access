@@ -219,6 +219,27 @@ public class CloudConnectionsAdapterTest {
   }
 
   @Test
+  public void anEmptiedFolderListsAsEmptyAndAMissingBucketStaysAFailure() {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "user", "suzy", "READ", "SCHEDULED_OUTPUT" ) ) );
+    user.set( "suzy" );
+    StoredDataset s = service.create( remote( "Sales bucket", "sales" ) );
+    memory.objects.keySet().removeIf( k -> k.startsWith( "data/exports/sales/" ) );
+    assertEquals( List.of(), service.remoteFiles( "Sales bucket", "sales", null ) );
+    assertEquals( List.of(), service.remoteFolders( "Sales bucket", "sales" ) );
+    assertEquals( "nothing written there yet", List.of(), service.cloud().outputFolders( v.id, "reports/new", null ) );
+    assertTrue( refused( () -> service.pull( "sales", s.getVersion(), false ) ).getMessage().startsWith( "No file in sales" ) );
+
+    memory.missingBuckets.add( "data" );
+    for ( Runnable r : List.<Runnable>of( () -> service.remoteFiles( "Sales bucket", "sales", null ),
+      () -> service.remoteFolders( "Sales bucket", "sales" ), () -> service.remoteFolders( "Sales bucket", "" ),
+      () -> service.cloud().outputFolders( v.id, "reports/new", null ) ) ) {
+      DatasetApiException e = refused( r );
+      assertEquals( DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
+      assertTrue( e.getMessage(), e.getMessage().startsWith( "The folder couldn't be read" ) );
+    }
+  }
+
+  @Test
   public void revokingAccessStopsTheOwnersDatasetsFromFetching() throws Exception {
     VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
     user.set( "suzy" );

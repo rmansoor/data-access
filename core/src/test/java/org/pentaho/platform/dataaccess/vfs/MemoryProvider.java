@@ -63,6 +63,8 @@ public final class MemoryProvider implements VfsProvider {
   public final Map<String, byte[]> objects = new TreeMap<>();
   /** When an object was last modified, by key; the default when none is set. */
   public final Map<String, Instant> modified = new TreeMap<>();
+  /** Buckets that don't exist: listing one fails. */
+  public final Set<String> missingBuckets = new TreeSet<>();
   public final AtomicInteger opened = new AtomicInteger();
   public final AtomicInteger closed = new AtomicInteger();
 
@@ -120,8 +122,14 @@ public final class MemoryProvider implements VfsProvider {
       }
 
       @Override
-      public Page list( VfsPath folder, String glob, int limit, String pageToken ) {
+      public Page list( VfsPath folder, String glob, int limit, String pageToken ) throws VfsException {
         String d = dir( folder );
+        if ( missingBuckets.contains( c.container() ) ) {
+          throw new VfsException.NotFound( "The bucket does not exist." );
+        }
+        if ( !folder.isRoot() && objects.keySet().stream().noneMatch( k -> k.startsWith( d ) ) ) {
+          throw new VfsException.NotFound( "There is no folder " + folder + "." );
+        }
         TreeSet<String> names = new TreeSet<>();
         for ( String k : objects.keySet() ) {
           if ( k.startsWith( d ) && k.length() > d.length() ) {

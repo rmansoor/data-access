@@ -138,6 +138,22 @@ public class VfsDatasetFiles {
     }
   }
 
+  /**
+   * One page of a folder. A bucket has no folders of its own, so one whose last file went is gone too: it lists as empty
+   * while the connection's root can still be listed. A missing bucket stays the failure it is.
+   */
+  private VfsListing page( String who, VfsConnectionSummary c, String folder, String token ) throws VfsConnectionException {
+    try {
+      return svc().list( who, c.id(), folder, null, 0, token );
+    } catch ( VfsConnectionException e ) {
+      if ( e.getKind() != VfsConnectionException.Kind.NOT_FOUND || folder.isEmpty() ) {
+        throw e;
+      }
+      svc().list( who, c.id(), "", null, 1, null );
+      return new VfsListing( List.of(), null );
+    }
+  }
+
   /** The files under the folder matching the pattern, newest first, as the owner when there is one. */
   public List<RemoteFiles.Found> list( RemoteSource r, String owner, String datasetName ) {
     VfsConnectionSummary c = connection( r );
@@ -150,7 +166,7 @@ public class VfsDatasetFiles {
       List<RemoteFiles.Found> out = new ArrayList<>();
       String token = null;
       do {
-        VfsListing page = svc().list( who, c.id(), folder, null, 0, token );
+        VfsListing page = page( who, c, folder, token );
         for ( VfsEntryInfo e : page.entries() ) {
           if ( !e.folder() && p.matcher( e.name() ).matches() && out.size() < MAX_ENTRIES ) {
             out.add( new RemoteFiles.Found( e.name(), e.modified() == null ? Instant.EPOCH : e.modified(), e.size() ) );
@@ -174,7 +190,7 @@ public class VfsDatasetFiles {
       List<String> out = new ArrayList<>();
       String token = null;
       do {
-        VfsListing page = svc().list( currentUser.get(), c.id(), folder, null, 0, token );
+        VfsListing page = page( currentUser.get(), c, folder, token );
         page.entries().stream().filter( VfsEntryInfo::folder ).forEach( e -> out.add( e.name() ) );
         token = out.size() >= MAX_ENTRIES ? null : page.nextToken();
       } while ( token != null );

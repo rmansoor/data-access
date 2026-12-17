@@ -224,7 +224,19 @@ public class CloudConnectionsService {
     try {
       return vfs.outputFolders( who, id, f );
     } catch ( VfsConnectionException e ) {
+      if ( e.getKind() == VfsConnectionException.Kind.NOT_FOUND && !f.isEmpty() && rootListed( who, id ) ) {
+        return List.of(); // a folder nothing was written to yet, or whose last file went
+      }
       throw new DatasetApiException( Code.SOURCE_FAILED, "folder", "The folder couldn't be read: " + e.getMessage(), null, null );
+    }
+  }
+
+  private boolean rootListed( String user, String id ) {
+    try {
+      vfs.outputFolders( user, id, "" );
+      return true;
+    } catch ( VfsConnectionException e ) {
+      return false;
     }
   }
 
