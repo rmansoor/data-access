@@ -342,7 +342,7 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
       }
       record = blank( id ) ? null : store.byId( id ).orElse( null );
       if ( record == null ) {
-        throw new VfsConnectionException( Kind.NOT_FOUND, "There is no VFS connection with this id; an administrator may have deleted it" );
+        throw new VfsMissing( VfsMissing.What.CONNECTION, "There is no VFS connection with this id; an administrator may have deleted it" );
       }
       Set<VfsAccess> access = accessFor( record, user, rolesNow( user ) );
       if ( !access.contains( needs ) ) {
@@ -438,6 +438,9 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
 
   static VfsConnectionException map( VfsException e, Scrubber scrubber ) {
     String message = scrubber.scrub( e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage() );
+    if ( e instanceof VfsException.NotFound n && n.missing() == VfsException.NotFound.Missing.CONTAINER ) {
+      return new VfsMissing( VfsMissing.What.CONTAINER, message );
+    }
     Kind kind;
     if ( e instanceof VfsException.NotFound ) {
       kind = Kind.NOT_FOUND;

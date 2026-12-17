@@ -426,4 +426,25 @@ public class VfsConnectionServiceTest {
   public void theAuditGoesToItsOwnLoggerByDefault() {
     assertEquals( "org.pentaho.platform.vfs.audit", VfsConnectionServiceImpl.AUDIT_LOGGER );
   }
+
+  @Test
+  public void aMissingBucketIsMarkedByTypeAndStaysNotFoundForOtherPlugins() {
+    io.github.rmansoor.vfs.Scrubber none = io.github.rmansoor.vfs.Scrubber.NONE;
+    VfsConnectionException container = VfsConnectionServiceImpl.map( new io.github.rmansoor.vfs.VfsException.NotFound( "There is no folder a.",
+      io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER ), none );
+    assertEquals( VfsConnectionException.Kind.NOT_FOUND, container.getKind() );
+    assertEquals( VfsMissing.What.CONTAINER, ( (VfsMissing) container ).what() );
+    VfsConnectionException path = VfsConnectionServiceImpl.map( new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist." ),
+      none );
+    assertEquals( VfsConnectionException.Kind.NOT_FOUND, path.getKind() );
+    assertFalse( "a missing path is an ordinary not-found, whatever its words", path instanceof VfsMissing );
+  }
+
+  @Test
+  public void aDeletedConnectionIsMarkedByType() {
+    VfsConnectionException e = org.junit.Assert.assertThrows( VfsConnectionException.class,
+      () -> service.list( "admin", "no-such-id", "", null, 10, null ) );
+    assertEquals( VfsConnectionException.Kind.NOT_FOUND, e.getKind() );
+    assertEquals( VfsMissing.What.CONNECTION, ( (VfsMissing) e ).what() );
+  }
 }
