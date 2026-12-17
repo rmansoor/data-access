@@ -59,12 +59,20 @@ public class VfsDatasetFiles {
   private final Supplier<IVfsConnectionService> service;
   /** Whether the source's connection exists at all, whoever may use it: for the message only, never to decide access. */
   private final java.util.function.Predicate<RemoteSource> exists;
+  private final Refusals refusals;
+
+  /** Where a refusal decided here is audited; the service audits its own. */
+  @FunctionalInterface
+  public interface Refusals {
+    void refused( String user, String id, String name, String op, String path, VfsConnectionException.Kind kind );
+  }
 
   public VfsDatasetFiles( Supplier<String> currentUser, Supplier<IVfsConnectionService> service,
-                          java.util.function.Predicate<RemoteSource> exists ) {
+                          java.util.function.Predicate<RemoteSource> exists, Refusals refusals ) {
     this.currentUser = currentUser;
     this.service = service;
     this.exists = exists;
+    this.refusals = refusals;
   }
 
   private IVfsConnectionService svc() {
@@ -90,7 +98,7 @@ public class VfsDatasetFiles {
   }
 
   /** The connection of a source, by id when it has one, else by name, as the caller. */
-  private VfsConnectionSummary connection( RemoteSource r ) {
+  private VfsConnectionSummary connection( RemoteSource r, String op ) {
     String caller = currentUser.get();
     IVfsConnectionService s = svc();
     Optional<VfsConnectionSummary> found;
@@ -108,6 +116,8 @@ public class VfsDatasetFiles {
     // The answers datasets always gave (CWBA-367). Telling "deleted" from "not shared" lets a user learn that a name
     // exists; one answer for both is CWBA-422.
     boolean there = exists.test( r );
+    refusals.refused( caller, r.getConnectionId(), r.getConnection(), op, r.getFolder(),
+      there ? VfsConnectionException.Kind.FORBIDDEN : VfsConnectionException.Kind.NOT_FOUND );
     throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", there
       ? "The VFS connection \"" + r.getConnection() + "\" isn't shared with you; an administrator shares it (Administration › VFS connections)"
       : "There is no cloud or file connection named \"" + r.getConnection() + "\" any more; an administrator may have deleted or renamed it",
@@ -115,11 +125,12 @@ public class VfsDatasetFiles {
   }
 
   /** The owner may still read it: else the dataset stops, with a reason an administrator can act on. */
-  private void requireOwner( VfsConnectionSummary c, String owner, String datasetName ) {
+  private void requireOwner( VfsConnectionSummary c, RemoteSource r, String op, String owner, String datasetName ) {
     if ( owner == null || owner.isBlank() || owner.equals( currentUser.get() ) ) {
       return;
     }
     if ( !svc().accessOf( owner, c.id() ).contains( VfsAccess.READ ) ) {
+      refusals.refused( owner, c.id(), c.name(), op, r.getFolder(), VfsConnectionException.Kind.FORBIDDEN );
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "The dataset "
         + ( datasetName == null ? "" : "\"" + datasetName + "\" " ) + "can't be fetched: its owner, " + owner
         + ", may no longer use the VFS connection \"" + c.name() + "\". An administrator can share it with them again, or give the "
@@ -129,6 +140,13 @@ public class VfsDatasetFiles {
 
   private static String actor( String owner, String caller ) {
     return owner != null && !owner.isBlank() ? owner : caller;
+  }
+
+  private void requireSafeFolder( VfsConnectionSummary c, RemoteSource r, String op, String user ) {
+    if ( CloudPaths.problem( r.getFolder() ) != null ) {
+      refusals.refused( user, c.id(), c.name(), op, r.getFolder(), VfsConnectionException.Kind.INVALID_PATH );
+    }
+    requireSafeFolder( r.getFolder() );
   }
 
   static void requireSafeFolder( String folder ) {
@@ -156,9 +174,9 @@ public class VfsDatasetFiles {
 
   /** The files under the folder matching the pattern, newest first, as the owner when there is one. */
   public List<RemoteFiles.Found> list( RemoteSource r, String owner, String datasetName ) {
-    VfsConnectionSummary c = connection( r );
-    requireOwner( c, owner, datasetName );
-    requireSafeFolder( r.getFolder() );
+    VfsConnectionSummary c = connection( r, "list" );
+    requireOwner( c, r, "list", owner, datasetName );
+    requireSafeFolder( c, r, "list", actor( owner, currentUser.get() ) );
     Pattern p = RemoteFiles.glob( r.getPattern() );
     String folder = r.getFolder() == null ? "" : CloudPaths.clean( r.getFolder() );
     String who = actor( owner, currentUser.get() );
@@ -183,8 +201,8 @@ public class VfsDatasetFiles {
 
   /** The subfolders of a folder, by name, as the caller (browsing). */
   public List<String> folders( RemoteSource r ) {
-    VfsConnectionSummary c = connection( r );
-    requireSafeFolder( r.getFolder() );
+    VfsConnectionSummary c = connection( r, "list" );
+    requireSafeFolder( c, r, "list", currentUser.get() );
     String folder = r.getFolder() == null ? "" : CloudPaths.clean( r.getFolder() );
     try {
       List<String> out = new ArrayList<>();
@@ -203,9 +221,9 @@ public class VfsDatasetFiles {
 
   /** A file of the folder, as the owner when there is one. The caller closes it. */
   public InputStream open( RemoteSource r, String file, String owner, String datasetName ) throws IOException {
-    VfsConnectionSummary c = connection( r );
-    requireOwner( c, owner, datasetName );
-    requireSafeFolder( r.getFolder() );
+    VfsConnectionSummary c = connection( r, "read" );
+    requireOwner( c, r, "read", owner, datasetName );
+    requireSafeFolder( c, r, "read", actor( owner, currentUser.get() ) );
     String nameProblem = CloudPaths.nameProblem( file );
     if ( nameProblem != null ) {
       throw new IOException( "The file name " + nameProblem );

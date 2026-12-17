@@ -216,7 +216,7 @@ public class CloudConnectionsService {
   public List<String> outputFolders( String id, String folder, String owner ) {
     String who = ownerFor( owner );
     String f = folder == null ? "" : folder;
-    OutputCheck check = checkOutput( id, f, who );
+    OutputCheck check = checkOutputAudited( id, f, who, "output-folders" );
     if ( check != OutputCheck.OK ) {
       Code code = check == OutputCheck.BAD_PATH ? Code.INVALID_REQUEST : check == OutputCheck.NO_CONNECTION ? Code.NOT_FOUND : Code.FORBIDDEN;
       throw new DatasetApiException( code, check == OutputCheck.BAD_PATH ? "folder" : "id", outputMessage( check, id, who ), null, null );
@@ -243,6 +243,16 @@ public class CloudConnectionsService {
   /** Whether {@code user} may write output under {@code folder} of connection {@code id}, their roles read now. */
   public OutputCheck checkOutput( String id, String folder, String user ) {
     return OutputCheck.valueOf( vfs.checkOutput( user, id, folder ).name() );
+  }
+
+  /** {@link #checkOutput}, for a use that ends when it is refused: the refusal writes its audit line here. */
+  public OutputCheck checkOutputAudited( String id, String folder, String user, String op ) {
+    OutputCheck check = checkOutput( id, folder, user );
+    if ( check != OutputCheck.OK ) {
+      vfs.refused( user, id, null, op, folder, check == OutputCheck.BAD_PATH ? VfsConnectionException.Kind.INVALID_PATH
+        : check == OutputCheck.NO_CONNECTION ? VfsConnectionException.Kind.NOT_FOUND : VfsConnectionException.Kind.FORBIDDEN );
+    }
+    return check;
   }
 
   /** A check's reason in words, for the run's history and the schedule dialog. */

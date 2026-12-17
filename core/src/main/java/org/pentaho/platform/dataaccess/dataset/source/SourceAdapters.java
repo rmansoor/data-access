@@ -317,7 +317,7 @@ public final class SourceAdapters {
     if ( vfsService == null ) {
       vfsService = new org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl( vfsStore, cloudSecrets, rolesOf,
         org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(),
-        type -> vfsProviders().stream().filter( p -> p.type().equals( type ) ).findFirst() );
+        type -> vfsProviders().stream().filter( p -> p.type().equals( type ) ).findFirst(), vfsAudit );
     }
     return vfsService;
   }
@@ -336,6 +336,15 @@ public final class SourceAdapters {
     this.cloudSecrets = secrets;
     this.vfsProviders = providers;
     this.rolesOf = rolesOf;
+    this.vfsService = null;
+    return this;
+  }
+
+  private java.util.function.Consumer<String> vfsAudit = org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl.AUDIT_LINES;
+
+  /** Where the VFS connections' audit lines go, for tests; set before the service is used. */
+  public SourceAdapters withVfsAudit( java.util.function.Consumer<String> audit ) {
+    this.vfsAudit = audit;
     this.vfsService = null;
     return this;
   }

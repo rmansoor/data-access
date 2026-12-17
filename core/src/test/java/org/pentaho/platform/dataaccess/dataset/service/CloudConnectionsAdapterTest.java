@@ -76,6 +76,7 @@ public class CloudConnectionsAdapterTest {
   private final AtomicReference<String> user = new AtomicReference<>( "admin" );
   private final Map<String, List<String>> roles = new HashMap<>();
   private final DatasetJson json = new DatasetJson();
+  private final List<String> audit = new java.util.ArrayList<>();
   private final InMemoryDatasetStore datasets = new InMemoryDatasetStore();
 
   /** PDI's own connections: one, "etl", that datasets haven't been allowed. */
@@ -121,6 +122,7 @@ public class CloudConnectionsAdapterTest {
     SourceAdapters sources = new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections )
       .withPublisher( new InMemoryModelPublisher() ).withRemote( new Pdi() ).withFileAccess( new FileConnectionAccess.InMemory() )
       .withVfs( stored, new CloudSecrets( () -> key ), () -> List.<VfsProvider>of( memory ), u -> roles.getOrDefault( u, List.of() ) )
+      .withVfsAudit( audit::add )
       .withPrincipals( () -> List.of( "Administrator", "Business Analyst", "Power User", "Report Author" ), () -> List.of( "suzy", "tiffany", "pat" ) );
     service = new DatasetService( datasets, new DatasetPermissions() {
       @Override
@@ -237,6 +239,68 @@ public class CloudConnectionsAdapterTest {
       assertEquals( DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
       assertTrue( e.getMessage(), e.getMessage().startsWith( "The folder couldn't be read" ) );
     }
+  }
+
+  /** The one line written since the last call: what was refused, to whom. */
+  private void audited( String op, String by, String name, String path, String kind ) {
+    assertEquals( String.valueOf( audit ), 1, audit.size() );
+    String line = audit.get( 0 );
+    assertTrue( line, line.startsWith( "vfs " + op + " by=\"" + by + "\" id=" ) );
+    assertTrue( line, line.contains( " name=" + name + " path=\"" + path + "\" " ) );
+    assertTrue( line, line.endsWith( "result=refused " + kind ) );
+    audit.clear();
+  }
+
+  @Test
+  public void everyRefusedReadAndScheduleIsAudited() {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "user", "suzy", "READ" ), share( "user", "pat", "READ" ) ) );
+    user.set( "suzy" );
+    String version = service.create( remote( "Sales bucket", "sales" ) ).getVersion();
+    audit.clear();
+
+    // a folder outside the root; a connection that isn't shared; one nobody has
+    refused( () -> service.remoteFiles( "Sales bucket", "../private", null ) );
+    audited( "list", "suzy", "\"Sales bucket\"", "../private", "INVALID_PATH" );
+    refused( () -> service.remoteFolders( "Sales bucket", "../private" ) );
+    audited( "list", "suzy", "\"Sales bucket\"", "../private", "INVALID_PATH" );
+    user.set( "tiffany" );
+    refused( () -> service.remoteFiles( "Sales bucket", "sales", null ) );
+    audited( "list", "tiffany", "\"Sales bucket\"", "sales", "FORBIDDEN" );
+    refused( () -> service.remoteFolders( "Sales bucket", "" ) );
+    audited( "list", "tiffany", "\"Sales bucket\"", "", "FORBIDDEN" );
+    refused( () -> service.remoteFiles( "Nowhere", "sales", null ) );
+    assertEquals( "no such connection: nothing of a connection's was asked for", List.of(), audit );
+
+    // a fetch: the caller may not read it, then its owner may not
+    user.set( "admin" );
+    VfsConnectionAdmin.Request without = new VfsConnectionAdmin.Request();
+    without.shares = List.of( share( "user", "pat", "READ" ) );
+    service.vfsAdmin().update( v.id, without );
+    audit.clear();
+    refused( () -> service.pull( "sales", version, false ) );
+    audited( "list", "suzy", "\"Sales bucket\"", "sales", "FORBIDDEN" );
+    user.set( "suzy" );
+    refused( () -> service.pull( "sales", version, false ) );
+    audited( "list", "suzy", "\"Sales bucket\"", "sales", "FORBIDDEN" );
+    user.set( "admin" );
+
+    // scheduled output, refused by the check before the run or in the schedule dialog
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+    assertEquals( "OUTPUT_NOT_ALLOWED", target.check( v.id, "reports", "pat" ) );
+    audited( "output-check", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
+    assertEquals( "BAD_PATH", target.check( v.id, "../x", "pat" ) );
+    audited( "output-check", "pat", "\"Sales bucket\"", "../x", "INVALID_PATH" );
+    assertEquals( "NO_CONNECTION", target.check( "gone", "reports", "pat" ) );
+    audited( "output-check", "pat", "-", "reports", "NOT_FOUND" );
+    refused( () -> service.cloud().outputFolders( v.id, "reports", "pat" ) );
+    audited( "output-folders", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
+
+    // the connection is deleted: the dataset's next fetch
+    service.vfsAdmin().delete( v.id, true );
+    audit.clear();
+    refused( () -> service.pull( "sales", version, false ) );
+    audited( "list", "admin", "\"Sales bucket\"", "sales", "NOT_FOUND" );
   }
 
   @Test

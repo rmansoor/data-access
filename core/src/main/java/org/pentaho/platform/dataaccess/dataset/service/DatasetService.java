@@ -828,6 +828,11 @@ public class DatasetService {
     r.setConnection( connection );
     r.setFolder( folder );
     decideKind( r );
+    if ( !r.isVfsConnection() && !pdiConnectionNames().contains( connection ) ) {
+      // a VFS connection that isn't shared with the caller: refused below as one datasets may not use
+      sources.vfsConnections().named( connection ).ifPresent( c -> sources.vfsService().refused( currentUser.get(), c.getId(), c.getName(),
+        "list", folder, org.pentaho.platform.api.vfs.VfsConnectionException.Kind.FORBIDDEN ) );
+    }
     return r;
   }
 
@@ -835,7 +840,8 @@ public class DatasetService {
   VfsDatasetFiles vfsFiles() {
     if ( vfsFiles == null ) {
       vfsFiles = new VfsDatasetFiles( currentUser, sources::vfsService, r -> r.getConnectionId() != null && !r.getConnectionId().isBlank()
-        ? sources.vfsConnections().byId( r.getConnectionId() ).isPresent() : sources.vfsConnections().named( r.getConnection() ).isPresent() );
+        ? sources.vfsConnections().byId( r.getConnectionId() ).isPresent() : sources.vfsConnections().named( r.getConnection() ).isPresent(),
+        ( user, id, name, op, path, kind ) -> sources.vfsService().refused( user, id, name, op, path, kind ) );
     }
     return vfsFiles;
   }
