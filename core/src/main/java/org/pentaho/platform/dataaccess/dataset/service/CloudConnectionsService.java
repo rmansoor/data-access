@@ -235,15 +235,12 @@ public class CloudConnectionsService {
 
   /**
    * Whether listing failed only because the folder isn't there yet. The storage library reports a missing bucket or
-   * container as not found too, with its own words; a run can't create those, so they stay a failure (422), as does
-   * a connection deleted since the check. Only the library's words for a missing folder count: "There is no folder …"
-   * (S3, Azure, GCS when the folder has nothing in it) and "There is nothing at …" (the store's own 404).
+   * container as not found too; a run can't create those, so they stay a failure (422), as does a connection deleted
+   * since the check. The service marks both with {@link org.pentaho.platform.dataaccess.vfs.VfsMissing}, from the
+   * library's {@code NotFound.missing()}; the message is never read.
    */
   static boolean isMissingFolder( VfsConnectionException e ) {
-    if ( e.getKind() != VfsConnectionException.Kind.NOT_FOUND || e.getMessage() == null ) {
-      return false;
-    }
-    return e.getMessage().startsWith( "There is no folder " ) || e.getMessage().startsWith( "There is nothing at " );
+    return e.getKind() == VfsConnectionException.Kind.NOT_FOUND && !( e instanceof org.pentaho.platform.dataaccess.vfs.VfsMissing );
   }
 
   /** Whether {@code user} may write output under {@code folder} of connection {@code id}, their roles read now. */

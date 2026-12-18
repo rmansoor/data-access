@@ -201,8 +201,8 @@ public class CloudConnectionsAdapterTest {
       "SCHEDULED_OUTPUT" ) ) );
     user.set( "pat" );
 
-    // the stores' words for a folder that isn't there: the first run creates it, so the dialog can still offer it
-    for ( String missing : List.of( "There is no folder reports/daily.", "There is nothing at reports/daily." ) ) {
+    // a folder that isn't there, whatever the store's words: the first run creates it, so the dialog can still offer it
+    for ( String missing : List.of( "There is no folder reports/daily.", "There is nothing at reports/daily.", "Gone." ) ) {
       memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
       DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
       assertEquals( missing, DatasetApiException.Code.NOT_FOUND, e.getCode() );
@@ -210,13 +210,19 @@ public class CloudConnectionsAdapterTest {
       assertTrue( e.getMessage(), e.getMessage().contains( "reports/daily" ) );
     }
 
-    // a bucket or container that isn't there is not found too, but a run can't create it: still a failure
-    for ( String missing : List.of( "The bucket does not exist.", "The container does not exist." ) ) {
-      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
+    // a bucket or container that isn't there is not found too, but a run can't create it: still a failure, even when
+    // the store's words are those of a missing folder
+    for ( String missing : List.of( "The bucket does not exist.", "The container does not exist.", "There is no folder reports/daily." ) ) {
+      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing,
+        io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
       DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
       assertEquals( missing, DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
       assertEquals( "folder", e.getPath() );
     }
+
+    // a connection deleted since the check isn't a folder to create either
+    assertFalse( CloudConnectionsService.isMissingFolder( new org.pentaho.platform.dataaccess.vfs.VfsMissing(
+      org.pentaho.platform.dataaccess.vfs.VfsMissing.What.CONNECTION, "There is no folder x." ) ) );
 
     // anything else the store reports stays a failure
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
@@ -292,12 +298,15 @@ public class CloudConnectionsAdapterTest {
       assertEquals( List.of(), service.remoteFolders( "Sales bucket", "sales" ) );
       assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().startsWith( "No file in sales" ) );
     }
-    memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist." );
-    for ( Runnable r : List.<Runnable>of( () -> service.remoteFiles( "Sales bucket", "sales", null ),
-      () -> service.remoteFolders( "Sales bucket", "sales" ), () -> service.pull( "sales", version, false ) ) ) {
-      DatasetApiException e = refused( r );
-      assertEquals( DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
-      assertTrue( e.getMessage(), e.getMessage().startsWith( "The folder couldn't be read" ) );
+    // the library marks a missing bucket or container (NotFound.missing() == CONTAINER), whatever its words
+    for ( String words : List.of( "The bucket does not exist.", "There is no folder sales." ) ) {
+      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( words, io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
+      for ( Runnable r : List.<Runnable>of( () -> service.remoteFiles( "Sales bucket", "sales", null ),
+        () -> service.remoteFolders( "Sales bucket", "sales" ), () -> service.pull( "sales", version, false ) ) ) {
+        DatasetApiException e = refused( r );
+        assertEquals( words, DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
+        assertTrue( e.getMessage(), e.getMessage().startsWith( "The folder couldn't be read" ) );
+      }
     }
   }
 
