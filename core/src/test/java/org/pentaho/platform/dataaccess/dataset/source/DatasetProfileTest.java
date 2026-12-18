@@ -173,27 +173,56 @@ public class DatasetProfileTest {
     assertNull( c.getTypeConfidence() );
   }
 
-  @Test
-  public void profilesAHundredThousandRowCsvWithinFiveSeconds() throws Exception {
+  /** A CSV of {@code rows} orders: 8 columns, every NOTE distinct. */
+  private static String orders( int rows ) {
     StringBuilder text = new StringBuilder( "ORDERNUMBER,ORDERDATE,STATUS,QUANTITY,PRICE,CUSTOMER,COUNTRY,NOTE\n" );
     String[] statuses = { "Shipped", "On Hold", "Cancelled", "Resolved" };
-    for ( int i = 0; i < 100_000; i++ ) {
+    for ( int i = 0; i < rows; i++ ) {
       text.append( 10_000 + i ).append( ',' ).append( String.format( "2026-%02d-%02d", 1 + i % 12, 1 + i % 28 ) ).append( ',' )
         .append( statuses[ i % 4 ] ).append( ',' ).append( i % 97 ).append( ',' ).append( 10 + ( i % 500 ) / 7.0 ).append( ',' )
         .append( "Customer " ).append( i % 3000 ).append( ',' ).append( i % 2 == 0 ? "USA" : "France" ).append( ",note " ).append( i )
         .append( '\n' );
     }
-    Source source = file( "big.csv", text.toString() );
+    return text.toString();
+  }
+
+  private long nanosToProfile( Source source, int rows ) throws Exception {
     long start = System.nanoTime();
-    DatasetProfile p = csv.profile( source, 100_000, null );
-    long ms = ( System.nanoTime() - start ) / 1_000_000;
+    assertEquals( rows, csv.profile( source, rows, null ).getRows() );
+    return System.nanoTime() - start;
+  }
+
+  /**
+   * Profiling grows with the file, not faster. Measured against a file a tenth of the size in the same run, so a slow
+   * or busy machine slows both alike: each is timed several times, alternately, and its fastest time counts. Ten times
+   * the rows takes about ten times as long; a cost that grew with the square of the rows would take a hundred times.
+   */
+  @Test
+  public void profilingAHundredThousandRowsTakesAboutTenTimesAsLongAsTenThousand() throws Exception {
+    Source small = file( "small.csv", orders( 10_000 ) );
+    Source big = file( "big.csv", orders( 100_000 ) );
+    nanosToProfile( small, 10_000 );                    // warm up: the first run also compiles the code
+    long fastestSmall = Long.MAX_VALUE;
+    long fastestBig = Long.MAX_VALUE;
+    for ( int i = 0; i < 3; i++ ) {
+      fastestSmall = Math.min( fastestSmall, nanosToProfile( small, 10_000 ) );
+      fastestBig = Math.min( fastestBig, nanosToProfile( big, 100_000 ) );
+      fastestSmall = Math.min( fastestSmall, nanosToProfile( small, 10_000 ) );
+    }
+    double ratio = (double) fastestBig / fastestSmall;
+    System.out.printf( "Profiled 10,000 rows in %d ms and 100,000 in %d ms (x%.1f)%n", fastestSmall / 1_000_000, fastestBig / 1_000_000,
+      ratio );
+    assertTrue( "100,000 rows took " + String.format( "%.1f", ratio ) + " times as long as 10,000", ratio < 30 );
+  }
+
+  @Test
+  public void aHundredThousandRowProfileCountsDistinctValuesOnlyUpToItsLimit() throws Exception {
+    DatasetProfile p = csv.profile( file( "big.csv", orders( 100_000 ) ), 100_000, null );
     assertEquals( 100_000, p.getRows() );
-    assertTrue( "took " + ms + " ms", ms < 5_000 );
     assertEquals( 1.0, column( p, "ORDERDATE" ).getTypeConfidence(), 0 );
     // More distinct values than are counted: a lower bound.
     assertEquals( Boolean.TRUE, column( p, "NOTE" ).getDistinctAtLeast() );
     assertEquals( ColumnProfiler.MAX_DISTINCT, column( p, "NOTE" ).getDistinct() );
     assertEquals( Boolean.TRUE, column( p, "PRICE" ).getHistogram().getApproximate() );
-    System.out.println( "Profiled 100,000 rows x 8 columns in " + ms + " ms" );
   }
 }
