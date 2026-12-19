@@ -22,6 +22,8 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.ArgumentMatcher;
+import org.mockito.InOrder;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.LogicalModel;
@@ -36,10 +38,12 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileSid;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.IDataAccessPermissionHandler;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IAclAwareMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianSchema;
 import org.pentaho.platform.plugin.services.importer.IPlatformImporter;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
@@ -72,6 +76,9 @@ import static org.mockito.Mockito.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 public class AnalysisServiceTest {
@@ -181,6 +188,57 @@ public class AnalysisServiceTest {
     }
     verify( importer, never() ).importFile( any() );
     verify( catalogService, never() ).removeCatalog( anyString(), any( IPentahoSession.class ) );
+  }
+
+  @Test
+  public void aRenameOntoATakenNameThatIsRefusedKeepsTheEarlierCatalog() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      // the new name is taken: nothing is carried over, and the platform's addCatalog decides
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "old", "sales" ) ).thenReturn( null );
+      doThrow( new PlatformImportException( "refused" ) ).when( importer ).importFile( any() );
+      try {
+        putMondrianSchemaRenamedFrom( "old", "overwrite=true;retainInlineAnnotations=true" );
+        fail();
+      } catch ( PlatformImportException e ) {
+        // expected
+      }
+      verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
+      verify( catalogService, never() ).removeCatalog( any(), any() );
+    }
+  }
+
+  @Test
+  public void aRenameRemovesTheEarlierCatalogOnlyAfterTheImport() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "old", "sales" ) ).thenReturn( null );
+      putMondrianSchemaRenamedFrom( "old", "overwrite=true;retainInlineAnnotations=true" );
+      InOrder order = inOrder( importer, catalogService );
+      order.verify( importer ).importFile( any() );
+      order.verify( catalogService ).removeCatalog( eq( "old" ), any() );
+    }
+  }
+
+  @Test
+  public void aRenameThatMayNotChangeTheEarlierCatalogImportsNothing() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "old", "sales" ) )
+        .thenThrow( new MondrianCatalogServiceException( "no", MondrianCatalogServiceException.Reason.ACCESS_DENIED ) );
+      try {
+        putMondrianSchemaRenamedFrom( "old", "overwrite=true;retainInlineAnnotations=true" );
+        fail();
+      } catch ( MondrianCatalogServiceException e ) {
+        // expected
+      }
+      verify( importer, never() ).importFile( any() );
+      verify( catalogService, never() ).removeCatalog( any(), any() );
+    }
+  }
+
+  private void putMondrianSchemaRenamedFrom( String earlier, String parameters ) throws Exception {
+    policyAccess();
+    FormDataContentDisposition info = mock( FormDataContentDisposition.class );
+    when( info.getFileName() ).thenReturn( "stubFileName" );
+    analysisService.putMondrianSchema( getSchemaAsStream(), info, "sample", earlier, "sample", true, false, parameters, acl );
   }
 
   private ArgumentMatcher<IPlatformImportBundle> matchBundle( final boolean overwrite, final RepositoryFileAclDto acl ) {

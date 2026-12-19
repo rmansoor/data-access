@@ -78,15 +78,29 @@ public final class CatalogReplacement {
    */
   public static RepositoryFileAcl settingsForNewName( String earlier, String name ) throws Exception {
     IUnifiedRepository files = PentahoSystem.get( IUnifiedRepository.class );
+    return settingsForNewName( earlier, name, files, new JcrAclNodeHelper( files ),
+      read -> SecurityHelper.getInstance().runAsSystem( read::get ) );
+  }
+
+  /** Reads as the system what the caller may not read: whether the new name is taken, and the earlier settings. */
+  interface AsSystem {
+    RepositoryFileAcl run( java.util.function.Supplier<RepositoryFileAcl> read ) throws Exception;
+  }
+
+  /**
+   * As {@link #settingsForNewName(String, String)}. When the new name is taken, nothing is carried over: the import
+   * then replaces that catalog, which needs the right to change it (the platform's addCatalog checks that) and an
+   * explicit overwrite.
+   */
+  static RepositoryFileAcl settingsForNewName( String earlier, String name, IUnifiedRepository files,
+                                               IAclNodeHelper settings, AsSystem asSystem ) throws Exception {
     RepositoryFile folder = files.getFile( FOLDER + earlier );
     if ( folder == null ) {
       return null;
     }
-    IAclNodeHelper settings = new JcrAclNodeHelper( files );
     require( RepositoryFilePermission.WRITE, earlier, folder, settings );
     require( RepositoryFilePermission.DELETE, earlier, folder, settings ); // it is removed afterwards
-    return SecurityHelper.getInstance().runAsSystem(
-      () -> files.getFile( FOLDER + name ) != null ? null : settingsOf( folder, files ) );
+    return asSystem.run( () -> files.getFile( FOLDER + name ) != null ? null : settingsOf( folder, files ) );
   }
 
   /** A file's settings as stored, or null when it has none. The platform's own lookup answers null on an error too. */

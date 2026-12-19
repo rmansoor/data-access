@@ -19,11 +19,13 @@ import org.pentaho.platform.api.repository2.unified.IAclNodeHelper;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
+import org.pentaho.platform.api.repository2.unified.RepositoryFilePermission;
 import org.pentaho.platform.api.repository2.unified.data.node.DataNode;
 import org.pentaho.platform.api.repository2.unified.data.node.NodeRepositoryFileData;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 
 import java.util.Arrays;
+import java.util.EnumSet;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -93,5 +95,43 @@ public class CatalogReplacementTest {
     RepositoryFileAcl acl = new RepositoryFileAcl.Builder( "ann" ).build();
     when( files.getAcl( "n" ) ).thenReturn( acl );
     assertEquals( acl, CatalogReplacement.settingsOf( folder, files ) );
+  }
+
+  private static final CatalogReplacement.AsSystem DIRECT = read -> read.get();
+
+  private RepositoryFileAcl salesSettings() {
+    DataNode marked = new DataNode( "acl node" );
+    marked.setProperty( "IS_ACL_NODE", true );
+    when( files.getReferrers( "folder" ) ).thenReturn( Arrays.asList( file( "n", "n" ) ) );
+    when( files.getDataForRead( "n", NodeRepositoryFileData.class ) ).thenReturn( new NodeRepositoryFileData( marked ) );
+    RepositoryFileAcl acl = new RepositoryFileAcl.Builder( "ann" ).build();
+    when( files.getAcl( "n" ) ).thenReturn( acl );
+    return acl;
+  }
+
+  @Test
+  public void aNewNameTakesTheEarlierSettings() throws Exception {
+    when( helper.canAccess( eq( folder ), any() ) ).thenReturn( true );
+    RepositoryFileAcl acl = salesSettings();
+    assertEquals( acl, CatalogReplacement.settingsForNewName( "sales", "revenue", files, helper, DIRECT ) );
+  }
+
+  @Test
+  public void aTakenNameGetsNothingCarriedOver() throws Exception {
+    when( helper.canAccess( eq( folder ), any() ) ).thenReturn( true );
+    salesSettings();
+    when( files.getFile( "/etc/mondrian/revenue" ) ).thenReturn( file( "other", "revenue" ) );
+    assertNull( CatalogReplacement.settingsForNewName( "sales", "revenue", files, helper, DIRECT ) );
+  }
+
+  @Test
+  public void renamingNeedsTheRightToChangeAndToDeleteTheEarlierOne() throws Exception {
+    salesSettings();
+    for ( RepositoryFilePermission missing : new RepositoryFilePermission[] { RepositoryFilePermission.WRITE, RepositoryFilePermission.DELETE } ) {
+      when( helper.canAccess( eq( folder ), any() ) ).thenAnswer( a -> !( (EnumSet<?>) a.getArgument( 1 ) ).contains( missing ) );
+      MondrianCatalogServiceException e = assertThrows( MondrianCatalogServiceException.class,
+        () -> CatalogReplacement.settingsForNewName( "sales", "revenue", files, helper, DIRECT ) );
+      assertEquals( MondrianCatalogServiceException.Reason.ACCESS_DENIED, e.getReason() );
+    }
   }
 }
