@@ -131,13 +131,13 @@ public class AnalysisServiceTest {
   }
 
   @Test
-  public void testImportingSchemaRemovesExistingAnnotationsByDefault() throws Exception {
+  public void testImportingSchemaReplacesTheCatalogInPlace() throws Exception {
     MondrianCatalog otherCatalog = new MondrianCatalog( "other", "", "", null );
     MondrianCatalog salesCatalog = new MondrianCatalog( "sales", "", "", null );
     when( catalogService.getCatalog( eq( "sales" ), Mockito.<IPentahoSession>any() ) ).thenReturn( salesCatalog );
     putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true" );
     verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
-    verify( catalogService ).removeCatalog( eq( "sales" ), Mockito.<IPentahoSession>any() );
+    verify( catalogService, never() ).removeCatalog( any(), any() );
   }
 
   @Test

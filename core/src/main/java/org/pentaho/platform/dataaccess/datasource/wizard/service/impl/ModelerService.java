@@ -26,6 +26,7 @@ import org.pentaho.agilebi.modeler.IModelerSource;
 import org.pentaho.agilebi.modeler.ModelerMessagesHolder;
 import org.pentaho.agilebi.modeler.ModelerPerspective;
 import org.pentaho.agilebi.modeler.ModelerWorkspace;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.dataaccess.datasource.modeler.ServerModelerWorkspaceHelper;
 import org.pentaho.platform.dataaccess.datasource.modeler.IModelerService;
 import org.pentaho.agilebi.modeler.util.SpoonModelerMessages;
@@ -223,7 +224,7 @@ public class ModelerService extends PentahoBase implements IModelerService {
               String mondrianSchema = exporter.createMondrianModelXML();
               IPentahoSession session = PentahoSessionHolder.getSession();
               if ( session != null ) {
-                // first remove the existing schema, including any
+                // the new schema replaces the existing one, without any
                 // model annotations which may have been previously applied
                 IMondrianCatalogService mondrianCatalogService =
                     PentahoSystem.get( IMondrianCatalogService.class, "IMondrianCatalogService", session ); //$NON-NLS-1$
@@ -231,9 +232,8 @@ public class ModelerService extends PentahoBase implements IModelerService {
                 // try to get the current catalog
                 MondrianCatalog currentCatalog = mondrianCatalogService.getCatalog( catName, session );
 
-                // if current catalog exists, remove it
                 if ( currentCatalog != null ) {
-                  mondrianCatalogService.removeCatalog( catName, session );
+                  CatalogReplacement.prepare( catName );
                 }
 
                 session.setAttribute( "MONDRIAN_SCHEMA_XML_CONTENT", mondrianSchema );
