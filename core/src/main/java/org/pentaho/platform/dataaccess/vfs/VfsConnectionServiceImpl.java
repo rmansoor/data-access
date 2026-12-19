@@ -440,6 +440,9 @@ public final class VfsConnectionServiceImpl implements IVfsConnectionService {
 
   static VfsConnectionException map( VfsException e, Scrubber scrubber ) {
     String message = scrubber.scrub( e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage() );
+    if ( e instanceof VfsException.NotFound n && n.missing() == VfsException.NotFound.Missing.CONTAINER ) {
+      return new VfsMissing( VfsMissing.What.CONTAINER, message );
+    }
     Kind kind;
     if ( e instanceof VfsException.NotFound ) {
       kind = Kind.NOT_FOUND;
