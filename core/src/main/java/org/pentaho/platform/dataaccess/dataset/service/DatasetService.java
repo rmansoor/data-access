@@ -869,10 +869,14 @@ public class DatasetService {
     VfsDatasetFiles.requireSafeFolder( folder );
     org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = org.pentaho.platform.dataaccess.dataset.source
       .FileConnectionAccess.find( sources.fileAccess().get(), connection )
-      .orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", pdiConnectionNames().contains( connection )
-        ? "Datasets may not use the file connection \"" + connection + "\": an administrator chooses which ones they may (Settings, file connections)"
-        : "There is no cloud or file connection named \"" + connection + "\" any more; an administrator may have deleted or renamed it",
-        null, null ) );
+      .orElseThrow( () -> {
+        // the same answer as for a VFS connection that isn't shared (CWBA-422): a name nobody may use names nothing
+        LOG.info( "The file connection \"" + org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forLog( connection ) + "\" was refused for "
+          + currentUser.get() + ": " + ( pdiConnectionNames().contains( connection ) ? "datasets aren't allowed to use this PDI connection"
+          : "there is no such connection" ) );
+        return new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", org.pentaho.platform.dataaccess.vfs.ConnectionRefusal
+          .named( connection ), null, null );
+      } );
     if ( !org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.within( a.getRoot(), folder ) ) {
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.folder", "Datasets may read only "
         + ( a.getRoot() == null || a.getRoot().isBlank() ? "folders of" : "folders under " + a.getRoot() + " in" ) + " \"" + connection
