@@ -847,4 +847,27 @@ public class CloudConnectionsAdapterTest {
     // and a dataset made now on "Alpha" is on the second connection
     assertEquals( beta.id, remoteOf( dataset( "new-alpha", "Alpha" ) ).getConnectionId() );
   }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-515: the connection's root, an empty folder
+
+  @Test
+  public void filesAtTheConnectionsRootAreListedPreviewedLoadedAndReloaded() throws Exception {
+    drop( "data/exports/sales-root.csv", "region,amount\nRoot,7\nTop,8\n", "2026-12-04T06:00:00Z" );
+    service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    DatasetDefinition d = remote( "Sales bucket", "" );
+    assertEquals( List.of(), new org.pentaho.platform.dataaccess.dataset.DatasetValidator().validate( d ) );
+    StoredDataset s = service.create( d );
+    assertEquals( "only the root's files, not those of its folders", List.of( "sales-root.csv" ),
+      service.remoteFiles( "Sales bucket", "", "sales-*.csv" ).stream().map( f -> f.name ).collect( java.util.stream.Collectors.toList() ) );
+
+    DatasetService.Pulled p = service.pull( "sales", s.getVersion(), false );
+    assertEquals( "sales-root.csv", p.file.getName() );
+    assertEquals( 2, service.sample( "sales", 10, null ).getRows().size() );
+    service.stage( "sales", p.dataset.getVersion() );
+    DatasetRefresh r = service.reload( "sales", DatasetRefresh.Trigger.SCHEDULE );
+    assertEquals( r.getError(), DatasetRefresh.State.SUCCEEDED, r.getState() );
+    assertEquals( Long.valueOf( 2 ), r.getRows() );
+  }
 }

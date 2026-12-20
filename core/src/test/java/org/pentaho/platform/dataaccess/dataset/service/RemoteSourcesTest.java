@@ -89,6 +89,9 @@ public class RemoteSourcesTest {
       if ( !"lake".equals( connection ) && !"finance".equals( connection ) ) {
         throw new IOException( "No connection " + connection );
       }
+      if ( folder == null ) {
+        throw new IOException( "PDI's files can't read a null folder" ); // as RemoteFiles.Pdi did before CWBA-515
+      }
       java.util.regex.Pattern p = RemoteFiles.glob( pattern );
       try ( Stream<Path> s = Files.list( lake.resolve( folder ) ) ) {
         List<Found> out = new ArrayList<>();
@@ -104,6 +107,9 @@ public class RemoteSourcesTest {
 
     @Override
     public InputStream open( String connection, String folder, String name ) throws IOException {
+      if ( folder == null ) {
+        throw new IOException( "PDI's files can't read a null folder" );
+      }
       return Files.newInputStream( lake.resolve( folder ).resolve( name ) );
     }
 
@@ -382,5 +388,55 @@ public class RemoteSourcesTest {
 
   private static List<String> paths( List<org.pentaho.platform.dataaccess.dataset.DatasetProblem> problems ) {
     return problems.stream().map( org.pentaho.platform.dataaccess.dataset.DatasetProblem::getPath ).collect( Collectors.toList() );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-515: the connection's root, an empty folder
+
+  @Test
+  public void anEmptyOrMissingFolderReadsTheConnectionsRoot() throws Exception {
+    Path f = lake.resolve( "orders-root.csv" );
+    Files.writeString( f, "region,amount\nRoot,1\nTop,2\nEdge,3\n" );
+    Files.setLastModifiedTime( f, FileTime.from( Instant.parse( "2026-12-04T06:00:00Z" ) ) );
+    for ( String folder : java.util.Arrays.asList( "\"\"", null ) ) {
+      String remote = "{\"connection\":\"lake\"," + ( folder == null ? "" : "\"folder\":" + folder + "," ) + "\"pattern\":\"orders-*.csv\"}";
+      DatasetDefinition d = remote( remote, "CSV", null );
+      String id = folder == null ? "orders-missing" : "orders-empty";
+      d.setId( id );
+      assertEquals( folder, List.of(), new DatasetValidator().validate( d ) );
+      StoredDataset s = service.create( d );
+      assertEquals( folder, 1, service.remoteFiles( "lake", folder == null ? null : "", "orders-*.csv" ).size() );
+      DatasetService.Pulled p = service.pull( id, s.getVersion(), false );
+      assertEquals( folder, "orders-root.csv", p.file.getName() );
+      assertEquals( folder, 3, service.sample( id, 10, null ).getRows().size() );
+      s = service.stage( id, p.dataset.getVersion() ).getDataset();
+      assertEquals( folder, 3, stagedRows( s ) );
+      DatasetRefresh r = service.reload( id, DatasetRefresh.Trigger.SCHEDULE );
+      assertEquals( folder, DatasetRefresh.State.SUCCEEDED, r.getState() );
+    }
+  }
+
+  @Test
+  public void aFolderOfOnlySpacesIsRefusedAndTheRootStaysOutsideAnAllowedFolder() {
+    assertTrue( paths( new DatasetValidator().validate( remote( "{\"connection\":\"lake\",\"folder\":\"  \"}", "CSV", null ) ) )
+      .contains( "source.file.remote.folder" ) );
+    access.set( List.of( new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed( "lake", "sales" ) ) );
+    try {
+      service.remoteFiles( "lake", "", null );
+      fail( "listed the root outside the allowed folder sales" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  @Test
+  public void noFileAtTheRootSaysSo() throws Exception {
+    StoredDataset s = service.create( remote( "{\"connection\":\"lake\",\"folder\":\"\",\"pattern\":\"none-*.csv\"}", "CSV", null ) );
+    try {
+      service.pull( "orders", s.getVersion(), false );
+      fail( "pulled nothing" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( "No file in the connection's root matches none-*.csv", e.getMessage() );
+    }
   }
 }
