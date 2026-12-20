@@ -21,8 +21,6 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
 import org.pentaho.platform.dataaccess.dataset.source.CsvSourceAdapter;
 import org.pentaho.platform.dataaccess.dataset.source.SourceColumn;
 import org.pentaho.platform.dataaccess.dataset.source.SourceLimits;
-import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
-import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ColumnInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.CsvParseException;
 
@@ -34,7 +32,6 @@ import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 /**
  * The datasets CSV adapter understands the wizard's own test files as the wizard does (CWBA-62):
@@ -63,13 +60,9 @@ public class CsvSourceAdapterParityTest {
           wizard = new CsvUtils().generateFields( "parity", file.getAbsolutePath(), file.getName(), 100, ",", "\"",
             header, false, true, "UTF-8" ).getColumns();
         } catch ( CsvParseException e ) {
-          // A file the wizard can't read must not be read differently by the adapter.
-          try {
-            adapter( file.toPath() ).schema( source( file.getName(), header == 1 ) );
-            fail( name + ": the wizard can't read it, but the adapter did" );
-          } catch ( DatasetApiException expected ) {
-            assertEquals( Code.SOURCE_FAILED, expected.getCode() );
-          }
+          // The wizard can't read a file whose lines end in CR alone, or in different ways; the adapter can (CWBA-516).
+          assertEquals( "src/test/resources/test1.csv", name );
+          assertEquals( name, 8, adapter( file.toPath() ).schema( source( file.getName(), header == 1 ) ).size() );
           refused.add( name );
           continue;
         }

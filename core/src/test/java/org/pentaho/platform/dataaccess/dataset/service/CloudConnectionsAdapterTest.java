@@ -847,4 +847,31 @@ public class CloudConnectionsAdapterTest {
     // and a dataset made now on "Alpha" is on the second connection
     assertEquals( beta.id, remoteOf( dataset( "new-alpha", "Alpha" ) ).getConnectionId() );
   }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-516: a CSV from a VFS connection previews and loads as an upload does
+
+  @Test
+  public void aCsvWithQuotedLineBreaksFromAVfsConnectionPreviewsAndLoads() throws Exception {
+    StringBuilder csv = new StringBuilder( "Index,Customer ID,Company Name,Address\r\n" );
+    for ( int i = 1; i <= 1000; i++ ) {
+      csv.append( i ).append( ",c" ).append( i ).append( ",\"Firm " ).append( i ).append( ", Ltd\",\"Street " ).append( i )
+        .append( "\nTown\"\r\n" );
+    }
+    drop( "data/exports/demo/enterprise-customers-1000.csv", csv.toString(), "2026-12-18T23:47:00Z" );
+    service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    DatasetDefinition d = json.read( "{\"schemaVersion\":1,\"id\":\"customers\",\"name\":\"Customers\",\"source\":{\"type\":\"FILE\","
+      + "\"file\":{\"format\":\"CSV\",\"headerRow\":true,\"remote\":{\"connection\":\"Sales bucket\",\"folder\":\"demo\","
+      + "\"pattern\":\"enterprise-customers-1000.*\"}}},\"columns\":[{\"name\":\"Index\",\"sourceName\":\"Index\","
+      + "\"type\":\"INTEGER\"}]}" );
+    StoredDataset s = service.create( d );
+    DatasetService.Pulled p = service.pull( "customers", s.getVersion(), false );
+    assertEquals( "enterprise-customers-1000.csv", p.file.getName() );
+
+    org.pentaho.platform.dataaccess.dataset.source.Sample sample = service.sample( "customers", 100, null );
+    assertEquals( 100, sample.getRows().size() );
+    assertEquals( "Street 1\nTown", sample.getRows().get( 0 ).get( 3 ) );
+    assertEquals( 1000L, service.stage( "customers", p.dataset.getVersion() ).getTable().getRows() );
+  }
 }
