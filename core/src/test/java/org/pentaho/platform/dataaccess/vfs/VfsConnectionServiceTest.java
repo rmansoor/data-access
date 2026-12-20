@@ -97,16 +97,17 @@ public class VfsConnectionServiceTest {
     return c;
   }
 
-  private static void refused( Kind kind, Callable call ) {
+  private static VfsConnectionException refused( Kind kind, Callable call ) {
     try {
       call.run();
     } catch ( VfsConnectionException e ) {
       assertEquals( e.getMessage(), kind, e.getKind() );
-      return;
+      return e;
     } catch ( Exception e ) {
       throw new AssertionError( "expected " + kind + " but got " + e, e );
     }
     fail( "expected " + kind );
+    return null;
   }
 
   private interface Callable {
@@ -250,7 +251,9 @@ public class VfsConnectionServiceTest {
   @Test
   public void aDeletedConnectionIsNotFound() throws Exception {
     store.set( List.of() );
-    refused( Kind.NOT_FOUND, () -> service.list( "suzy", "c1", "", null, 0, null ) );
+    // the same as one that isn't shared (CWBA-422); the audit line says which
+    VfsConnectionException gone = refused( Kind.FORBIDDEN, () -> service.list( "suzy", "c1", "", null, 0, null ) );
+    assertEquals( ConnectionRefusal.byId(), gone.getMessage() );
     assertEquals( Optional.empty(), service.find( "suzy", "Sales" ) );
   }
 
@@ -404,14 +407,14 @@ public class VfsConnectionServiceTest {
     service.writeOutput( "olga", "c1", "reports/r.pdf", bytes( "x" ), 1, null, true, "Nightly sales" );
     refused( Kind.FORBIDDEN, () -> service.delete( "suzy", "c1", "sales/q1.csv" ) );
     refused( Kind.INVALID_PATH, () -> service.read( "suzy", "c1", "../x" ).close() );
-    refused( Kind.NOT_FOUND, () -> service.read( "suzy", "gone", "x" ).close() );
+    refused( Kind.FORBIDDEN, () -> service.read( "suzy", "gone", "x" ).close() );
     assertEquals( audit.toString(), 6, audit.size() );
     assertEquals( "vfs list by=\"suzy\" id=\"c1\" name=\"Sales\" path=\"sales\" result=ok", audit.get( 0 ) );
     assertEquals( "vfs write by=\"tiffany\" id=\"c1\" name=\"Sales\" path=\"sales/new.csv\" result=ok", audit.get( 1 ) );
     assertEquals( "vfs output-write-overwrite by=\"olga\" id=\"c1\" name=\"Sales\" path=\"reports/r.pdf\" schedule=\"Nightly sales\" result=ok", audit.get( 2 ) );
     assertEquals( "vfs delete by=\"suzy\" id=\"c1\" name=\"Sales\" path=\"sales/q1.csv\" result=refused FORBIDDEN", audit.get( 3 ) );
     assertEquals( "vfs read by=\"suzy\" id=\"c1\" name=\"Sales\" path=\"../x\" result=refused INVALID_PATH", audit.get( 4 ) );
-    assertEquals( "vfs read by=\"suzy\" id=\"gone\" name=- path=\"x\" result=refused NOT_FOUND", audit.get( 5 ) );
+    assertEquals( "vfs read by=\"suzy\" id=\"gone\" name=- path=\"x\" reason=no-such-connection result=refused FORBIDDEN", audit.get( 5 ) );
   }
 
   @Test
@@ -441,10 +444,13 @@ public class VfsConnectionServiceTest {
   }
 
   @Test
-  public void aDeletedConnectionIsMarkedByType() {
+  public void aDeletedConnectionIsRefusedLikeAnUnsharedOneNotMarkedAsMissing() {
+    // CWBA-422 after CWBA-377: a deleted id gets the one refusal (FORBIDDEN), so it is no VfsMissing; only a missing
+    // bucket or container is marked
     VfsConnectionException e = org.junit.Assert.assertThrows( VfsConnectionException.class,
       () -> service.list( "admin", "no-such-id", "", null, 10, null ) );
-    assertEquals( VfsConnectionException.Kind.NOT_FOUND, e.getKind() );
-    assertEquals( VfsMissing.What.CONNECTION, ( (VfsMissing) e ).what() );
+    assertEquals( VfsConnectionException.Kind.FORBIDDEN, e.getKind() );
+    assertEquals( ConnectionRefusal.byId(), e.getMessage() );
+    assertFalse( e instanceof VfsMissing );
   }
 }
