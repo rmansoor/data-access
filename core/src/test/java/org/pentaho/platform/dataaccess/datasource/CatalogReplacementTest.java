@@ -71,6 +71,19 @@ public class CatalogReplacementTest {
     MondrianCatalogServiceException e =
       assertThrows( MondrianCatalogServiceException.class, () -> CatalogReplacement.prepare( "sales", files, helper ) );
     assertEquals( MondrianCatalogServiceException.Reason.ACCESS_DENIED, e.getReason() );
+    assertEquals( "You may replace the analysis model sales only with permission to change and delete it.",
+      e.getMessage() );
+    verify( files, never() ).deleteFile( any(), anyBoolean(), any() );
+  }
+
+  // the annotations stay when the import would be refused for want of the right to delete
+  @Test
+  public void nothingChangesForSomebodyWhoMayNotDeleteIt() {
+    when( helper.canAccess( eq( folder ), any() ) ).thenAnswer(
+      a -> !( (EnumSet<?>) a.getArgument( 1 ) ).contains( RepositoryFilePermission.DELETE ) );
+    MondrianCatalogServiceException e =
+      assertThrows( MondrianCatalogServiceException.class, () -> CatalogReplacement.prepare( "sales", files, helper ) );
+    assertEquals( MondrianCatalogServiceException.Reason.ACCESS_DENIED, e.getReason() );
     verify( files, never() ).deleteFile( any(), anyBoolean(), any() );
   }
 
@@ -132,6 +145,8 @@ public class CatalogReplacementTest {
       MondrianCatalogServiceException e = assertThrows( MondrianCatalogServiceException.class,
         () -> CatalogReplacement.settingsForNewName( "sales", "revenue", files, helper, DIRECT ) );
       assertEquals( MondrianCatalogServiceException.Reason.ACCESS_DENIED, e.getReason() );
+      assertEquals( "You may replace the analysis model sales only with permission to change and delete it.",
+        e.getMessage() );
     }
   }
 }

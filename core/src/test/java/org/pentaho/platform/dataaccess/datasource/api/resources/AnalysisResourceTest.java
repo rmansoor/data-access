@@ -27,6 +27,9 @@ import jakarta.ws.rs.core.Response;
 
 import org.junit.After;
 import org.junit.Before;
+import jakarta.ws.rs.core.MediaType;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
+import static org.junit.Assert.assertThrows;
 import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.RepositoryException;
@@ -210,6 +213,47 @@ public class AnalysisResourceTest {
 
     verify( analysisResource, times( 3 ) ).importMondrianSchema( uploadAnalysis, schemaFileInfo, catalogName, origCatalogName, datasourceName,
         overwrite, xmlaEnabledFlag, parameters, null );
+  }
+
+  @Test
+  public void aRefusedReplacementAnswers403WithItsMessage() throws Exception {
+    String message = "You may replace the analysis model sales only with permission to change and delete it.";
+    InputStream upload = mock( InputStream.class );
+    doThrow( new PlatformImportException( message, PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
+      .when( analysisResource.service ).putMondrianSchema( any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any(), any() );
+    WebApplicationException e = assertThrows( WebApplicationException.class,
+      () -> analysisResource.putSchema( "sales", upload, null, null, null, true, false, null, null ) );
+    assertEquals( 403, e.getResponse().getStatus() );
+    assertEquals( message, e.getResponse().getEntity() );
+
+    doThrow( new MondrianCatalogServiceException( message, MondrianCatalogServiceException.Reason.ACCESS_DENIED ) )
+      .when( analysisResource.service ).putMondrianSchema( any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any(), any() );
+    e = assertThrows( WebApplicationException.class,
+      () -> analysisResource.putSchema( "sales", upload, null, null, null, true, false, null, null ) );
+    assertEquals( 403, e.getResponse().getStatus() );
+    assertEquals( message, e.getResponse().getEntity() );
+
+    assertEquals( "5", analysisResource.importMondrianSchema( upload, null, "sales", null, null, "true", "false", null,
+      null ).getEntity() );
+  }
+
+  @Test
+  public void removingAnswersInJson() throws Exception {
+    doThrow( new MondrianCatalogServiceException( "You may delete the analysis "
+      + "model sales only with permission to delete it.", MondrianCatalogServiceException.Reason.ACCESS_DENIED ) )
+      .when( analysisResource.service ).removeAnalysis( "sales" );
+    Response response = analysisResource.doRemoveAnalysis( "sales" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( MediaType.APPLICATION_JSON_TYPE, response.getMediaType() );
+    assertEquals( "{\"error\":\"You may delete the analysis model sales only with "
+      + "permission to delete it.\"}", response.getEntity() );
+
+    doThrow( new MondrianCatalogServiceException( "MondrianCatalogHelper.ERROR_0015 - Catalog other not found" ) )
+      .when( analysisResource.service ).removeAnalysis( "other" );
+    assertEquals( 404, analysisResource.doRemoveAnalysis( "other" ).getStatus() );
+
+    doThrow( new MondrianCatalogServiceException( "broken" ) ).when( analysisResource.service ).removeAnalysis( "x" );
+    assertEquals( 500, analysisResource.doRemoveAnalysis( "x" ).getStatus() );
   }
 
 }

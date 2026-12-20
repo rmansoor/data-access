@@ -21,6 +21,7 @@ import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFilePermission;
 import org.pentaho.platform.api.repository2.unified.data.node.NodeRepositoryFileData;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
@@ -60,7 +61,7 @@ public final class CatalogReplacement {
     if ( folder == null ) {
       return;
     }
-    require( RepositoryFilePermission.WRITE, name, folder, settings );
+    require( name, folder, settings );
     flushSchema( name );
     for ( String annotations : ANNOTATIONS ) {
       RepositoryFile file = files.getFile( FOLDER + name + "/" + annotations );
@@ -98,8 +99,7 @@ public final class CatalogReplacement {
     if ( folder == null ) {
       return null;
     }
-    require( RepositoryFilePermission.WRITE, earlier, folder, settings );
-    require( RepositoryFilePermission.DELETE, earlier, folder, settings ); // it is removed afterwards
+    require( earlier, folder, settings ); // it is removed afterwards
     return asSystem.run( () -> files.getFile( FOLDER + name ) != null ? null : settingsOf( folder, files ) );
   }
 
@@ -118,10 +118,18 @@ public final class CatalogReplacement {
     return null;
   }
 
-  private static void require( RepositoryFilePermission right, String name, RepositoryFile folder, IAclNodeHelper settings ) {
-    if ( !settings.canAccess( folder, EnumSet.of( right ) ) ) {
-      throw new MondrianCatalogServiceException( "You may not change the analysis model " + name,
-        MondrianCatalogServiceException.Reason.ACCESS_DENIED );
+  /**
+   * A new schema takes the earlier one away, as does a new name: both need the rights to change and to delete the
+   * catalog, as the platform's addCatalog asks for when it replaces one.
+   */
+  private static void require( String name, RepositoryFile folder, IAclNodeHelper settings ) {
+    for ( RepositoryFilePermission right : new RepositoryFilePermission[] { RepositoryFilePermission.WRITE,
+      RepositoryFilePermission.DELETE } ) {
+      if ( !settings.canAccess( folder, EnumSet.of( right ) ) ) {
+        throw new MondrianCatalogServiceException(
+          Messages.getString( "CatalogReplacement.ERROR_0001_REPLACE_NOT_ALLOWED", name ),
+          MondrianCatalogServiceException.Reason.ACCESS_DENIED );
+      }
     }
   }
 
