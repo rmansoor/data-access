@@ -86,11 +86,13 @@ public class CloudConnectionsService {
    */
   private VfsConnectionSummary readable( String name, String owner, String datasetName ) {
     String caller = currentUser.get();
-    VfsConnectionRecord c = store.named( name ).orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection",
-      "There is no VFS connection named \"" + name + "\" any more; an administrator may have deleted it", null, null ) );
-    if ( !vfs.accessOf( caller, c.getId() ).contains( VfsAccess.READ ) ) {
-      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "The VFS connection \"" + name
-        + "\" isn't shared with you; an administrator shares it (Administration › VFS connections)", null, null );
+    // the same answer whether it doesn't exist or isn't shared (CWBA-422)
+    VfsConnectionRecord c = store.named( name ).orElse( null );
+    if ( c == null || !vfs.accessOf( caller, c.getId() ).contains( VfsAccess.READ ) ) {
+      LOG.info( "VFS connection \"" + org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forLog( name ) + "\" refused for "
+        + caller + ": " + ( c == null ? "there is no such connection" : "it isn't shared with them" ) );
+      throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", org.pentaho.platform.dataaccess.vfs.ConnectionRefusal
+        .named( name ), null, null );
     }
     if ( owner != null && !owner.isBlank() && !owner.equals( caller ) && !vfs.accessOf( owner, c.getId() ).contains( VfsAccess.READ ) ) {
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", "The dataset "
@@ -218,7 +220,7 @@ public class CloudConnectionsService {
     String f = folder == null ? "" : folder;
     OutputCheck check = checkOutputAudited( id, f, who, "output-folders" );
     if ( check != OutputCheck.OK ) {
-      Code code = check == OutputCheck.BAD_PATH ? Code.INVALID_REQUEST : check == OutputCheck.NO_CONNECTION ? Code.NOT_FOUND : Code.FORBIDDEN;
+      Code code = check == OutputCheck.BAD_PATH ? Code.INVALID_REQUEST : Code.FORBIDDEN;
       throw new DatasetApiException( code, check == OutputCheck.BAD_PATH ? "folder" : "id", outputMessage( check, id, who ), null, null );
     }
     try {
@@ -245,17 +247,30 @@ public class CloudConnectionsService {
 
   /** Whether {@code user} may write output under {@code folder} of connection {@code id}, their roles read now. */
   public OutputCheck checkOutput( String id, String folder, String user ) {
+    return answered( rawCheck( id, folder, user ) );
+  }
+
+  private OutputCheck rawCheck( String id, String folder, String user ) {
     return OutputCheck.valueOf( vfs.checkOutput( user, id, folder ).name() );
+  }
+
+  /**
+   * What a check answers: a connection that doesn't exist is answered as one that isn't shared (CWBA-422), so an id
+   * can't be probed. The real reason goes to the audit line ({@link #checkOutputAudited}).
+   */
+  private static OutputCheck answered( OutputCheck raw ) {
+    return raw == OutputCheck.NO_CONNECTION ? OutputCheck.NOT_SHARED : raw;
   }
 
   /** {@link #checkOutput}, for a use that ends when it is refused: the refusal writes its audit line here. */
   public OutputCheck checkOutputAudited( String id, String folder, String user, String op ) {
-    OutputCheck check = checkOutput( id, folder, user );
-    if ( check != OutputCheck.OK ) {
-      vfs.refused( user, id, null, op, folder, check == OutputCheck.BAD_PATH ? VfsConnectionException.Kind.INVALID_PATH
-        : check == OutputCheck.NO_CONNECTION ? VfsConnectionException.Kind.NOT_FOUND : VfsConnectionException.Kind.FORBIDDEN );
+    OutputCheck raw = rawCheck( id, folder, user );
+    if ( raw != OutputCheck.OK ) {
+      // the audit keeps the real reason: NOT_FOUND for a connection that doesn't exist
+      vfs.refused( user, id, null, op, folder, raw == OutputCheck.BAD_PATH ? VfsConnectionException.Kind.INVALID_PATH
+        : raw == OutputCheck.NO_CONNECTION ? VfsConnectionException.Kind.NOT_FOUND : VfsConnectionException.Kind.FORBIDDEN );
     }
-    return check;
+    return answered( raw );
   }
 
   /** A check's reason in words, for the run's history and the schedule dialog. */
@@ -264,11 +279,11 @@ public class CloudConnectionsService {
     String which = name == null ? "The VFS connection" : "The VFS connection \"" + name + "\"";
     switch ( check ) {
       case NO_CONNECTION:
-        return "There is no VFS connection " + ( id == null ? "" : id ) + " any more; an administrator may have deleted it";
+        return org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forOutput( user );
       case OUTPUT_NOT_ALLOWED:
         return which + " doesn't allow scheduled output for " + user + "; an administrator allows it (Administration › VFS connections)";
       case NOT_SHARED:
-        return which + " isn't shared with " + user + "; an administrator shares it (Administration › VFS connections)";
+        return org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forOutput( user );
       case BAD_PATH:
         return "The output folder isn't under the connection's root folder";
       default:
@@ -276,9 +291,17 @@ public class CloudConnectionsService {
     }
   }
 
-  /** A connection's name, or null; never a secret. */
+  /**
+   * A connection's name, or null; never a secret. Only for someone who may use it (the caller; in a run, the schedule's
+   * owner): to anyone else an id names nothing, whether or not it exists (CWBA-422), since the platform puts this name
+   * in its messages.
+   */
   public String describeOutput( String id ) {
-    return id == null ? null : store.byId( id ).map( VfsConnectionRecord::getName ).orElse( null );
+    String who = currentUser.get();
+    if ( id == null || who == null || who.isBlank() || vfs.accessOf( who, id ).isEmpty() ) {
+      return null;
+    }
+    return store.byId( id ).map( VfsConnectionRecord::getName ).orElse( null );
   }
 
   /** Whether an output object is already there (for a no-overwrite run, before it renders). */
