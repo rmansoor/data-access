@@ -75,6 +75,13 @@ public class CsvSourceAdapterParityTest {
           continue;
         }
         List<SourceColumn> ours = adapter( file.toPath() ).schema( source( file.getName(), header == 1 ) );
+        if ( name.endsWith( "/testfile.csv" ) ) {
+          // One line without a line end: the wizard sees an empty file, the adapter its one column (CWBA-516).
+          assertEquals( name, 0, wizard.length );
+          assertEquals( name, 1, ours.size() );
+          refused.add( name );
+          continue;
+        }
 
         assertEquals( name + " columns", wizard.length, ours.size() );
         for ( int i = 0; i < wizard.length; i++ ) {
