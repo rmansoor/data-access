@@ -349,7 +349,7 @@ public class DatasetsResource {
   @POST
   @Path( "{id}/sample" )
   public Response sample( @PathParam( "id" ) String id, @QueryParam( "limit" ) Integer limit, @QueryParam( "table" ) String table ) {
-    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().sample( id, limit, table ) ) ).build() );
+    return handleRead( "sample", id, () -> Response.ok( mapper.writeValueAsString( service.get().sample( id, limit, table ) ) ).build() );
   }
 
   /**
@@ -364,7 +364,7 @@ public class DatasetsResource {
   @Path( "{id}/preview" )
   @Consumes( MediaType.APPLICATION_JSON )
   public Response preview( @PathParam( "id" ) String id, String body ) {
-    return handle( () -> {
+    return handleRead( "preview", id, () -> {
       com.fasterxml.jackson.databind.JsonNode req;
       try {
         req = body == null || body.trim().isEmpty() ? mapper.createObjectNode() : mapper.readTree( body );
@@ -421,7 +421,7 @@ public class DatasetsResource {
   @POST
   @Path( "{id}/profile" )
   public Response profile( @PathParam( "id" ) String id, @QueryParam( "limit" ) Integer limit, @QueryParam( "table" ) String table ) {
-    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().profile( id, limit, table ) ) )
+    return handleRead( "profile", id, () -> Response.ok( mapper.writeValueAsString( service.get().profile( id, limit, table ) ) )
       .type( MediaType.APPLICATION_JSON ).build() );
   }
 
@@ -542,7 +542,7 @@ public class DatasetsResource {
   @Path( "{id}/stage" )
   public Response stage( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch,
                          @QueryParam( "async" ) boolean async ) {
-    return handle( () -> {
+    return handleRead( "load", id, () -> {
       DatasetService s = service.get();
       if ( async ) {
         // 202 with the job; follow it at GET .../stage, stop it with DELETE .../stage.
@@ -642,7 +642,7 @@ public class DatasetsResource {
   @Path( "{id}/pull" )
   public Response pull( @PathParam( "id" ) String id, @HeaderParam( HttpHeaders.IF_MATCH ) String ifMatch,
                         @QueryParam( "onlyNew" ) boolean onlyNew ) {
-    return handle( () -> {
+    return handleRead( "fetch", id, () -> {
       DatasetService s = service.get();
       DatasetService.Pulled p = s.pull( id, expected( s, id, ifMatch ), onlyNew );
       return Response.ok( mapper.writeValueAsString( java.util.Map.of( "file", p.getFile(), "unchanged", p.isUnchanged() ) ) )
@@ -899,6 +899,18 @@ public class DatasetsResource {
 
   private Response handle( Action action ) {
     return respond( action );
+  }
+
+  /** As {@link #handle}, and a refused read of the dataset's source goes to the log too (CWBA-516). */
+  private Response handleRead( String op, String id, Action action ) {
+    return respond( () -> {
+      try {
+        return action.run();
+      } catch ( DatasetApiException e ) {
+        org.pentaho.platform.dataaccess.dataset.service.SourceFailures.refused( op, id, e );
+        throw e;
+      }
+    } );
   }
 
   /** Runs a request, answering API errors with their code and problems, anything else as INTERNAL. */

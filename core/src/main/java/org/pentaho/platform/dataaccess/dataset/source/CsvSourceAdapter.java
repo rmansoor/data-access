@@ -19,8 +19,6 @@ import org.pentaho.di.core.exception.KettleException;
 import org.pentaho.di.core.row.ValueMetaInterface;
 import org.pentaho.di.core.row.value.ValueMetaString;
 import org.pentaho.di.core.util.StringEvaluator;
-import org.pentaho.di.trans.steps.fileinput.text.BufferedInputStreamReader;
-import org.pentaho.di.trans.steps.fileinput.text.TextFileInputUtils;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.ColumnType;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.FileFormat;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.FileSource;
@@ -36,7 +34,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.Reader;
 import java.math.BigDecimal;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
@@ -48,10 +45,10 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * Uploaded CSV files. Reading and type detection are the ones the data source wizard uses today
- * (Kettle's line reader and {@code StringEvaluator} with the wizard's number and date formats, ICU
- * encoding detection, BOM skipping; the non-deprecated successors of the classes it calls), so a file is understood the same way in both; the only change
- * is finer types: whole numbers apart from decimals, and timestamps apart from dates.
+ * Uploaded CSV files. Splitting a record and type detection are the ones the data source wizard uses today
+ * ({@code CSVTokenizer} and {@code StringEvaluator} with the wizard's number and date formats, ICU
+ * encoding detection, BOM skipping; the non-deprecated successors of the classes it calls), so a file is understood the same way in both; the changes
+ * are records over several lines and any line ends ({@link CsvRecords}), and finer types: whole numbers apart from decimals, and timestamps apart from dates.
  */
 public class CsvSourceAdapter implements SourceAdapter {
 
@@ -128,7 +125,7 @@ public class CsvSourceAdapter implements SourceAdapter {
       DatasetProfile.TypesFrom from = f.parquetTypes != null ? DatasetProfile.TypesFrom.DATABASE : DatasetProfile.TypesFrom.FILE;
       return new DatasetProfile( rows[ 0 ], more[ 0 ], from, columns );
     } catch ( IOException | KettleException e ) {
-      throw JdbcSourceSupport.failed( "The file could not be read: " + e.getMessage(), e );
+      throw JdbcSourceSupport.failed( "The file could not be read" + reason( e ), e );
     }
   }
 
@@ -189,7 +186,7 @@ public class CsvSourceAdapter implements SourceAdapter {
     }
   }
 
-  /** Receives each line's values; returns false to stop reading. */
+  /** Receives each record's values and the line it starts on (from 1); returns false to stop reading. */
   @FunctionalInterface
   interface LineHandler {
     boolean line( List<String> values, long lineNumber );
@@ -203,7 +200,7 @@ public class CsvSourceAdapter implements SourceAdapter {
       return f.workbook ? new Sample( sample.getColumns(), sample.getRows(), sample.isTruncated(), XlsxRows.sheets( f.path ) )
         : sample;
     } catch ( IOException | KettleException e ) {
-      throw JdbcSourceSupport.failed( "The file could not be read: " + e.getMessage(), e );
+      throw JdbcSourceSupport.failed( "The file could not be read" + reason( e ), e );
     }
   }
 
@@ -226,7 +223,7 @@ public class CsvSourceAdapter implements SourceAdapter {
           throw JdbcSourceSupport.invalid( FILE + ".sheet", "names no sheet of the workbook (\"" + sheet + "\")" );
         }
       } catch ( IOException e ) {
-        throw JdbcSourceSupport.failed( "The file could not be read: " + e.getMessage(), e );
+        throw JdbcSourceSupport.failed( "The file could not be read" + reason( e ), e );
       }
       return new CsvFile( path, null, null, null, header, Math.max( limits.getTypeDetectionRows(), header + 1 ), true, sheet,
         Math.max( 1, f.getStartRow() ), null );
@@ -248,7 +245,7 @@ public class CsvSourceAdapter implements SourceAdapter {
         // The column names always come first: the file names its columns.
         return new CsvFile( path, null, null, null, 1, limits.getTypeDetectionRows() + 1, false, null, 1, types );
       } catch ( IOException e ) {
-        throw JdbcSourceSupport.failed( "The file could not be read: " + e.getMessage(), e );
+        throw JdbcSourceSupport.failed( "The file could not be read" + reason( e ), e );
       }
     }
     try {
@@ -263,7 +260,7 @@ public class CsvSourceAdapter implements SourceAdapter {
       String enclosure = f.getEnclosure() == null ? "\"" : f.getEnclosure();
       return new CsvFile( path, encoding, delimiter, enclosure, header, detectLines );
     } catch ( IOException e ) {
-      throw JdbcSourceSupport.failed( "The file could not be read: " + e.getMessage(), e );
+      throw JdbcSourceSupport.failed( "The file could not be read" + reason( e ), e );
     }
   }
 
@@ -418,7 +415,10 @@ public class CsvSourceAdapter implements SourceAdapter {
     return lines;
   }
 
-  /** Reads the file line by line, header included, without holding it in memory. */
+  /**
+   * Reads the file record by record, header included, without holding it in memory. Each comes with the line of the file it
+   * starts on: a record is more than one line when a quoted value has line breaks ({@link CsvRecords}).
+   */
   static void eachLine( CsvFile f, LineHandler handler ) throws IOException, KettleException {
     if ( f.workbook ) {
       XlsxRows.each( f.path, f.sheet, f.startRow, handler );
@@ -432,47 +432,30 @@ public class CsvSourceAdapter implements SourceAdapter {
       JsonRows.each( f.path, f.jsonPath, handler );
       return;
     }
-    int fileType = new CsvInspector().determineFileFormat( firstLine( f.path, f.encoding ) );
     try ( InputStream in = BOMInputStream.builder().setInputStream( Files.newInputStream( f.path ) ).get();
-          BufferedInputStreamReader reader = new BufferedInputStreamReader( new InputStreamReader( in, f.encoding ) ) ) {
-      StringBuilder buffer = new StringBuilder( 1000 );
-      long n = 0;
-      for ( String line = TextFileInputUtils.getLine( null, reader, fileType, buffer ); line != null;
-            line = TextFileInputUtils.getLine( null, reader, fileType, buffer ) ) {
-        n++;
+          CsvRecords records = new CsvRecords( new InputStreamReader( in, f.encoding ), f.delimiter, f.enclosure ) ) {
+      for ( String record = records.next(); record != null; record = records.next() ) {
         List<String> tokens = new ArrayList<>();
         try {
-          CSVTokenizer t = new CSVTokenizer( line, f.delimiter, f.enclosure );
+          CSVTokenizer t = new CSVTokenizer( record, f.delimiter, f.enclosure );
           while ( t.hasMoreTokens() ) {
             String token = t.nextToken();
             tokens.add( token == null ? null : token.trim() );
           }
         } catch ( IllegalArgumentException e ) {
-          throw JdbcSourceSupport.failed( "Line " + n + " of the file can't be read: " + e.getMessage(), e );
+          throw JdbcSourceSupport.failed( "Line " + records.line() + " of the file can't be read" + reason( e ), e );
         }
-        if ( !handler.line( tokens, n ) ) {
+        if ( !handler.line( tokens, records.line() ) ) {
           return;
         }
       }
     }
   }
 
-  /** The first line with its line ending, which tells DOS files from Unix ones. */
-  private static String firstLine( Path path, String encoding ) throws IOException {
-    StringBuilder line = new StringBuilder();
-    try ( Reader r = new InputStreamReader( Files.newInputStream( path ), encoding ) ) {
-      for ( int c = r.read(); c > 0; c = r.read() ) {
-        line.append( (char) c );
-        if ( c == '\r' || c == '\n' ) {
-          int next = r.read();
-          if ( next == '\r' || next == '\n' ) {
-            line.append( (char) next );
-          }
-          break;
-        }
-      }
-    }
-    return line.toString();
+  /** ": " and the exception's message, or its kind when it has none (Kettle's messages may not resolve here). */
+  static String reason( Throwable e ) {
+    String m = e.getMessage() == null ? "" : e.getMessage().trim();
+    return ": " + ( m.isEmpty() ? e.getClass().getSimpleName() : m );
   }
 
   private static String guessDelimiter( Path path, String encoding, int lines ) throws IOException {

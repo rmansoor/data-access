@@ -22,6 +22,8 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.math.BigDecimal;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
@@ -32,6 +34,7 @@ import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -124,5 +127,86 @@ public class CsvSourceAdapterTest {
       assertEquals( e.getMessage(), code, e.getCode() );
       assertEquals( e.getMessage(), path, e.getPath() );
     }
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-516: line breaks in quoted values, and line endings that differ within a file
+
+  /** Two customers, a description over two lines, an address over three; the record ends are CRLF, the breaks inside LF. */
+  static final String CUSTOMERS_CRLF = "Index,Customer ID,Company Name,Description,Address,Employees\r\n"
+    + "1,tGQx,\"Gilmore, Turner and Montoya\",\"Yet least type word.\nFoot market condition.\",\"80 Lane\nUnit 4\nPort Kiara\",120\r\n"
+    + "2,aB9z,Acme,Plain,\"1 Road\",7\r\n";
+
+  @Test
+  public void aQuotedValueWithALineBreakInACrlfFileIsOneValue() throws Exception {
+    Sample sample = csv.sample( file( "customers.csv", CUSTOMERS_CRLF, StandardCharsets.UTF_8, true ), 100, null );
+    assertEquals( "[Index:INTEGER, Customer ID:STRING, Company Name:STRING, Description:STRING, Address:STRING, Employees:INTEGER]",
+      sample.getColumns().toString() );
+    assertEquals( 2, sample.getRows().size() );
+    List<Object> first = sample.getRows().get( 0 );
+    assertEquals( "Gilmore, Turner and Montoya", first.get( 2 ) );
+    assertEquals( "Yet least type word.\nFoot market condition.", first.get( 3 ) );
+    assertEquals( "80 Lane\nUnit 4\nPort Kiara", first.get( 4 ) );
+    assertEquals( 120L, first.get( 5 ) );
+    assertEquals( List.of( 2L, "aB9z", "Acme", "Plain", "1 Road", 7L ), sample.getRows().get( 1 ) );
+  }
+
+  @Test
+  public void lineEndingsOfEveryKindReadTheSame() throws Exception {
+    String unix = CUSTOMERS_CRLF.replace( "\r\n", "\n" );
+    String mac = CUSTOMERS_CRLF.replace( "\r\n", "\r" );
+    String inner = CUSTOMERS_CRLF.replace( "\n", "\r\n" ).replace( "\r\r\n", "\r\n" ); // CRLF inside the quotes too
+    List<List<Object>> expected = csv.sample( file( "crlf.csv", CUSTOMERS_CRLF, StandardCharsets.UTF_8, true ), 100, null ).getRows();
+    assertEquals( expected, csv.sample( file( "lf.csv", unix, StandardCharsets.UTF_8, true ), 100, null ).getRows() );
+    assertEquals( expected.size(), csv.sample( file( "cr.csv", mac, StandardCharsets.UTF_8, true ), 100, null ).getRows().size() );
+    assertEquals( expected.size(), csv.sample( file( "inner.csv", inner, StandardCharsets.UTF_8, true ), 100, null ).getRows().size() );
+  }
+
+  @Test
+  public void aQuotedValueThatIsNeverClosedIsRefusedWithItsLineNotDropped() throws Exception {
+    Source s = file( "open.csv", "a,b\r\n0,fine\r\n1,\"never closed\r\n2,x\r\n", StandardCharsets.UTF_8, true );
+    try {
+      csv.sample( s, 10, null );
+      fail( "the records after the open quote would be lost" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( "The file could not be read: the quoted value that starts on line 3 is never closed", e.getMessage() );
+    }
+  }
+
+  @Test
+  public void aLoneQuoteInsideAValueIsTextAndJoinsNoLines() throws Exception {
+    Sample sample = csv.sample( file( "pipes.csv", "id,size\n1,5\" pipe\n2,6\" pipe\n3,plain\n", StandardCharsets.UTF_8, true ), 10, null );
+    assertEquals( List.of( List.of( 1L, "5\" pipe" ), List.of( 2L, "6\" pipe" ), List.of( 3L, "plain" ) ), sample.getRows() );
+  }
+
+  @Test
+  public void recordsKnowTheLineOfTheFileTheyStartOn() throws Exception {
+    try ( CsvRecords r = new CsvRecords( new StringReader( "h,i\r\n1,\"a\nb \"\"c\"\"\"\r\n\r\n2,x" ), ",", "\"" ) ) {
+      assertEquals( "h,i", r.next() );
+      assertEquals( "1,\"a\nb \"\"c\"\"\"", r.next() );
+      assertEquals( 2, r.line() );
+      assertEquals( "", r.next() );
+      assertEquals( 4, r.line() );
+      assertEquals( "2,x", r.next() );
+      assertEquals( 5, r.line() );
+      assertNull( r.next() );
+    }
+  }
+
+  @Test
+  public void anOpenQuoteDoesntReadABigFileIntoMemory() throws Exception {
+    try ( CsvRecords r = new CsvRecords( new StringReader( "\"" + "x\n".repeat( 1000 ) ), ",", "\"", 100 ) ) {
+      r.next();
+      fail( "longer than allowed" );
+    } catch ( IOException e ) {
+      assertTrue( e.getMessage(), e.getMessage().startsWith( "the record that starts on line 1 is longer than 100 characters" ) );
+    }
+  }
+
+  @Test
+  public void reasonsNameTheKindOfErrorWhenItHasNoMessage() {
+    assertEquals( ": IOException", CsvSourceAdapter.reason( new java.io.IOException() ) );
+    assertEquals( ": IOException", CsvSourceAdapter.reason( new java.io.IOException( "  " ) ) );
+    assertEquals( ": disk gone", CsvSourceAdapter.reason( new java.io.IOException( "disk gone" ) ) );
   }
 }

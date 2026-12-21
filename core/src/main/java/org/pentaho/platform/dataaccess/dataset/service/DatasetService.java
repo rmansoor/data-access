@@ -2524,6 +2524,7 @@ public class DatasetService {
         pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
       } catch ( RuntimeException e ) {
         // A source that couldn't be fetched (a transformation that failed) is a failed refresh: the dataset warns of it.
+        SourceFailures.failed( "reload", id, e );
         DatasetRefresh failed = new DatasetRefresh();
         failed.setId( java.util.UUID.randomUUID().toString() );
         failed.setMode( DatasetRefresh.Mode.LOAD );
