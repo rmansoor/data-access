@@ -24,4 +24,13 @@ public final class VfsMissing extends VfsConnectionException {
   public VfsMissing( String message ) {
     super( Kind.NOT_FOUND, message );
   }
+
+  /**
+   * Whether a failure is only a file or folder that isn't there (yet): {@code NOT_FOUND}, but not one of these. A missing
+   * bucket or container stays a failure, since nothing written through the connection creates it; a connection deleted
+   * since the check isn't "not found" at all, it is refused (CWBA-422). The message is never read.
+   */
+  public static boolean isMissingFolder( VfsConnectionException e ) {
+    return e.getKind() == Kind.NOT_FOUND && !( e instanceof VfsMissing );
+  }
 }
