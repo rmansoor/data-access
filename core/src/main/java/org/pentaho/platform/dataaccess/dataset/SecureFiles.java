@@ -169,6 +169,11 @@ public final class SecureFiles {
     }
   }
 
+  /** Makes a file outside {@link #FOLDER} one that only administrators, and the system, may read or change. */
+  public static void keepForAdministrators( IUnifiedRepository repo, RepositoryFile f ) {
+    lockDown( repo, f, adminRole() );
+  }
+
   private static void lockDown( IUnifiedRepository repo, RepositoryFile f, String role ) {
     RepositoryFileAcl acl = repo.getAcl( f.getId() );
     if ( !isAdminOnly( acl, role ) ) {
