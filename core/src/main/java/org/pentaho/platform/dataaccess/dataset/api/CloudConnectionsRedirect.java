@@ -12,6 +12,7 @@
 
 package org.pentaho.platform.dataaccess.dataset.api;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HEAD;
@@ -33,6 +34,9 @@ import java.net.URI;
  * The request body of the old API still reads: {@code bucket} for {@code container}, and {@code roles}, {@code users}
  * and {@code allowOutput} for {@code shares} (the answers are in the new shape). Nothing is handled here, so the
  * redirect carries no secret and does no work as the caller.
+ * <p>
+ * The {@code Location} is relative (CWBA-422): behind a proxy that ends TLS the server sees http and its own host name,
+ * and an absolute address would send the client there.
  */
 @Path( "/data-access/api/v2/settings/cloud-connections" )
 public class CloudConnectionsRedirect {
@@ -41,6 +45,8 @@ public class CloudConnectionsRedirect {
 
   @Context
   private UriInfo uri;
+  @Context
+  private HttpServletResponse servletResponse;
 
   @GET
   public Response get() {
@@ -89,25 +95,22 @@ public class CloudConnectionsRedirect {
   }
 
   private Response redirect( String rest ) {
-    return Response.status( 308 ).location( target( uri.getRequestUri() ) ).build();
+    // Set on the servlet's response: JAX-RS makes a relative Location in its own response absolute again.
+    servletResponse.setHeader( "Location", target( uri.getRequestUri() ).toString() );
+    return Response.status( 308 ).build();
   }
 
-  /** The same address with the old path replaced by the new one; the host, the rest of the path and the query stay. */
+  /**
+   * The path and query of the same address, with the old path replaced by the new one; no scheme and no host. It starts
+   * with exactly one "/": with two, a client would read what follows as another host.
+   */
   static URI target( URI requested ) {
     String path = requested.getRawPath();
     int at = path.indexOf( OLD );
     if ( at < 0 ) {
       throw new IllegalArgumentException( "not the old connections path" );
     }
-    String moved = path.substring( 0, at ) + NEW + path.substring( at + OLD.length() );
-    StringBuilder b = new StringBuilder();
-    if ( requested.getScheme() != null ) {
-      b.append( requested.getScheme() ).append( "://" ).append( requested.getRawAuthority() );
-    }
-    b.append( moved );
-    if ( requested.getRawQuery() != null ) {
-      b.append( '?' ).append( requested.getRawQuery() );
-    }
-    return URI.create( b.toString() );
+    String moved = "/" + ( path.substring( 0, at ) + NEW + path.substring( at + OLD.length() ) ).replaceFirst( "^/+", "" );
+    return URI.create( requested.getRawQuery() == null ? moved : moved + "?" + requested.getRawQuery() );
   }
 }
