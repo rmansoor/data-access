@@ -165,7 +165,7 @@ public class VfsDatasetFiles {
     try {
       return svc().list( who, c.id(), folder, null, 0, token );
     } catch ( VfsConnectionException e ) {
-      if ( CloudConnectionsService.isMissingFolder( e ) ) {
+      if ( org.pentaho.platform.dataaccess.vfs.VfsMissing.isMissingFolder( e ) ) {
         return new VfsListing( List.of(), null );
       }
       throw e;

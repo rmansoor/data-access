@@ -40,7 +40,7 @@ public class CloudOutputResource {
   @GET
   @Path( "targets" )
   public Response targets( @QueryParam( "owner" ) String owner ) {
-    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().cloud().outputTargets( owner ) ) ).build() );
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().output().outputTargets( owner ) ) ).build() );
   }
 
   /** {@code ["sub1", ...]}: the subfolders of a folder under the connection's root ("" for the root). */
@@ -48,6 +48,6 @@ public class CloudOutputResource {
   @Path( "targets/{id}/folders" )
   public Response folders( @PathParam( "id" ) String id, @QueryParam( "folder" ) String folder, @QueryParam( "owner" ) String owner ) {
     return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
-      service.get().cloud().outputFolders( id, folder, owner ) ) ).build() );
+      service.get().output().outputFolders( id, folder, owner ) ) ).build() );
   }
 }

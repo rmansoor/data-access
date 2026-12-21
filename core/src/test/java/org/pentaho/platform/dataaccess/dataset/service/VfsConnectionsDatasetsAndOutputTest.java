@@ -62,10 +62,10 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * What datasets and scheduled output still call (CWBA-367, CWBA-376, CWBA-377), now answered by the VFS connections
- * service (CWBA-392): the same behaviour through {@code DatasetService}, with the same messages, on the new store.
+ * Datasets and scheduled output on Helix VFS connections (CWBA-367, CWBA-376, CWBA-377), through the platform's VFS
+ * connections service (CWBA-392, CWBA-393): the same behaviour through {@code DatasetService}, with the same messages.
  */
-public class CloudConnectionsAdapterTest {
+public class VfsConnectionsDatasetsAndOutputTest {
 
   @Rule
   public TemporaryFolder folder = new TemporaryFolder();
@@ -204,7 +204,7 @@ public class CloudConnectionsAdapterTest {
     // a folder that isn't there, whatever the store's words: the first run creates it, so the dialog can still offer it
     for ( String missing : List.of( "There is no folder reports/daily.", "There is nothing at reports/daily.", "Gone." ) ) {
       memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
-      DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
+      DatasetApiException e = refused( () -> service.output().outputFolders( v.id, "reports/daily", null ) );
       assertEquals( missing, DatasetApiException.Code.NOT_FOUND, e.getCode() );
       assertEquals( "folder", e.getPath() );
       assertTrue( e.getMessage(), e.getMessage().contains( "reports/daily" ) );
@@ -215,21 +215,21 @@ public class CloudConnectionsAdapterTest {
     for ( String missing : List.of( "The bucket does not exist.", "The container does not exist.", "There is no folder reports/daily." ) ) {
       memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing,
         io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
-      DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
+      DatasetApiException e = refused( () -> service.output().outputFolders( v.id, "reports/daily", null ) );
       assertEquals( missing, DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
       assertEquals( "folder", e.getPath() );
     }
 
     // a connection deleted since the check isn't a folder to create either
-    assertFalse( CloudConnectionsService.isMissingFolder( org.junit.Assert.assertThrows( org.pentaho.platform.api.vfs.VfsConnectionException.class,
+    assertFalse( org.pentaho.platform.dataaccess.vfs.VfsMissing.isMissingFolder( org.junit.Assert.assertThrows( org.pentaho.platform.api.vfs.VfsConnectionException.class,
       () -> service.vfsService().outputFolders( "pat", "deleted", "reports" ) ) ) );
 
     // anything else the store reports stays a failure
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
-    assertEquals( DatasetApiException.Code.SOURCE_FAILED, refused( () -> service.cloud().outputFolders( v.id, "", null ) ).getCode() );
+    assertEquals( DatasetApiException.Code.SOURCE_FAILED, refused( () -> service.output().outputFolders( v.id, "", null ) ).getCode() );
 
     memory.listFailure = null;
-    assertEquals( List.of(), service.cloud().outputFolders( v.id, "reports/daily", null ) );
+    assertEquals( List.of(), service.output().outputFolders( v.id, "reports/daily", null ) );
   }
 
   @Test
@@ -355,14 +355,14 @@ public class CloudConnectionsAdapterTest {
 
     // scheduled output, refused by the check before the run or in the schedule dialog
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     assertEquals( "OUTPUT_NOT_ALLOWED", target.check( v.id, "reports", "pat" ) );
     audited( "output-check", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
     assertEquals( "BAD_PATH", target.check( v.id, "../x", "pat" ) );
     audited( "output-check", "pat", "\"Sales bucket\"", "../x", "INVALID_PATH" );
     assertEquals( "an id that names nothing is answered as one not shared (CWBA-422)", "NOT_SHARED", target.check( "gone", "reports", "pat" ) );
     audited( "output-check", "pat", "-", "reports", "NOT_FOUND" );
-    refused( () -> service.cloud().outputFolders( v.id, "reports", "pat" ) );
+    refused( () -> service.output().outputFolders( v.id, "reports", "pat" ) );
     audited( "output-folders", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
 
     // the connection is deleted: the dataset's next fetch
@@ -416,45 +416,45 @@ public class CloudConnectionsAdapterTest {
     roles.put( "pat", List.of( "Business Analyst" ) );
     roles.put( "suzy", List.of( "Power User" ) );
     VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ" ) ) );
-    CloudConnectionsService cloud = service.cloud();
-    assertEquals( "read only", CloudConnectionsService.OutputCheck.OUTPUT_NOT_ALLOWED, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
+    org.pentaho.platform.dataaccess.dataset.output.VfsOutput cloud = service.output();
+    assertEquals( "read only", org.pentaho.platform.api.vfs.VfsOutputCheck.OUTPUT_NOT_ALLOWED, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
     VfsConnectionAdmin.Request allow = new VfsConnectionAdmin.Request();
     allow.shares = List.of( share( "role", "Business Analyst", "READ", "SCHEDULED_OUTPUT" ) );
     service.vfsAdmin().update( v.id, allow );
-    assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
-    assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "", "pat" ) );
-    assertEquals( CloudConnectionsService.OutputCheck.NOT_SHARED, cloud.checkOutput( v.id, "reports", "suzy" ) );
-    assertEquals( "the same as not shared (CWBA-422)", CloudConnectionsService.OutputCheck.NOT_SHARED, cloud.checkOutput( "nope", "reports", "pat" ) );
+    assertEquals( org.pentaho.platform.api.vfs.VfsOutputCheck.OK, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
+    assertEquals( org.pentaho.platform.api.vfs.VfsOutputCheck.OK, cloud.checkOutput( v.id, "", "pat" ) );
+    assertEquals( org.pentaho.platform.api.vfs.VfsOutputCheck.NOT_SHARED, cloud.checkOutput( v.id, "reports", "suzy" ) );
+    assertEquals( "the same as not shared (CWBA-422)", org.pentaho.platform.api.vfs.VfsOutputCheck.NOT_SHARED, cloud.checkOutput( "nope", "reports", "pat" ) );
     for ( String bad : List.of( "../up", "/abs", "a\\b", "a/%2e%2e", "${x}" ) ) {
-      assertEquals( bad, CloudConnectionsService.OutputCheck.BAD_PATH, cloud.checkOutput( v.id, bad, "pat" ) );
+      assertEquals( bad, org.pentaho.platform.api.vfs.VfsOutputCheck.BAD_PATH, cloud.checkOutput( v.id, bad, "pat" ) );
     }
 
     // what the schedule dialog lists: for the caller; another owner only for administrators
     user.set( "pat" );
-    assertEquals( List.of( "Reports bucket" ), service.cloud().outputTargets( null ).stream().map( t -> t.name ).collect( Collectors.toList() ) );
-    assertEquals( "forbidden", refused( () -> service.cloud().outputTargets( "suzy" ) ).getCode().name().toLowerCase() );
+    assertEquals( List.of( "Reports bucket" ), service.output().outputTargets( null ).stream().map( t -> t.name ).collect( Collectors.toList() ) );
+    assertEquals( "forbidden", refused( () -> service.output().outputTargets( "suzy" ) ).getCode().name().toLowerCase() );
     user.set( "suzy" );
-    assertTrue( service.cloud().outputTargets( null ).isEmpty() );
-    assertEquals( "id", refused( () -> service.cloud().outputFolders( v.id, "", null ) ).getPath() );
+    assertTrue( service.output().outputTargets( null ).isEmpty() );
+    assertEquals( "id", refused( () -> service.output().outputFolders( v.id, "", null ) ).getPath() );
     user.set( "admin" );
-    assertEquals( 1, service.cloud().outputTargets( "pat" ).size() );
+    assertEquals( 1, service.output().outputTargets( "pat" ).size() );
 
     // a run writes under the root, never replaces unless asked, and is checked again each time
     Path out = Files.createTempFile( "report", ".pdf" );
     Files.writeString( out, "%PDF-1.7 one" );
-    CloudOutput.Written w = service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false );
+    CloudOutput.Written w = service.output().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false );
     assertEquals( "reports/daily/sales.pdf", w.key );
     assertEquals( "%PDF-1.7 one", new String( memory.objects.get( "data/exports/reports/daily/sales.pdf" ), StandardCharsets.UTF_8 ) );
-    assertThrows( CloudOutput.AlreadyExists.class, () -> service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false ) );
+    assertThrows( CloudOutput.AlreadyExists.class, () -> service.output().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false ) );
     Files.writeString( out, "%PDF-1.7 two" );
-    service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, true );
+    service.output().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, true );
     assertEquals( "%PDF-1.7 two", new String( memory.objects.get( "data/exports/reports/daily/sales.pdf" ), StandardCharsets.UTF_8 ) );
-    assertThrows( IOException.class, () -> service.cloud().writeOutput( v.id, "../escape.pdf", "pat", "Daily sales", out, true ) );
+    assertThrows( IOException.class, () -> service.output().writeOutput( v.id, "../escape.pdf", "pat", "Daily sales", out, true ) );
     assertFalse( memory.objects.containsKey( "data/escape.pdf" ) );
 
     // through the platform's hook: the stream uploads on close; an existing object is refused up front
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     assertEquals( "OK", target.check( v.id, "reports/daily", "pat" ) );
     assertEquals( "Reports bucket", target.describe( v.id ) );
     try ( java.io.OutputStream o = target.open( v.id, "reports/daily/stream.csv", "pat", "Daily sales", false ) ) {
@@ -468,8 +468,8 @@ public class CloudConnectionsAdapterTest {
     IOException revoked = assertThrows( IOException.class, () -> target.open( v.id, "reports/daily/later.pdf", "pat", "Daily sales", true ).close() );
     assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forOutput( "pat" ), revoked.getMessage() );
     assertFalse( memory.objects.containsKey( "data/exports/reports/daily/later.pdf" ) );
-    assertEquals( "application/pdf", CloudConnectionsService.contentType( "x.PDF" ) );
-    assertEquals( "application/octet-stream", CloudConnectionsService.contentType( "x" ) );
+    assertEquals( "application/pdf", org.pentaho.platform.dataaccess.dataset.output.VfsOutput.contentType( "x.PDF" ) );
+    assertEquals( "application/octet-stream", org.pentaho.platform.dataaccess.dataset.output.VfsOutput.contentType( "x" ) );
     Files.deleteIfExists( out );
   }
 
@@ -834,7 +834,7 @@ public class CloudConnectionsAdapterTest {
     service.vfsAdmin().update( v.id, renamed( "Reports archive" ) );
 
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     assertEquals( "OK", target.check( v.id, "reports/daily", "pat" ) );
     assertEquals( "Reports archive", target.describe( v.id ) );
     try ( java.io.OutputStream o = target.open( v.id, "reports/daily/after-rename.csv", "pat", "Daily sales", false ) ) {
@@ -954,15 +954,15 @@ public class CloudConnectionsAdapterTest {
     roles.put( "pat", List.of( "Business Analyst" ) );
     VfsConnectionAdmin.AdminView secret = service.vfsAdmin().create( mem( "Board reports" ) );   // shared with nobody
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     user.set( "pat" );
     audit.clear();
     String[] unshared = { target.check( secret.id, "x", "pat" ), String.valueOf( target.describe( secret.id ) ),
-      shown( refused( () -> service.cloud().outputFolders( secret.id, "", null ) ) ),
-      service.cloud().outputMessage( service.cloud().checkOutput( secret.id, "x", "pat" ), secret.id, "pat" ) };
+      shown( refused( () -> service.output().outputFolders( secret.id, "", null ) ) ),
+      service.output().outputMessage( service.output().checkOutput( secret.id, "x", "pat" ), secret.id, "pat" ) };
     String[] gone = { target.check( "no-such-id", "x", "pat" ), String.valueOf( target.describe( "no-such-id" ) ),
-      shown( refused( () -> service.cloud().outputFolders( "no-such-id", "", null ) ) ),
-      service.cloud().outputMessage( service.cloud().checkOutput( "no-such-id", "x", "pat" ), "no-such-id", "pat" ) };
+      shown( refused( () -> service.output().outputFolders( "no-such-id", "", null ) ) ),
+      service.output().outputMessage( service.output().checkOutput( "no-such-id", "x", "pat" ), "no-such-id", "pat" ) };
     assertEquals( List.of( unshared ), List.of( gone ) );
     assertEquals( "NOT_SHARED", unshared[ 0 ] );
     assertEquals( "no name for an id the user may not use: the platform puts it in its messages", "null", unshared[ 1 ] );
@@ -1014,7 +1014,7 @@ public class CloudConnectionsAdapterTest {
       "SCHEDULED_OUTPUT" ), share( "role", "Report Author", "READ" ) ) );
     VfsConnectionAdmin.AdminView hidden = service.vfsAdmin().create( mem( "Board reports" ) );   // shared with nobody
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     Path out = Files.createTempFile( "report", ".pdf" );
     Files.writeString( out, "%PDF-1.7" );
     List<String> lines = new java.util.ArrayList<>();
@@ -1031,14 +1031,14 @@ public class CloudConnectionsAdapterTest {
     String[] users = { "pat", "olga", "suzy", "admin" };
     for ( String caller : users ) {
       user.set( caller );
-      add.accept( caller + " targets", answer( () -> service.cloud().outputTargets( null ) ) );
-      add.accept( caller + " targets of pat", answer( () -> service.cloud().outputTargets( "pat" ) ) );
+      add.accept( caller + " targets", answer( () -> service.output().outputTargets( null ) ) );
+      add.accept( caller + " targets of pat", answer( () -> service.output().outputTargets( "pat" ) ) );
       for ( String id : ids ) {
         add.accept( caller + " describe " + id, answer( () -> target.describe( id ) ) );
         for ( String folder : new String[] { "", "reports", "../up", null } ) {
-          add.accept( caller + " folders " + id + " " + folder, answer( () -> service.cloud().outputFolders( id, folder, null ) ) );
+          add.accept( caller + " folders " + id + " " + folder, answer( () -> service.output().outputFolders( id, folder, null ) ) );
         }
-        add.accept( caller + " folders of pat " + id, answer( () -> service.cloud().outputFolders( id, "", "pat" ) ) );
+        add.accept( caller + " folders of pat " + id, answer( () -> service.output().outputFolders( id, "", "pat" ) ) );
       }
     }
     user.set( "pat" );
@@ -1046,12 +1046,12 @@ public class CloudConnectionsAdapterTest {
       for ( String id : ids ) {
         for ( String folder : new String[] { "reports", "../up" } ) {
           add.accept( "check " + runAs + " " + id + " " + folder, answer( () -> target.check( id, folder, runAs ) ) );
-          add.accept( "message " + runAs + " " + id + " " + folder, answer( () -> service.cloud().outputMessage(
-            service.cloud().checkOutput( id, folder, runAs ), id, runAs ) ) );
+          add.accept( "message " + runAs + " " + id + " " + folder, answer( () -> service.output().outputMessage(
+            service.output().checkOutput( id, folder, runAs ), id, runAs ) ) );
         }
         for ( String key : new String[] { "reports/a.pdf", "../up/a.pdf", "/abs.pdf", "reports/" } ) {
-          add.accept( "exists " + runAs + " " + id + " " + key, answer( () -> service.cloud().outputExists( id, key, runAs ) ) );
-          add.accept( "write " + runAs + " " + id + " " + key, answer( () -> service.cloud().writeOutput( id, key, runAs, "Daily", out,
+          add.accept( "exists " + runAs + " " + id + " " + key, answer( () -> service.output().outputExists( id, key, runAs ) ) );
+          add.accept( "write " + runAs + " " + id + " " + key, answer( () -> service.output().writeOutput( id, key, runAs, "Daily", out,
             false ) ) );
           add.accept( "open " + runAs + " " + id + " " + key, answer( () -> {
             target.open( id, key, runAs, "Daily", false ).close();
@@ -1062,27 +1062,27 @@ public class CloudConnectionsAdapterTest {
     }
     // a folder not there yet, a missing bucket, a store that is down; a failed write
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "Gone." );
-    add.accept( "folders, no folder yet", answer( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) ) );
+    add.accept( "folders, no folder yet", answer( () -> service.output().outputFolders( v.id, "reports/daily", null ) ) );
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist.",
       io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
-    add.accept( "folders, no bucket", answer( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) ) );
+    add.accept( "folders, no bucket", answer( () -> service.output().outputFolders( v.id, "reports/daily", null ) ) );
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
-    add.accept( "folders, store down", answer( () -> service.cloud().outputFolders( v.id, "", null ) ) );
+    add.accept( "folders, store down", answer( () -> service.output().outputFolders( v.id, "", null ) ) );
     memory.listFailure = null;
     memory.writeFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
-    add.accept( "write, store down", answer( () -> service.cloud().writeOutput( v.id, "reports/b.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "write, store down", answer( () -> service.output().writeOutput( v.id, "reports/b.pdf", "pat", "Daily", out, true ) ) );
     add.accept( "open, store down", answer( () -> {
       target.open( v.id, "reports/c.pdf", "pat", "Daily", true ).close();
       return "closed";
     } ) );
     memory.writeFailure = null;
     // already there; overwriting
-    add.accept( "write again", answer( () -> service.cloud().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, false ) ) );
+    add.accept( "write again", answer( () -> service.output().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, false ) ) );
     add.accept( "open again", answer( () -> target.open( v.id, "reports/a.pdf", "pat", "Daily", false ) ) );
-    add.accept( "overwrite", answer( () -> service.cloud().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "overwrite", answer( () -> service.output().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, true ) ) );
     // the share is taken away: the next run
     roles.put( "pat", List.of() );
-    add.accept( "revoked write", answer( () -> service.cloud().writeOutput( v.id, "reports/d.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "revoked write", answer( () -> service.output().writeOutput( v.id, "reports/d.pdf", "pat", "Daily", out, true ) ) );
     add.accept( "revoked open", answer( () -> {
       target.open( v.id, "reports/d.pdf", "pat", "Daily", true ).close();
       return "closed";
@@ -1091,7 +1091,7 @@ public class CloudConnectionsAdapterTest {
       "l.png", "m", "n.docx" } ) {
       Files.writeString( out, n );
       roles.put( "pat", List.of( "Business Analyst" ) );
-      service.cloud().writeOutput( v.id, "types/" + n, "pat", "Daily", out, true );
+      service.output().writeOutput( v.id, "types/" + n, "pat", "Daily", out, true );
       lines.add( "content type " + n + " " + memory.contentTypes.get( "data/exports/types/" + n ) );
       audit.clear();
     }

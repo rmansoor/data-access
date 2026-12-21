@@ -1004,7 +1004,7 @@ public class DatasetService {
     }
   }
 
-  private CloudConnectionsService cloud;
+  private org.pentaho.platform.dataaccess.dataset.output.VfsOutput output;
   private VfsDatasetFiles vfsFiles;
   private org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin;
 
@@ -1027,15 +1027,15 @@ public class DatasetService {
     return vfsFiles;
   }
 
-  /**
-   * What scheduled output calls (CWBA-377): an adapter over the VFS connections service (CWBA-392). Datasets no longer
-   * use it (CWBA-393: {@link #vfsFiles()}); it goes when scheduled output calls {@code IVfsConnectionService} itself.
-   */
-  public CloudConnectionsService cloud() {
-    if ( cloud == null ) {
-      cloud = new CloudConnectionsService( currentUser, sources.vfsConnections(), sources.vfsService(), permissions::canAdminister );
+  /** Scheduled output to Helix VFS connections (CWBA-377), through the platform's service (CWBA-393). */
+  public org.pentaho.platform.dataaccess.dataset.output.VfsOutput output() {
+    if ( output == null ) {
+      output = new org.pentaho.platform.dataaccess.dataset.output.VfsOutput( currentUser, sources::vfsService,
+        id -> sources.vfsConnections().byId( id ).map( c -> new org.pentaho.platform.dataaccess.dataset.output.VfsOutput.Place( c.getName(),
+          c.getContainer(), c.getPrefix() ) ), permissions::canAdminister,
+        ( user, id, name, op, path, kind ) -> sources.vfsService().refused( user, id, name, op, path, kind ) );
     }
-    return cloud;
+    return output;
   }
 
   /** The platform's VFS connections service: the object other plugins get from PentahoSystem. */
