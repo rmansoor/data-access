@@ -67,6 +67,10 @@ public final class MemoryProvider implements VfsProvider {
   public final AtomicInteger closed = new AtomicInteger();
   /** When set, listing a folder fails with it, as a real store does for a folder or bucket that isn't there. */
   public volatile VfsException listFailure;
+  /** When set, every write fails with it. */
+  public volatile VfsException writeFailure;
+  /** The content type each object was last written with. */
+  public final Map<String, String> contentTypes = new java.util.concurrent.ConcurrentHashMap<>();
 
   @Override
   public String type() {
@@ -174,11 +178,15 @@ public final class MemoryProvider implements VfsProvider {
       @Override
       public VfsEntry write( VfsPath file, InputStream in, long length, String contentType, boolean overwrite ) throws VfsException {
         String k = key( c, file );
+        if ( writeFailure != null ) {
+          throw writeFailure;
+        }
         if ( !overwrite && objects.containsKey( k ) ) {
           throw new VfsException.AlreadyExists( "A file is already there." );
         }
         try {
           objects.put( k, in.readAllBytes() );
+          contentTypes.put( k, String.valueOf( contentType ) );
         } catch ( IOException e ) {
           throw new VfsException.Unavailable( "The upload failed." );
         }

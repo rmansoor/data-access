@@ -984,4 +984,131 @@ public class CloudConnectionsAdapterTest {
     assertEquals( there, gone );
     assertTrue( there, there.startsWith( "403|" ) );
   }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-393: what scheduled output answers, word for word, before and after the adapter goes
+
+  private static final Path TEXTS = Path.of( "src/test/resources/org/pentaho/platform/dataaccess/dataset/service/scheduled-output-texts.txt" );
+
+  /** A call's answer as one line: its value, or the refusal's status, code, path, problems and message. */
+  private String answer( java.util.concurrent.Callable<Object> call ) {
+    try {
+      Object o = call.call();
+      if ( o instanceof CloudOutput.Written ) {
+        return "= written " + ( (CloudOutput.Written) o ).key + " " + ( (CloudOutput.Written) o ).size;
+      }
+      return "= " + ( o instanceof String || o instanceof Boolean || o == null ? String.valueOf( o )
+        : DatasetJson.mapper().writeValueAsString( o ) );
+    } catch ( DatasetApiException e ) {
+      return "! " + shown( e );
+    } catch ( Exception e ) {
+      return "! " + e.getClass().getSimpleName() + "|" + e.getMessage();
+    }
+  }
+
+  @Test
+  public void scheduledOutputAnswersWordForWordAsBefore() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    roles.put( "olga", List.of( "Report Author" ) );
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ",
+      "SCHEDULED_OUTPUT" ), share( "role", "Report Author", "READ" ) ) );
+    VfsConnectionAdmin.AdminView hidden = service.vfsAdmin().create( mem( "Board reports" ) );   // shared with nobody
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+    Path out = Files.createTempFile( "report", ".pdf" );
+    Files.writeString( out, "%PDF-1.7" );
+    List<String> lines = new java.util.ArrayList<>();
+    java.util.function.BiConsumer<String, String> add = ( what, answer ) -> {
+      lines.add( what + " " + answer );
+      for ( String a : audit ) {
+        lines.add( "    audit " + a );
+      }
+      audit.clear();
+    };
+    audit.clear();
+
+    String[] ids = { v.id, hidden.id, "no-such-id" };
+    String[] users = { "pat", "olga", "suzy", "admin" };
+    for ( String caller : users ) {
+      user.set( caller );
+      add.accept( caller + " targets", answer( () -> service.cloud().outputTargets( null ) ) );
+      add.accept( caller + " targets of pat", answer( () -> service.cloud().outputTargets( "pat" ) ) );
+      for ( String id : ids ) {
+        add.accept( caller + " describe " + id, answer( () -> target.describe( id ) ) );
+        for ( String folder : new String[] { "", "reports", "../up", null } ) {
+          add.accept( caller + " folders " + id + " " + folder, answer( () -> service.cloud().outputFolders( id, folder, null ) ) );
+        }
+        add.accept( caller + " folders of pat " + id, answer( () -> service.cloud().outputFolders( id, "", "pat" ) ) );
+      }
+    }
+    user.set( "pat" );
+    for ( String runAs : users ) {
+      for ( String id : ids ) {
+        for ( String folder : new String[] { "reports", "../up" } ) {
+          add.accept( "check " + runAs + " " + id + " " + folder, answer( () -> target.check( id, folder, runAs ) ) );
+          add.accept( "message " + runAs + " " + id + " " + folder, answer( () -> service.cloud().outputMessage(
+            service.cloud().checkOutput( id, folder, runAs ), id, runAs ) ) );
+        }
+        for ( String key : new String[] { "reports/a.pdf", "../up/a.pdf", "/abs.pdf", "reports/" } ) {
+          add.accept( "exists " + runAs + " " + id + " " + key, answer( () -> service.cloud().outputExists( id, key, runAs ) ) );
+          add.accept( "write " + runAs + " " + id + " " + key, answer( () -> service.cloud().writeOutput( id, key, runAs, "Daily", out,
+            false ) ) );
+          add.accept( "open " + runAs + " " + id + " " + key, answer( () -> {
+            target.open( id, key, runAs, "Daily", false ).close();
+            return "closed";
+          } ) );
+        }
+      }
+    }
+    // a folder not there yet, a missing bucket, a store that is down; a failed write
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "Gone." );
+    add.accept( "folders, no folder yet", answer( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) ) );
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist.",
+      io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
+    add.accept( "folders, no bucket", answer( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) ) );
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
+    add.accept( "folders, store down", answer( () -> service.cloud().outputFolders( v.id, "", null ) ) );
+    memory.listFailure = null;
+    memory.writeFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
+    add.accept( "write, store down", answer( () -> service.cloud().writeOutput( v.id, "reports/b.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "open, store down", answer( () -> {
+      target.open( v.id, "reports/c.pdf", "pat", "Daily", true ).close();
+      return "closed";
+    } ) );
+    memory.writeFailure = null;
+    // already there; overwriting
+    add.accept( "write again", answer( () -> service.cloud().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, false ) ) );
+    add.accept( "open again", answer( () -> target.open( v.id, "reports/a.pdf", "pat", "Daily", false ) ) );
+    add.accept( "overwrite", answer( () -> service.cloud().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, true ) ) );
+    // the share is taken away: the next run
+    roles.put( "pat", List.of() );
+    add.accept( "revoked write", answer( () -> service.cloud().writeOutput( v.id, "reports/d.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "revoked open", answer( () -> {
+      target.open( v.id, "reports/d.pdf", "pat", "Daily", true ).close();
+      return "closed";
+    } ) );
+    for ( String n : new String[] { "a.PDF", "b.csv", "c.html", "d.htm", "e.txt", "f.xml", "g.json", "h.xlsx", "i.xls", "j.rtf", "k.zip",
+      "l.png", "m", "n.docx" } ) {
+      Files.writeString( out, n );
+      roles.put( "pat", List.of( "Business Analyst" ) );
+      service.cloud().writeOutput( v.id, "types/" + n, "pat", "Daily", out, true );
+      lines.add( "content type " + n + " " + memory.contentTypes.get( "data/exports/types/" + n ) );
+      audit.clear();
+    }
+    Files.deleteIfExists( out );
+
+    String got = String.join( "\n", lines ).replace( v.id, "<reports>" ).replace( hidden.id, "<board>" ) + "\n";
+    // condition (b): no audit line carries a connection's settings or secrets, only its id, name, path and the reason
+    for ( String l : lines ) {
+      if ( l.trim().startsWith( "audit" ) ) {
+        for ( String never : List.of( "AKIAEXAMPLE", MemoryProvider.GOOD_SECRET, "us-east-1", "secretKey", "accessKey", "region" ) ) {
+          assertFalse( l, l.contains( never ) );
+        }
+      }
+    }
+    if ( Boolean.getBoolean( "texts.update" ) ) {
+      Files.writeString( TEXTS, got );
+    }
+    assertEquals( Files.readString( TEXTS ), got );
+  }
 }
