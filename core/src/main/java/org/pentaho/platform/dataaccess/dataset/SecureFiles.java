@@ -183,9 +183,10 @@ public final class SecureFiles {
   }
 
   /**
-   * Before CWBA-422 files were always locked down for the role "Administrator", also on a server whose administrator
-   * role has another name. One that still has exactly those permissions gets the server's own role, so its content stays
-   * usable; any other permissions are left as they are, for {@link #trusted} to refuse.
+   * Files locked down for the role "Administrator" on a server whose administrator role has another name: the role was
+   * renamed afterwards, or the lookup before CWBA-422 found no name. One that still has exactly those permissions gets
+   * the server's own role, so its content stays usable; any other permissions are left as they are, for
+   * {@link #trusted} to refuse.
    */
   private static void correctRole( IUnifiedRepository repo, RepositoryFile f, String role ) {
     RepositoryFileAcl acl = f == null ? null : repo.getAcl( f.getId() );
@@ -197,7 +198,10 @@ public final class SecureFiles {
       + "; it is now locked for this server's administrator role, " + role );
   }
 
-  /** The platform's administrator role: {@code singleTenantAdminAuthorityName} in repository.spring.properties. */
+  /**
+   * The platform's administrator role: {@code singleTenantAdminAuthorityName} in repository.spring.properties. The id
+   * must exist: for an unknown one {@link PentahoSystem} answers with any String that is published.
+   */
   public static String adminRole() {
     return bean( "singleTenantAdminAuthorityName", DEFAULT_ADMIN_ROLE );
   }
