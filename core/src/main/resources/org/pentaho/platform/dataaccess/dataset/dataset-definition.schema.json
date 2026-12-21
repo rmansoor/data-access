@@ -68,7 +68,7 @@
             "connection": { "type": "string", "minLength": 1, "description": "The connection's name: a Helix VFS connection (Administration › VFS connections) or a PDI VFS connection an administrator allowed for datasets" },
             "connectionKind": { "enum": ["vfs", "pdi"], "description": "CWBA-393: which kind connection names, set by the server on save. vfs: a Helix VFS connection, read through IVfsConnectionService as the dataset's owner. pdi: a PDI VFS connection. Left out by a dataset saved before; decided once by the name then." },
             "connectionId": { "type": "string", "description": "CWBA-393: a Helix VFS connection's id, set by the server on save, so a rename doesn't break the dataset and another connection that takes the name isn't used in its place" },
-            "folder": { "type": "string", "description": "Bucket and prefix under the connection" },
+            "folder": { "type": "string", "description": "Bucket and prefix under the connection; empty or left out for its root" },
             "pattern": { "type": "string", "description": "File names to consider, such as orders-*.csv; the newest is read" },
             "apiConnection": { "type": "string", "minLength": 1, "description": "A named API connection: base URL and headers" },
             "url": { "type": "string", "description": "Path and query under the API connection's base URL" },

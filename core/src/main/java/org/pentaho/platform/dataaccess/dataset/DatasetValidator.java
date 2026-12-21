@@ -216,8 +216,9 @@ public final class DatasetValidator {
     if ( !blank( r.getDataServiceConnection() ) ) {
       run.add( "source.file.remote.dataServiceConnection", "only goes with a transformation" );
     }
-    if ( vfs && blank( r.getFolder() ) ) {
-      run.add( "source.file.remote.folder", "is required: the bucket and prefix to look in" );
+    // An empty or missing folder is the connection's root (CWBA-515); only spaces are a mistake, not the root.
+    if ( vfs && r.getFolder() != null && !r.getFolder().isEmpty() && r.getFolder().isBlank() ) {
+      run.add( "source.file.remote.folder", "is only spaces: leave it empty for the connection's root" );
     } else if ( vfs && org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.climbs( r.getFolder() ) ) {
       run.add( "source.file.remote.folder", "may not contain .." );
     }

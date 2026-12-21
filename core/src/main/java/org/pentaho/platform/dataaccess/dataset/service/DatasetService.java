@@ -983,7 +983,7 @@ public class DatasetService {
     }
     requireFileAccess( connection, folder );
     try {
-      return sources.remote().list( connection, folder, pattern );
+      return sources.remote().list( connection, folder == null ? "" : folder, pattern );
     } catch ( java.io.IOException | RuntimeException e ) {
       throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "The folder couldn't be read: " + e.getMessage(), null, e );
     }
@@ -1207,9 +1207,9 @@ public class DatasetService {
         }
         List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found = vfs
           ? vfsFiles().list( r, owner, d.getName() )
-          : sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
+          : sources.remote().list( r.getConnection(), r.getFolder() == null ? "" : r.getFolder(), r.getPattern() );
         if ( found.isEmpty() ) {
-          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "No file in " + r.getFolder() + ( r.getPattern() == null
+          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "No file in " + ( r.getFolder() == null || r.getFolder().isEmpty() ? "the connection's root" : r.getFolder() ) + ( r.getPattern() == null
             ? "" : " matches " + r.getPattern() ), null, null );
         }
         org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found newest = found.get( 0 );
@@ -1225,7 +1225,7 @@ public class DatasetService {
             + files.getMaxBytes() / ( 1024 * 1024 ) + " MB, the most this server accepts", null, null );
         }
         try ( java.io.InputStream in = vfs ? vfsFiles().open( r, newest.name, owner, d.getName() )
-          : sources.remote().open( r.getConnection(), r.getFolder(), newest.name ) ) {
+          : sources.remote().open( r.getConnection(), r.getFolder() == null ? "" : r.getFolder(), newest.name ) ) {
           stored = files.store( id, name, in );
         }
       } else {
