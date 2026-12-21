@@ -72,6 +72,20 @@ public final class CatalogReplacement {
   }
 
   /**
+   * For a save that runs as the system on the caller's behalf, called as the caller: an existing catalog may only be
+   * replaced with the rights {@link #prepare(String)} asks for. The caller need not be able to see it.
+   *
+   * @throws MondrianCatalogServiceException when the current user may not change the catalog
+   */
+  public static void checkMayReplace( String name ) throws Exception {
+    IUnifiedRepository files = PentahoSystem.get( IUnifiedRepository.class );
+    RepositoryFile folder = SecurityHelper.getInstance().runAsSystem( () -> files.getFile( FOLDER + name ) );
+    if ( folder != null ) {
+      require( name, folder, new JcrAclNodeHelper( files ) );
+    }
+  }
+
+  /**
    * The settings for a catalog that takes over from another one under a new name: those of the earlier catalog, or
    * null when it has none or when there already is a catalog with the new name, which keeps its own.
    *
