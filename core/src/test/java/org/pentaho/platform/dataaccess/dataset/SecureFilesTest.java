@@ -192,8 +192,8 @@ public class SecureFilesTest {
   /** A repository with the secure folder and one file, whose permissions are kept as they are updated. */
   private static IUnifiedRepository repository( RepositoryFileAcl folderAcl, RepositoryFileAcl fileAcl, Map<Serializable, RepositoryFileAcl> acls ) {
     IUnifiedRepository repo = mock( IUnifiedRepository.class );
-    acls.put( "f", new RepositoryFileAcl.Builder( folderAcl ).id( "f" ).build() );
-    acls.put( "a", new RepositoryFileAcl.Builder( fileAcl ).id( "a" ).build() );
+    acls.put( "f", copy( folderAcl, "f" ) );
+    acls.put( "a", copy( fileAcl, "a" ) );
     when( repo.getFile( SecureFiles.FOLDER ) ).thenReturn( new RepositoryFile.Builder( "f", "secure" ).folder( true ).build() );
     when( repo.getFile( SecureFiles.FOLDER + "/x.json" ) ).thenReturn( new RepositoryFile.Builder( "a", "x.json" ).build() );
     when( repo.getAcl( any( Serializable.class ) ) ).thenAnswer( i -> acls.get( i.getArgument( 0 ) ) );
@@ -205,6 +205,11 @@ public class SecureFilesTest {
     when( repo.getDataForRead( "a", SimpleRepositoryFileData.class ) ).thenAnswer( i -> new SimpleRepositoryFileData(
       new ByteArrayInputStream( "{}".getBytes( StandardCharsets.UTF_8 ) ), "UTF-8", "application/json" ) );
     return repo;
+  }
+
+  /** The builder's copy turns inheriting off as it adds the entries, so it is set again. */
+  private static RepositoryFileAcl copy( RepositoryFileAcl acl, String id ) {
+    return new RepositoryFileAcl.Builder( acl ).id( id ).entriesInheriting( acl.isEntriesInheriting() ).build();
   }
 
   private static RepositoryFileAcl lockedFor( String role ) {

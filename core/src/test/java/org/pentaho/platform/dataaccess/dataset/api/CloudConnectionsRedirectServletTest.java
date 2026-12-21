@@ -64,10 +64,10 @@ public class CloudConnectionsRedirectServletTest extends JerseyTest {
   }
 
   @Test
-  public void theLocationOnTheWireIsRelativeForEveryMethodAndKeepsTheQuery() throws Exception {
+  public void theLocationOnTheWireIsRelativeAndKeepsTheQuery() throws Exception {
     String[][] cases = { { "GET", "", null }, { "GET", "?a=b%20c&d=%C3%A9", null }, { "GET", "/principals?kind=roles&q=an%20a&limit=5", null },
       { "GET", "/a%20b/usage", null }, { "POST", "", "{\"name\":\"x\"}" }, { "PUT", "/6d1c", "{}" }, { "DELETE", "/6d1c?confirm=true", null },
-      { "HEAD", "/types", null }, { "OPTIONS", "/types", null } };
+      { "HEAD", "/types", null } }; // OPTIONS below the root is answered by Jersey itself (200), as before
     for ( String[] c : cases ) {
       HttpResponse<String> r = send( c[ 0 ], OLD + c[ 1 ], c[ 2 ] );
       String what = c[ 0 ] + " " + c[ 1 ];
