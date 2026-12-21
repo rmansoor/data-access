@@ -33,6 +33,7 @@ import static org.junit.Assert.assertThrows;
 import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.RepositoryException;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.AnalysisService;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
@@ -95,6 +96,15 @@ public class AnalysisResourceTest {
     }
 
     verify( analysisResource, times( 2 ) ).downloadSchema( "analysisId" );
+  }
+
+  @Test
+  public void downloadOfAModelTheUserMayNotReadIsRefused() throws Exception {
+    doThrow( new UnifiedRepositoryAccessDeniedException( "only with permission to read it" ) )
+      .when( analysisResource.service ).doGetAnalysisFilesAsDownload( "analysisId" );
+    Response response = analysisResource.downloadSchema( "analysisId" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "{\"error\":\"only with permission to read it\"}", response.getEntity() );
   }
 
   @Test

@@ -32,7 +32,9 @@ import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.engine.IPentahoSession;
+import org.pentaho.platform.api.engine.ISecurityHelper;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
+import org.pentaho.platform.engine.security.SecurityHelper;
 import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
@@ -63,6 +65,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -113,7 +116,10 @@ public class AnalysisServiceTest {
   }
 
   @Before
-  public void setUp() {
+  public void setUp() throws Exception {
+    ISecurityHelper security = mock( ISecurityHelper.class );
+    when( security.runAsSystem( any() ) ).thenAnswer( call -> ( (Callable<?>) call.getArgument( 0 ) ).call() );
+    SecurityHelper.setMockInstance( security );
     analysisService = new AnalysisService();
     TestConnections.modelsNameOrdinaryConnections();
   }
@@ -122,6 +128,7 @@ public class AnalysisServiceTest {
   public void tearDown() throws Exception {
     Mockito.reset( metadataRepository, importer, policy, catalogService, permissionHandler );
     ModelSourceGuard.use( null );
+    SecurityHelper.setMockInstance( null );
   }
 
   private void policyAccess() {

@@ -46,6 +46,7 @@ import org.codehaus.enunciate.Facet;
 import org.codehaus.enunciate.jaxrs.ResponseCode;
 import org.codehaus.enunciate.jaxrs.StatusCodes;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
@@ -173,6 +174,8 @@ public class DataSourceWizardResource {
       return createAttachment( fileData, dswId );
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // its model's own permissions
     }
   }
 

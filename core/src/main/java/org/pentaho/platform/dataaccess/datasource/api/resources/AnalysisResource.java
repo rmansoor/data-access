@@ -21,6 +21,7 @@ import org.glassfish.jersey.media.multipart.FormDataParam;
 import org.codehaus.enunciate.Facet;
 import org.codehaus.enunciate.jaxrs.ResponseCode;
 import org.codehaus.enunciate.jaxrs.StatusCodes;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.RepositoryException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
@@ -137,6 +138,7 @@ public class AnalysisResource {
   @StatusCodes( {
       @ResponseCode( code = 200, condition = "Successfully downloaded the analysis file" ),
       @ResponseCode( code = 401, condition = "Unauthorized" ),
+      @ResponseCode( code = 403, condition = "User may not read this analysis datasource" ),
       @ResponseCode( code = 500, condition = "Unabled to download analysis file" )
   } )
   public Response downloadSchema( @PathParam( CATALOG_ID ) String catalog ) {
@@ -145,6 +147,8 @@ public class AnalysisResource {
       return createAttachment( fileData, catalog );
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // the model's own permissions
     } catch ( RepositoryException e ) {
       throw new WebApplicationException( Response.Status.BAD_REQUEST );
     }
