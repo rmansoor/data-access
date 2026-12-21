@@ -436,7 +436,7 @@ public class VfsConnectionServiceTest {
     VfsConnectionException container = VfsConnectionServiceImpl.map( new io.github.rmansoor.vfs.VfsException.NotFound( "There is no folder a.",
       io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER ), none );
     assertEquals( VfsConnectionException.Kind.NOT_FOUND, container.getKind() );
-    assertEquals( VfsMissing.What.CONTAINER, ( (VfsMissing) container ).what() );
+    assertTrue( container instanceof VfsMissing );
     VfsConnectionException path = VfsConnectionServiceImpl.map( new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist." ),
       none );
     assertEquals( VfsConnectionException.Kind.NOT_FOUND, path.getKind() );

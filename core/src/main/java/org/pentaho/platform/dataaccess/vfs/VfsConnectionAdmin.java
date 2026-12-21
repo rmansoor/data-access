@@ -30,6 +30,7 @@ import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetPermissions;
 import org.pentaho.platform.dataaccess.dataset.service.StoredDataset;
+import org.pentaho.platform.dataaccess.dataset.SecureFiles;
 import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets;
 
 import java.net.URI;
@@ -500,7 +501,7 @@ public class VfsConnectionAdmin {
       return store.getForChange();
     } catch ( VfsConnectionStore.Untrusted e ) {
       throw new DatasetApiException( Code.CONFLICT, e.getMessage() + ", so it is not used and can't be changed from here. "
-        + "Restore its permissions (only the Administrator role, nothing inherited) or restore the file from a backup; "
+        + "Restore its permissions (only the role " + SecureFiles.adminRole() + ", nothing inherited) or restore the file from a backup; "
         + "saving now would lose the connections in it" );
     }
   }

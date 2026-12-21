@@ -12,26 +12,33 @@
 package org.pentaho.platform.dataaccess.dataset;
 
 import org.junit.Test;
+import org.mockito.MockedStatic;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFilePermission;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileSid;
 import org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData;
+import org.pentaho.platform.engine.core.system.PentahoSystem;
 
 import java.io.ByteArrayInputStream;
+import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -170,5 +177,95 @@ public class SecureFilesTest {
     org.mockito.ArgumentCaptor<RepositoryFileAcl> updated = org.mockito.ArgumentCaptor.forClass( RepositoryFileAcl.class );
     verify( repo ).updateAcl( updated.capture() );
     assertTrue( SecureFiles.isAdminOnly( updated.getValue(), "Administrator" ) );
+  }
+
+  private static final String LOCKED_FOR_ADMINISTRATOR = "Administrator";
+
+  /** The platform as repository.spring.xml defines it, with a renamed administrator role; it has no other role bean. */
+  private static MockedStatic<PentahoSystem> platformWithAdminRole( String role ) {
+    MockedStatic<PentahoSystem> system = mockStatic( PentahoSystem.class );
+    system.when( () -> PentahoSystem.get( String.class, "singleTenantAdminAuthorityName", null ) ).thenReturn( role );
+    system.when( () -> PentahoSystem.get( String.class, "singleTenantAdminUserName", null ) ).thenReturn( "boss" );
+    return system;
+  }
+
+  /** A repository with the secure folder and one file, whose permissions are kept as they are updated. */
+  private static IUnifiedRepository repository( RepositoryFileAcl folderAcl, RepositoryFileAcl fileAcl, Map<Serializable, RepositoryFileAcl> acls ) {
+    IUnifiedRepository repo = mock( IUnifiedRepository.class );
+    acls.put( "f", new RepositoryFileAcl.Builder( folderAcl ).id( "f" ).build() );
+    acls.put( "a", new RepositoryFileAcl.Builder( fileAcl ).id( "a" ).build() );
+    when( repo.getFile( SecureFiles.FOLDER ) ).thenReturn( new RepositoryFile.Builder( "f", "secure" ).folder( true ).build() );
+    when( repo.getFile( SecureFiles.FOLDER + "/x.json" ) ).thenReturn( new RepositoryFile.Builder( "a", "x.json" ).build() );
+    when( repo.getAcl( any( Serializable.class ) ) ).thenAnswer( i -> acls.get( i.getArgument( 0 ) ) );
+    when( repo.updateAcl( any( RepositoryFileAcl.class ) ) ).thenAnswer( i -> {
+      RepositoryFileAcl a = i.getArgument( 0 );
+      acls.put( a.getId(), a );
+      return a;
+    } );
+    when( repo.getDataForRead( "a", SimpleRepositoryFileData.class ) ).thenAnswer( i -> new SimpleRepositoryFileData(
+      new ByteArrayInputStream( "{}".getBytes( StandardCharsets.UTF_8 ) ), "UTF-8", "application/json" ) );
+    return repo;
+  }
+
+  private static RepositoryFileAcl lockedFor( String role ) {
+    return SecureFiles.newAdminOnly( role );
+  }
+
+  @Test
+  public void theAdministratorRoleAndUserAreThePlatforms() {
+    assertEquals( "without a platform, its defaults", "Administrator", SecureFiles.adminRole() );
+    try ( MockedStatic<PentahoSystem> system = platformWithAdminRole( "Helix Admins" ) ) {
+      assertEquals( "Helix Admins", SecureFiles.adminRole() );
+      assertEquals( "boss", SecureFiles.adminUser() );
+    }
+  }
+
+  @Test
+  public void aFileLockedForTheFormerFixedNameStaysReadableAndGetsTheServersOwnRole() throws Exception {
+    try ( MockedStatic<PentahoSystem> system = platformWithAdminRole( "Helix Admins" ) ) {
+      Map<Serializable, RepositoryFileAcl> acls = new HashMap<>();
+      IUnifiedRepository repo = repository( lockedFor( LOCKED_FOR_ADMINISTRATOR ), lockedFor( LOCKED_FOR_ADMINISTRATOR ), acls );
+
+      assertEquals( "{}", SecureFiles.read( repo, "x.json", null ) );
+
+      for ( String id : new String[] { "f", "a" } ) {
+        assertEquals( "owner USER boss, own entries, ROLE Helix Admins", SecureFiles.describe( acls.get( id ) ) );
+      }
+      SecureFiles.read( repo, "x.json", null );
+      verify( repo, org.mockito.Mockito.times( 2 ) ).updateAcl( any( RepositoryFileAcl.class ) ); // once each, not on every read
+    }
+  }
+
+  @Test
+  public void pentahosStoredFormWithoutEntriesNeedsNoChange() throws Exception {
+    try ( MockedStatic<PentahoSystem> system = platformWithAdminRole( "Helix Admins" ) ) {
+      RepositoryFileAcl none = new RepositoryFileAcl.Builder( "boss" ).entriesInheriting( false ).build();
+      IUnifiedRepository repo = repository( none, none, new HashMap<>() );
+      assertEquals( "{}", SecureFiles.read( repo, "x.json", null ) );
+      verify( repo, org.mockito.Mockito.never() ).updateAcl( any( RepositoryFileAcl.class ) );
+    }
+  }
+
+  @Test
+  public void aRenamedRoleDoesNotMakeLooserPermissionsAcceptable() {
+    try ( MockedStatic<PentahoSystem> system = platformWithAdminRole( "Helix Admins" ) ) {
+      RepositoryFileAcl locked = lockedFor( LOCKED_FOR_ADMINISTRATOR );
+      RepositoryFileAcl shared = new RepositoryFileAcl.Builder( locked ).ace( "suzy", RepositoryFileSid.Type.USER, RepositoryFilePermission.READ ).build();
+      RepositoryFileAcl inheriting = new RepositoryFileAcl.Builder( locked ).entriesInheriting( true ).build();
+      RepositoryFileAcl suzys = new RepositoryFileAcl.Builder( locked ).owner( new RepositoryFileSid( "suzy" ) ).build();
+      for ( RepositoryFileAcl loose : new RepositoryFileAcl[] { shared, inheriting, suzys } ) {
+        Map<Serializable, RepositoryFileAcl> acls = new HashMap<>();
+        IUnifiedRepository repo = repository( lockedFor( "Helix Admins" ), loose, acls );
+        assertThrows( SecureFiles.describe( loose ), IllegalStateException.class, () -> SecureFiles.read( repo, "x.json", null ) );
+        verify( repo, org.mockito.Mockito.never() ).updateAcl( any( RepositoryFileAcl.class ) );
+      }
+    }
+  }
+
+  @Test
+  public void withTheDefaultRoleAReadNeverChangesPermissions() throws Exception {
+    IUnifiedRepository repo = repository( acl( false, ADMIN ), acl( false, ADMIN ), new HashMap<>() );
+    assertEquals( "{}", SecureFiles.read( repo, "x.json", null ) );
+    verify( repo, org.mockito.Mockito.never() ).updateAcl( any( RepositoryFileAcl.class ) );
   }
 }

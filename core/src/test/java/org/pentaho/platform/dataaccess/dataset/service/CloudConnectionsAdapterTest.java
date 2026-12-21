@@ -221,8 +221,8 @@ public class CloudConnectionsAdapterTest {
     }
 
     // a connection deleted since the check isn't a folder to create either
-    assertFalse( CloudConnectionsService.isMissingFolder( new org.pentaho.platform.dataaccess.vfs.VfsMissing(
-      org.pentaho.platform.dataaccess.vfs.VfsMissing.What.CONNECTION, "There is no folder x." ) ) );
+    assertFalse( CloudConnectionsService.isMissingFolder( org.junit.Assert.assertThrows( org.pentaho.platform.api.vfs.VfsConnectionException.class,
+      () -> service.vfsService().outputFolders( "pat", "deleted", "reports" ) ) ) );
 
     // anything else the store reports stays a failure
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
