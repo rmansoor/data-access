@@ -31,7 +31,8 @@ import java.util.regex.Pattern;
 
 /**
  * Files uploaded to datasets, one folder per dataset under a root outside the web application's
- * public paths ({@code system/data-access/uploads}). The server names each file; a stored file is
+ * public paths ({@code system/helix-data/uploads}; before CWBA-754, {@code system/data-access/uploads}, inside the plugin's
+ * own folder, which is still read when a file isn't in the new root and is copied to it once at start, see {@link UploadsMove}). The server names each file; a stored file is
  * addressed as {@code <dataset id>/<uuid>.<ext>}, which is what {@code source.file.path} holds and
  * the only shape {@link #locate} accepts, so nothing a client sends can reach another path.
  * <p>
@@ -46,6 +47,7 @@ public class DatasetFiles implements FileLocator {
   private static final int SNIFF_BYTES = 8192;
 
   private final Supplier<Path> root;
+  private final Supplier<Path> oldRoot;
   private final long maxBytes;
 
   /**
@@ -53,7 +55,18 @@ public class DatasetFiles implements FileLocator {
    * @param maxBytes the largest file accepted
    */
   public DatasetFiles( Supplier<Path> root, long maxBytes ) {
+    this( root, () -> null, maxBytes );
+  }
+
+  /**
+   * @param root the uploads folder; created when first needed
+   * @param oldRoot where uploads were kept before (CWBA-754), or a supplier of null: read when a file isn't in
+   *                {@code root}, and cleared along with it when a file or a dataset is deleted; never written
+   * @param maxBytes the largest file accepted
+   */
+  public DatasetFiles( Supplier<Path> root, Supplier<Path> oldRoot, long maxBytes ) {
     this.root = root;
+    this.oldRoot = oldRoot;
     this.maxBytes = maxBytes;
   }
 
@@ -85,6 +98,7 @@ public class DatasetFiles implements FileLocator {
     Path temp = null;
     try {
       Files.createDirectories( folder );
+      OwnerOnly.folder( folder );
       temp = Files.createTempFile( folder, ".upload-", ".part" );
       long size = copy( body, temp );
       if ( size == 0 ) {
@@ -96,6 +110,7 @@ public class DatasetFiles implements FileLocator {
         throw new DatasetApiException( Code.UNSUPPORTED_FILE, "file", "xlsx".equals( ext ) ? "The file isn't an Excel workbook (.xlsx)"
           : "parquet".equals( ext ) ? "The file isn't a Parquet file" : "The file isn't text, so it can't be read as CSV", null, null );
       }
+      OwnerOnly.file( temp );
       Files.move( temp, root.get().resolve( name ), StandardCopyOption.ATOMIC_MOVE );
       temp = null;
       return name;
@@ -112,13 +127,30 @@ public class DatasetFiles implements FileLocator {
     }
   }
 
+  /** The stored file in the uploads folder, else in the old one (CWBA-754: a file the copy at start hasn't reached). */
   @Override
   public Optional<Path> locate( String name ) {
     if ( name == null || !STORED.matcher( name ).matches() ) {
       return Optional.empty();
     }
-    Path p = root.get().resolve( name );
-    return Files.isRegularFile( p ) ? Optional.of( p ) : Optional.empty();
+    for ( Path r : roots() ) {
+      Path p = r.resolve( name );
+      if ( Files.isRegularFile( p, java.nio.file.LinkOption.NOFOLLOW_LINKS ) ) {
+        return Optional.of( p );
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** The uploads folder, then the old one when there is one. */
+  private java.util.List<Path> roots() {
+    java.util.List<Path> out = new java.util.ArrayList<>( 2 );
+    out.add( root.get() );
+    Path old = oldRoot.get();
+    if ( old != null && !old.toAbsolutePath().normalize().equals( out.get( 0 ).toAbsolutePath().normalize() ) ) {
+      out.add( old );
+    }
+    return out;
   }
 
   /** Whether {@code path} names a file this store keeps (as opposed to a legacy upload). */
@@ -126,33 +158,42 @@ public class DatasetFiles implements FileLocator {
     return path != null && STORED.matcher( path ).matches();
   }
 
-  /** Deletes one stored file; logs rather than fails, since nothing points at it any more. */
+  /**
+   * Deletes one stored file, from the uploads folder and the old one (CWBA-754), so deleted data neither stays on disk
+   * nor comes back through the fallback read; logs rather than fails, since nothing points at it any more.
+   */
   public void delete( String name ) {
-    locate( name ).ifPresent( p -> {
+    if ( name == null || !STORED.matcher( name ).matches() ) {
+      return;
+    }
+    for ( Path r : roots() ) {
+      Path p = r.resolve( name );
       try {
         Files.deleteIfExists( p );
       } catch ( IOException e ) {
         LOG.warn( "Could not delete the uploaded file " + p, e );
       }
-    } );
+    }
   }
 
-  /** Deletes every file of a deleted dataset, and its folder. */
+  /** Deletes every file of a deleted dataset, and its folder, in the uploads folder and the old one. */
   public void deleteAll( String datasetId ) {
     if ( datasetId == null || !datasetId.matches( "[a-z0-9][a-z0-9-]{0,59}" ) ) {
       return;
     }
-    Path folder = root.get().resolve( datasetId );
-    if ( !Files.isDirectory( folder ) ) {
-      return;
-    }
-    try ( DirectoryStream<Path> files = Files.newDirectoryStream( folder ) ) {
-      for ( Path f : files ) {
-        Files.deleteIfExists( f );
+    for ( Path r : roots() ) { // and the old folder (CWBA-754)
+      Path folder = r.resolve( datasetId );
+      if ( !Files.isDirectory( folder, java.nio.file.LinkOption.NOFOLLOW_LINKS ) ) {
+        continue;
       }
-      Files.deleteIfExists( folder );
-    } catch ( IOException e ) {
-      LOG.warn( "Could not delete the uploads of dataset " + datasetId, e );
+      try ( DirectoryStream<Path> files = Files.newDirectoryStream( folder ) ) {
+        for ( Path f : files ) {
+          Files.deleteIfExists( f );
+        }
+        Files.deleteIfExists( folder );
+      } catch ( IOException e ) {
+        LOG.warn( "Could not delete the uploads of dataset " + datasetId, e );
+      }
     }
   }
 
