@@ -2755,6 +2755,16 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "schema", "The schema " + why,
         List.of( new DatasetProblem( "schema", why ) ), null );
     }
+    // CWBA-413: uploaded data goes in a database of its own, not the server's; one already in use may stay chosen
+    StagingConfig current = sources.staging();
+    String wanted = settings.getConnection();
+    if ( wanted != null && org.pentaho.platform.dataaccess.dataset.source.StagingDefault.platformDatabase( wanted )
+      && !wanted.trim().equalsIgnoreCase( String.valueOf( current.connection() ).trim() ) ) {
+      String why = "is one of the server's own databases (\"" + wanted + "\"); uploaded data goes in a database of its own,"
+        + " such as " + org.pentaho.platform.dataaccess.dataset.source.StagingDefault.DATASETS;
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "connection", "The connection " + why,
+        List.of( new DatasetProblem( "connection", why ) ), null );
+    }
     if ( settings.getConnection() != null && !sources.connectionExists( settings.getConnection() ) ) {
       String why = "names no connection this server can open (\"" + settings.getConnection() + "\")";
       throw new DatasetApiException( Code.VALIDATION_FAILED, "connection", "The connection " + why,

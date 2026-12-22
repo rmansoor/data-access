@@ -62,4 +62,18 @@ public class PlatformConnectionProvider implements ConnectionProvider {
     }
     return ds.getConnection();
   }
+
+  /** Whether the server's own configuration (JNDI) has a data source of this name; nothing is opened. */
+  static boolean serverHas( String name ) {
+    Thread thread = Thread.currentThread();
+    ClassLoader before = thread.getContextClassLoader();
+    try {
+      thread.setContextClassLoader( PentahoSystem.class.getClassLoader() );
+      return PooledDatasourceHelper.getJndiDataSource( name ) != null;
+    } catch ( DBDatasourceServiceException | RuntimeException e ) {
+      return false;
+    } finally {
+      thread.setContextClassLoader( before );
+    }
+  }
 }

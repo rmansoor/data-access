@@ -46,7 +46,10 @@
   <!-- <data-access-datasource-load-threads>4</data-access-datasource-load-threads> -->
 
   <!-- settings for Agile Data Access -->
-  <data-access-staging-jndi>Hibernate</data-access-staging-jndi>
+  <!-- Where data from uploaded files is loaded (CWBA-413): Datasets, a database of its own (jdbc/Datasets). A server
+       without that data source loads into Hibernate, as before, and says so at start-up. Administrators can choose
+       another connection in the console; the datasets loaded before keep their tables until they are moved. -->
+  <data-access-staging-jndi>Datasets</data-access-staging-jndi>
 
   <!-- Datasets: the largest CSV file that can be uploaded to a dataset, in MB (500 when unset).
        Uploaded files are kept in system/data-access/uploads, one folder per dataset. -->

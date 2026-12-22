@@ -75,8 +75,13 @@ public class AgileHelper {
     return filename.replace( '.', '_' );
   }
 
+  /**
+   * The staging connection settings.xml names; {@code Datasets} on a server that lacks that data source is the
+   * platform's database, as before CWBA-413 ({@link org.pentaho.platform.dataaccess.dataset.source.StagingDefault}).
+   */
   public static String getJndiName() {
-    return PentahoSystem.getSystemSetting( SETTINGS_FILE, STAGING_JNDI, null );
+    return org.pentaho.platform.dataaccess.dataset.source.StagingDefault.resolve(
+      PentahoSystem.getSystemSetting( SETTINGS_FILE, STAGING_JNDI, null ) );
   }
 
   public static int getCsvSampleRowSize() {
