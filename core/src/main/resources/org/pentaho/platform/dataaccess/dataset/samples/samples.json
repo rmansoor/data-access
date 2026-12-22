@@ -1,7 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
   "datasets": [
     { "id": "healthcare-encounters-by-region", "since": 1, "file": "healthcare-encounters-by-region.json" },
-    { "id": "saas-mrr-by-plan", "since": 1, "file": "saas-mrr-by-plan.json" }
+    { "id": "saas-mrr-by-plan", "since": 1, "file": "saas-mrr-by-plan.json" },
+    { "id": "retail-sales-by-region", "since": 2, "file": "retail-sales-by-region.json" }
   ]
 }
