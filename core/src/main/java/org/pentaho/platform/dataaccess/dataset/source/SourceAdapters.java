@@ -612,16 +612,30 @@ public final class SourceAdapters {
 
   private static org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel defaultModel(
     org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings s ) {
+    String key = blank( s.getApiKey() ) ? null : s.getApiKey();
     switch ( s.getProvider() ) {
       case CLAUDE:
-        return s.getApiKey() == null || s.getApiKey().isBlank() ? null
-          : new org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel( s.getApiKey(), s.getModel() );
+        return key == null ? null : new org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel( key, s.getModel() );
       case ON_PREM:
-        return s.getEndpoint() == null || s.getEndpoint().isBlank() ? null
-          : new org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel( s.getEndpoint(), s.getModel(), s.getApiKey() );
+        return blank( s.getEndpoint() ) ? null
+          : new org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel( s.getEndpoint(), s.getModel(), key );
+      case OPENAI:
+        return key == null || blank( s.getModel() ) ? null
+          : org.pentaho.platform.dataaccess.dataset.assistant.ChatCompletionsModel.openAi( null, key, s.getModel().trim() );
+      case AZURE_OPENAI:
+        return key == null || blank( s.getEndpoint() ) || blank( s.getDeployment() ) || blank( s.getApiVersion() ) ? null
+          : org.pentaho.platform.dataaccess.dataset.assistant.ChatCompletionsModel.azure( s.getEndpoint(), s.getDeployment(),
+          s.getApiVersion(), key );
+      case GEMINI:
+        return key == null || blank( s.getModel() ) ? null
+          : new org.pentaho.platform.dataaccess.dataset.assistant.GeminiDescriptionModel( null, key, s.getModel() );
       default:
         return null;
     }
+  }
+
+  private static boolean blank( String v ) {
+    return v == null || v.isBlank();
   }
 
   private org.pentaho.platform.dataaccess.dataset.service.DatasetVersions versions =

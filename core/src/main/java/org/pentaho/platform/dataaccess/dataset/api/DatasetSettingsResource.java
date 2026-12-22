@@ -15,6 +15,7 @@ package org.pentaho.platform.dataaccess.dataset.api;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -68,8 +69,8 @@ public class DatasetSettingsResource {
   }
 
   /**
-   * The modeling assistant (CWBA-79): {@code {enabled, provider: NONE|CLAUDE|ON_PREM, model, endpoint, apiKeySet,
-   * sendsData}}. Anyone who may see datasets reads it (the console shows or hides the assistant); the key is never returned.
+   * The modeling assistant (CWBA-79): {@code {enabled, provider: NONE|CLAUDE|OPENAI|AZURE_OPENAI|GEMINI|ON_PREM, model, endpoint,
+   * deployment, apiVersion, apiKeySet, sendsData}}. Anyone who may see datasets reads it (the console shows or hides the assistant); the key is never returned.
    */
   @GET
   @Path( "assistant" )
@@ -77,7 +78,7 @@ public class DatasetSettingsResource {
     return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().assistantSettings() ) ).build() );
   }
 
-  /** Administrators only. {@code {enabled, provider, model, endpoint, apiKey}}: apiKey left out keeps the saved one, "" removes it. */
+  /** Administrators only. {@code {enabled, provider, model, endpoint, deployment, apiVersion, apiKey}}: apiKey left out keeps the saved one, "" removes it. */
   @PUT
   @Path( "assistant" )
   @Consumes( MediaType.APPLICATION_JSON )
@@ -94,6 +95,29 @@ public class DatasetSettingsResource {
         throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
       }
       return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setAssistantSettings( settings ) ) ).build();
+    } );
+  }
+
+  /**
+   * Administrators only (CWBA-751): tries the settings in the body, unsaved, with one small call. {@code {ok, error}}: the
+   * provider's error text, never the key. apiKey left out uses the saved one (for the same provider).
+   */
+  @POST
+  @Path( "assistant/test" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response testAssistant( String body ) {
+    return DatasetsResource.respond( () -> {
+      if ( body == null || body.trim().isEmpty() ) {
+        throw new DatasetApiException( Code.INVALID_REQUEST, "Send the assistant's settings as JSON in the request body" );
+      }
+      org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings;
+      try {
+        settings = DatasetsResource.MAPPER.readValue( body, org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.class );
+      } catch ( JsonProcessingException e ) {
+        DatasetFormatException f = DatasetJson.explain( e );
+        throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+      }
+      return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().testAssistant( settings ) ) ).build();
     } );
   }
 

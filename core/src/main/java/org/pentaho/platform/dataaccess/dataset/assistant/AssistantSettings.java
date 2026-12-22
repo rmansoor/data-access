@@ -28,12 +28,13 @@ import java.util.function.Supplier;
 /**
  * The modeling assistant's settings (CWBA-79), an administrator's to change. On by default with no language model: the
  * rule-based suggestions then read the dataset on the server and send nothing anywhere. A model adds business
- * descriptions and a plain-words explanation: Claude (an API key; data leaves the server) or an OpenAI-compatible
- * endpoint on the customer's own network (Ollama, vLLM… for air-gapped servers).
+ * descriptions and a plain-words explanation: Claude, OpenAI, Azure OpenAI or Gemini (an API key; data leaves the server),
+ * or another OpenAI-compatible endpoint (on the customer's own network, such as Ollama or vLLM for air-gapped servers,
+ * or a hosted one such as Mistral, Groq or OpenRouter). CWBA-751 added OpenAI, Azure OpenAI and Gemini.
  */
 @JsonInclude( JsonInclude.Include.NON_NULL )
 @JsonIgnoreProperties( ignoreUnknown = true )
-@JsonPropertyOrder( { "enabled", "provider", "model", "endpoint", "apiKey" } )
+@JsonPropertyOrder( { "enabled", "provider", "model", "endpoint", "deployment", "apiVersion", "apiKey" } )
 public class AssistantSettings {
 
   public enum Provider {
@@ -41,8 +42,27 @@ public class AssistantSettings {
     NONE,
     /** Anthropic's Claude API: column names, types, statistics and a few values are sent to it. */
     CLAUDE,
-    /** An OpenAI-compatible chat completions endpoint the customer runs. */
-    ON_PREM
+    /**
+     * Another OpenAI-compatible chat completions endpoint: one the customer runs, or a hosted one (Mistral, Groq,
+     * OpenRouter…). The name stays for the settings saved before CWBA-751.
+     */
+    ON_PREM,
+    /** OpenAI's API: a key and a model. */
+    OPENAI,
+    /** Azure OpenAI: the resource's endpoint, a deployment, an API version and a key. */
+    AZURE_OPENAI,
+    /** Google's Gemini API: a key and a model. */
+    GEMINI;
+
+    /** Whether the provider is outside the customer's network, so suggestions send column facts to it. */
+    public boolean sendsData() {
+      return this == CLAUDE || this == OPENAI || this == AZURE_OPENAI || this == GEMINI;
+    }
+
+    /** Whether it can't work without a key. */
+    public boolean needsKey() {
+      return sendsData();
+    }
   }
 
   /** The Claude model when none is set. */
@@ -51,8 +71,12 @@ public class AssistantSettings {
   private boolean enabled = true;
   private Provider provider = Provider.NONE;
   private String model;
-  /** For ON_PREM: the base URL, such as http://llm.internal:11434/v1. */
+  /** For ON_PREM: the base URL, such as http://llm.internal:11434/v1; for AZURE_OPENAI: https://NAME.openai.azure.com. */
   private String endpoint;
+  /** For AZURE_OPENAI: the deployment's name (it says the model). */
+  private String deployment;
+  /** For AZURE_OPENAI: the API version, such as 2024-10-21. */
+  private String apiVersion;
   /** Kept in the repository's /etc (administrators and the system only); never returned. */
   private String apiKey;
 
@@ -88,6 +112,22 @@ public class AssistantSettings {
     this.endpoint = endpoint;
   }
 
+  public String getDeployment() {
+    return deployment;
+  }
+
+  public void setDeployment( String deployment ) {
+    this.deployment = deployment;
+  }
+
+  public String getApiVersion() {
+    return apiVersion;
+  }
+
+  public void setApiVersion( String apiVersion ) {
+    this.apiVersion = apiVersion;
+  }
+
   public String getApiKey() {
     return apiKey;
   }
@@ -98,7 +138,7 @@ public class AssistantSettings {
 
   /** The settings as an API shows them: the key left out, only whether there is one. */
   @JsonInclude( JsonInclude.Include.NON_NULL )
-  @JsonPropertyOrder( { "enabled", "provider", "model", "endpoint", "apiKeySet", "sendsData" } )
+  @JsonPropertyOrder( { "enabled", "provider", "model", "endpoint", "deployment", "apiVersion", "apiKeySet", "sendsData" } )
   public static final class View {
     private final AssistantSettings s;
 
@@ -122,13 +162,21 @@ public class AssistantSettings {
       return s.getEndpoint();
     }
 
+    public String getDeployment() {
+      return s.getDeployment();
+    }
+
+    public String getApiVersion() {
+      return s.getApiVersion();
+    }
+
     public boolean isApiKeySet() {
       return s.getApiKey() != null && !s.getApiKey().isBlank();
     }
 
-    /** Whether suggestions send anything outside the server (Claude). */
+    /** Whether suggestions send anything outside the server (Claude, OpenAI, Azure OpenAI, Gemini). */
     public boolean isSendsData() {
-      return s.isEnabled() && s.getProvider() == Provider.CLAUDE;
+      return s.isEnabled() && s.getProvider().sendsData();
     }
   }
 

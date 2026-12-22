@@ -67,6 +67,8 @@ public class AssistantTest {
   /** What the stand-in model was told, and whether there is one. */
   private final AtomicReference<DescriptionModel.Input> told = new AtomicReference<>();
   private boolean withModel;
+  /** What the stand-in model throws, if anything (CWBA-751). */
+  private RuntimeException failWith;
 
   @BeforeClass
   public static void databaseTypes() throws Exception {
@@ -116,6 +118,9 @@ public class AssistantTest {
     }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ),
       new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( published ).withConnections( TestConnections.pooled( db, "SampleData" ) )
         .withAssistant( settings ).withModels( s -> !withModel ? null : input -> {
+          if ( failWith != null ) {
+            throw failWith;
+          }
           told.set( input );
           return new DescriptionModel.Output( "Orders of model cars and planes, by customer, product and time.",
             List.of( new DescriptionModel.Described( "status", "Where the order stands: shipped, on hold, cancelled." ),
@@ -313,6 +318,118 @@ public class AssistantTest {
     } finally {
       server.stop( 0 );
     }
+  }
+
+  @Test
+  public void openAiAzureAndGeminiAreSavedLikeClaudeAndSendData() throws Exception {
+    AssistantSettings openAi = new AssistantSettings();
+    openAi.setProvider( AssistantSettings.Provider.OPENAI );
+    openAi.setModel( "gpt-test" );
+    openAi.setApiKey( "test-openai-key" );
+    AssistantSettings.View v = service.setAssistantSettings( openAi );
+    assertTrue( v.isApiKeySet() );
+    assertTrue( "OpenAI is outside the customer's network", v.isSendsData() );
+    assertFalse( mapper.writeValueAsString( v ).contains( "test-openai-key" ) );
+
+    // Switching provider doesn't hand the saved key to the next one.
+    AssistantSettings gemini = new AssistantSettings();
+    gemini.setProvider( AssistantSettings.Provider.GEMINI );
+    gemini.setModel( "gemini-test" );
+    v = service.setAssistantSettings( gemini );
+    assertFalse( v.isApiKeySet() );
+    assertTrue( v.isSendsData() );
+
+    AssistantSettings azure = new AssistantSettings();
+    azure.setProvider( AssistantSettings.Provider.AZURE_OPENAI );
+    azure.setEndpoint( "http://sales.openai.azure.com" );
+    azure.setDeployment( "sales-gpt" );
+    azure.setApiVersion( "2024-10-21" );
+    try {
+      service.setAssistantSettings( azure );
+      fail( "Azure is https only" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( "endpoint", e.getPath() );
+    }
+    azure.setEndpoint( "https://sales.openai.azure.com" );
+    azure.setDeployment( "sales/../gpt" );
+    try {
+      service.setAssistantSettings( azure );
+      fail( "a deployment is a name, not a path" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( "deployment", e.getPath() );
+    }
+    azure.setDeployment( "sales-gpt" );
+    azure.setApiKey( "test-azure-key" );
+    v = service.setAssistantSettings( azure );
+    assertEquals( "sales-gpt", v.getDeployment() );
+    assertEquals( "2024-10-21", v.getApiVersion() );
+    assertTrue( v.isSendsData() );
+    assertEquals( "test-azure-key", settings.get().getApiKey() );
+  }
+
+  @Test
+  public void onPremSettingsSavedBeforeKeepWorking() throws Exception {
+    // As saved before CWBA-751.
+    AssistantSettings old = mapper.readValue( "{\"enabled\":true,\"provider\":\"ON_PREM\",\"model\":\"llama3\","
+      + "\"endpoint\":\"http://llm.internal/v1\"}", AssistantSettings.class );
+    settings.set( old );
+    AssistantSettings.View v = service.assistantSettings();
+    assertEquals( AssistantSettings.Provider.ON_PREM, v.getProvider() );
+    assertFalse( "an endpoint on the customer's network", v.isSendsData() );
+    assertTrue( new SourceAdapters( new ArrayList<>() ).model( settings.get() ) instanceof OnPremDescriptionModel );
+    // Saved again unchanged, its key stays.
+    AssistantSettings withKey = settings.get();
+    withKey.setApiKey( "test-local-key" );
+    settings.set( withKey );
+    AssistantSettings again = mapper.readValue( "{\"enabled\":true,\"provider\":\"ON_PREM\",\"model\":\"llama3\","
+      + "\"endpoint\":\"http://llm.internal/v1\"}", AssistantSettings.class );
+    assertTrue( service.setAssistantSettings( again ).isApiKeySet() );
+  }
+
+  @Test
+  public void theTestButtonMakesOneCallAndGivesTheProvidersError() {
+    AssistantSettings openAi = new AssistantSettings();
+    openAi.setProvider( AssistantSettings.Provider.OPENAI );
+    openAi.setModel( "gpt-test" );
+    openAi.setApiKey( "test-openai-key" );
+
+    withModel = false;
+    DatasetService.AssistantTest t = service.testAssistant( openAi );
+    assertFalse( t.isOk() );
+    assertTrue( t.getError(), t.getError().startsWith( "The language model isn't set up completely" ) );
+
+    withModel = true;
+    t = service.testAssistant( openAi );
+    assertTrue( t.isOk() );
+    assertNull( t.getError() );
+    assertEquals( "Connection test", told.get().dataset() );
+    assertEquals( "nothing saved", AssistantSettings.Provider.NONE, settings.get().getProvider() );
+
+    failWith = new IllegalStateException( "OpenAI answered 429: Rate limit reached" );
+    t = service.testAssistant( openAi );
+    assertFalse( t.isOk() );
+    assertEquals( "OpenAI answered 429: Rate limit reached", t.getError() );
+
+    admin = false;
+    try {
+      service.testAssistant( openAi );
+      fail();
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
+  }
+
+  @Test
+  public void eachProviderSaysWhatItStillNeeds() {
+    AssistantSettings azure = new AssistantSettings();
+    azure.setProvider( AssistantSettings.Provider.AZURE_OPENAI );
+    azure.setEndpoint( "https://sales.openai.azure.com" );
+    DatasetService.AssistantTest t = service.testAssistant( azure );
+    assertEquals( "The language model isn't set up completely (no API key, no deployment, no API version)", t.getError() );
+    AssistantSettings gemini = new AssistantSettings();
+    gemini.setProvider( AssistantSettings.Provider.GEMINI );
+    gemini.setApiKey( "test-gemini-key" );
+    assertEquals( "The language model isn't set up completely (no model)", service.testAssistant( gemini ).getError() );
   }
 
   @Test
