@@ -403,6 +403,11 @@ public class DatasetService {
     if ( staged != null && sources.canStage() ) {
       sources.stager().drop( id, d.getSource().getConnection(), staged );
     }
+    DatasetDefinition.MovedFrom moved = d.getSource() == null || d.getSource().getFile() == null ? null
+      : d.getSource().getFile().getMovedFrom();
+    if ( moved != null && sources.canStage() ) {
+      sources.stager().drop( id, moved.getConnection(), moved.getTable() ); // CWBA-413: the table a move left behind
+    }
     if ( sources.hasFiles() ) {
       sources.files().deleteAll( id );
     }
@@ -2732,6 +2737,134 @@ public class DatasetService {
     }
   }
 
+  /**
+   * What moving the data of datasets loaded from files to {@code to} would do (CWBA-413); nothing is changed.
+   * Administrators only.
+   */
+  public StagingMove.Report planStagingMove( String to, String schema ) {
+    requireAdministrator( "Only an administrator can move where uploaded files are loaded" );
+    return stagingMove().plan( to, schema );
+  }
+
+  /**
+   * Starts moving the data of datasets loaded from files to {@code to}, in the background, and from then on loads
+   * uploaded files there (CWBA-413). Administrators only. A move already running is returned instead.
+   */
+  public StagingMove.Report startStagingMove( String to, String schema ) {
+    requireAdministrator( "Only an administrator can move where uploaded files are loaded" );
+    return stagingMove().start( to, schema );
+  }
+
+  /** The move running now or the last one; NOT_FOUND when none ran since the server started. Administrators only. */
+  public StagingMove.Report stagingMoveStatus() {
+    requireAdministrator( "Only an administrator can move where uploaded files are loaded" );
+    return stagingMove().status().orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND,
+      "No move of uploaded data ran since the server started" ) );
+  }
+
+  StagingMove stagingMove() {
+    if ( !sources.canStage() ) {
+      throw new DatasetApiException( Code.NOT_IMPLEMENTED, "This server doesn't load uploaded files" );
+    }
+    StagingConfig config = sources.staging();
+    String user = currentUser.get();
+    return new StagingMove( new StagingMove.Environment() {
+      @Override
+      public List<StoredDataset> list() {
+        return store.list();
+      }
+
+      @Override
+      public java.util.Optional<StoredDataset> load( String id ) {
+        return store.load( id );
+      }
+
+      @Override
+      public StoredDataset update( DatasetDefinition d, String expectedVersion ) {
+        return store.update( d, expectedVersion );
+      }
+
+      @Override
+      public java.sql.Connection open( String connection ) throws java.sql.SQLException {
+        return sources.connections().open( connection );
+      }
+
+      @Override
+      public boolean exists( String connection ) {
+        return sources.connectionExists( connection );
+      }
+
+      @Override
+      public boolean loading( String id ) {
+        StagingJobs.Job job = sources.jobs().last( id );
+        return job != null && job.getState() == StagingJobs.State.RUNNING;
+      }
+
+      @Override
+      public Boolean reloadable( DatasetDefinition.FileSource f ) {
+        if ( f.getRemote() != null ) {
+          return null;
+        }
+        List<String> paths = new ArrayList<>();
+        paths.add( f.getPath() );
+        if ( f.getAppended() != null ) {
+          f.getAppended().forEach( a -> paths.add( a.getPath() ) );
+        }
+        for ( String p : paths ) {
+          if ( p == null || !sources.hasFiles() || ( DatasetFiles.isStored( p ) && sources.files().locate( p ).isEmpty() ) ) {
+            return false;
+          }
+        }
+        return true;
+      }
+
+      @Override
+      public boolean canPublish() {
+        return sources.canPublish();
+      }
+
+      @Override
+      public void republish( DatasetDefinition d ) {
+        DatasetService.this.republish( d );
+      }
+
+      @Override
+      public void stageInto( String connection, String schema ) {
+        config.save( new StagingSettings( connection, schema ) );
+      }
+
+      @Override
+      public String user() {
+        return user;
+      }
+
+      @Override
+      public void audit( String line ) {
+        org.apache.commons.logging.LogFactory.getLog( StagingMove.AUDIT_LOGGER ).info( line );
+      }
+
+      @Override
+      public CsvStager stager() {
+        return sources.stager();
+      }
+
+      @Override
+      public List<String> wizardModels() {
+        List<String> out = new ArrayList<>();
+        try {
+          for ( WizardSource w : wizardSources() ) {
+            if ( w.getKind() == WizardSourceConverter.Kind.CSV && w.getStatus() != WizardSource.Status.UPGRADED ) {
+              out.add( w.getName() == null ? w.getDomainId() : w.getName() );
+            }
+          }
+        } catch ( RuntimeException e ) {
+          LOG.debug( "Data Source Wizard models couldn't be listed for a move", e );
+        }
+        return out;
+      }
+    }, sources.move() );
+  }
+
   /** Where uploaded files are loaded. For people who manage datasets. */
   public StagingState getStaging() {
     requireManage();
@@ -3426,6 +3559,7 @@ public class DatasetService {
       in.setConnection( file.getRemote().getDataServiceConnection().trim() );
       file.setStagingTable( null );
       file.setKeptTable( null );
+      file.setMovedFrom( wasFile == null ? null : wasFile.getMovedFrom() );
       file.setStagedColumns( null );
       file.setAppended( null );
       return;
@@ -3435,6 +3569,7 @@ public class DatasetService {
     }
     file.setStagingTable( wasFile == null ? null : wasFile.getStagingTable() );
     file.setKeptTable( wasFile == null ? null : wasFile.getKeptTable() );
+    file.setMovedFrom( wasFile == null ? null : wasFile.getMovedFrom() ); // CWBA-413: the server's alone
     file.setStagedColumns( wasFile == null ? null : wasFile.getStagedColumns() );
     file.setAppended( wasFile == null ? null : wasFile.getAppended() );
   }

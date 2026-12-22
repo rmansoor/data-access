@@ -264,7 +264,7 @@ public class DatasetDefinition {
   /** A file the dataset was loaded from, and how to read it. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
   @JsonPropertyOrder( { "format", "remote", "path", "originalName", "encoding", "delimiter", "enclosure", "headerRow", "sheet",
-    "startRow", "jsonPath", "appended", "stagingTable", "stagedColumns" } )
+    "startRow", "jsonPath", "appended", "stagingTable", "stagedColumns", "movedFrom" } )
   public static class FileSource {
     private FileFormat format;
     /** Where the file comes from when it isn't uploaded: cloud storage or a REST endpoint (CWBA-77). */
@@ -293,6 +293,11 @@ public class DatasetDefinition {
      * set by the server only, never read from a request or a package.
      */
     private String keptTable;
+    /**
+     * Where the staged table was before an administrator moved it to another database (CWBA-413), kept until the move is
+     * finished; set by the server only, never read from a request or a package.
+     */
+    private MovedFrom movedFrom;
     /** The staging table's column for each of the file's columns, in file order; set by the server. */
     private List<StagedColumn> stagedColumns = new ArrayList<>();
     /** Files appended after this one (each refresh with mode APPEND adds one), loaded after it in order; set by the server. */
@@ -392,6 +397,15 @@ public class DatasetDefinition {
 
     public void setStagingTable( String stagingTable ) {
       this.stagingTable = stagingTable;
+    }
+
+    @JsonInclude( JsonInclude.Include.NON_NULL )
+    public MovedFrom getMovedFrom() {
+      return movedFrom;
+    }
+
+    public void setMovedFrom( MovedFrom movedFrom ) {
+      this.movedFrom = movedFrom;
     }
 
     @JsonInclude( JsonInclude.Include.NON_NULL )
@@ -824,6 +838,78 @@ public class DatasetDefinition {
 
     public void setOriginalName( String originalName ) {
       this.originalName = originalName;
+    }
+  }
+
+  /** A staged table a move left behind (CWBA-413): its connection and table, and the table the move made. */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  public static class MovedFrom {
+    private String connection;
+    private String table;
+    /** The table the move made, on the dataset's connection then; a later load replaces it. */
+    private String movedTo;
+    private String movedToConnection;
+    private String at;
+    private String by;
+
+    public MovedFrom() {
+    }
+
+    public MovedFrom( String connection, String table, String movedToConnection, String movedTo, String at, String by ) {
+      this.connection = connection;
+      this.table = table;
+      this.movedToConnection = movedToConnection;
+      this.movedTo = movedTo;
+      this.at = at;
+      this.by = by;
+    }
+
+    public String getConnection() {
+      return connection;
+    }
+
+    public void setConnection( String connection ) {
+      this.connection = connection;
+    }
+
+    public String getTable() {
+      return table;
+    }
+
+    public void setTable( String table ) {
+      this.table = table;
+    }
+
+    public String getMovedTo() {
+      return movedTo;
+    }
+
+    public void setMovedTo( String movedTo ) {
+      this.movedTo = movedTo;
+    }
+
+    public String getMovedToConnection() {
+      return movedToConnection;
+    }
+
+    public void setMovedToConnection( String movedToConnection ) {
+      this.movedToConnection = movedToConnection;
+    }
+
+    public String getAt() {
+      return at;
+    }
+
+    public void setAt( String at ) {
+      this.at = at;
+    }
+
+    public String getBy() {
+      return by;
+    }
+
+    public void setBy( String by ) {
+      this.by = by;
     }
   }
 
