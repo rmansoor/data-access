@@ -262,7 +262,7 @@ public class RemoteSourcesTest {
     for ( DatasetProblem p : new DatasetValidator().validate( remote( "{\"connection\":\"lake\",\"apiConnection\":\"shop\"}", "CSV", null ) ) ) {
       problems.put( p.getPath(), p.getMessage() );
     }
-    assertEquals( "needs one of a file connection, an API connection or a transformation", problems.get( "source.file.remote" ) );
+    assertEquals( "needs one of a file connection, an API connection, a transformation or a connector connection", problems.get( "source.file.remote" ) );
     problems.clear();
     for ( DatasetProblem p : new DatasetValidator().validate( remote( "{\"apiConnection\":\"shop\",\"url\":\"https://evil.example/x\"}", "JSON",
       "a..b" ) ) ) {

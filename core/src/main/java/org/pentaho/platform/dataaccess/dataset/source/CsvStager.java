@@ -71,6 +71,11 @@ public class CsvStager {
   private final Supplier<String> stagingConnection;
   private final Supplier<String> stagingSchema;
   private final long maxRows;
+
+  /** The most data rows a file may have. */
+  public long maxRows() {
+    return maxRows;
+  }
   private final LongSupplier clock;
 
   /**

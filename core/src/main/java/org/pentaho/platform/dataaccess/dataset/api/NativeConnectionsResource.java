@@ -77,6 +77,41 @@ public class NativeConnectionsResource {
     } );
   }
 
+  /** CWBA-627: the tables a connection shared with the caller offers: {@code [{namespace: [...], name}]}. */
+  @GET
+  @Path( "shared/{name}/tables" )
+  public Response tables( @PathParam( "name" ) String name ) {
+    return DatasetsResource.respond( () -> ok( service.get().connectorTables( name ) ) );
+  }
+
+  /** A table's columns ({@code {namespace, name}}): {@code [{name, type, nullable}]}. */
+  @POST
+  @Path( "shared/{name}/columns" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response columns( @PathParam( "name" ) String name, String body ) {
+    return DatasetsResource.respond( () -> ok( service.get().connectorColumns( name, table( body ) ) ) );
+  }
+
+  /** A table's first rows ({@code {namespace, name, columns}}), before a dataset is saved: {@code {columns, rows, truncated}}. */
+  @POST
+  @Path( "shared/{name}/preview" )
+  @Consumes( MediaType.APPLICATION_JSON )
+  public Response preview( @PathParam( "name" ) String name, @QueryParam( "limit" ) @DefaultValue( "100" ) int limit, String body ) {
+    return DatasetsResource.respond( () -> ok( service.get().connectorPreview( name, table( body ), limit ) ) );
+  }
+
+  private static org.pentaho.platform.dataaccess.dataset.DatasetDefinition.NativeTable table( String body ) {
+    if ( body == null || body.isBlank() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "Send the table as JSON: {namespace, name}" );
+    }
+    try {
+      return DatasetsResource.MAPPER.readValue( body, org.pentaho.platform.dataaccess.dataset.DatasetDefinition.NativeTable.class );
+    } catch ( JsonProcessingException e ) {
+      DatasetFormatException f = DatasetJson.explain( e );
+      throw new DatasetApiException( Code.INVALID_REQUEST, f.getPath(), f.getMessage(), null, e );
+    }
+  }
+
   @GET
   @Path( "{id}" )
   public Response get( @PathParam( "id" ) String id ) {

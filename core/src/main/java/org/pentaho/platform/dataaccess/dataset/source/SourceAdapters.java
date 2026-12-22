@@ -408,6 +408,11 @@ public final class SourceAdapters {
   private java.util.function.Consumer<String> nativeAudit =
     org.apache.commons.logging.LogFactory.getLog( "org.pentaho.platform.connectors.audit" )::info;
 
+  /** The most rows a dataset stages: the stager's cap, which a connector load keeps to as well (CWBA-627). */
+  public long maxStagedRows() {
+    return stager == null ? MAX_STAGED_ROWS : stager.maxRows();
+  }
+
   /** Native connector connections, their secrets sealed (none unless set; the server's file on a server). */
   public org.pentaho.platform.dataaccess.connector.NativeConnectionStore nativeConnectionStore() {
     return nativeStore;
