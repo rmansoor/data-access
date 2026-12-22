@@ -22,6 +22,8 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.ArgumentMatcher;
+import org.mockito.InOrder;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.LogicalModel;
@@ -30,16 +32,20 @@ import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.engine.IPentahoSession;
+import org.pentaho.platform.api.engine.ISecurityHelper;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
+import org.pentaho.platform.engine.security.SecurityHelper;
 import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileSid;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.IDataAccessPermissionHandler;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IAclAwareMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianSchema;
 import org.pentaho.platform.plugin.services.importer.IPlatformImporter;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
@@ -59,6 +65,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -72,6 +79,9 @@ import static org.mockito.Mockito.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 public class AnalysisServiceTest {
@@ -106,7 +116,10 @@ public class AnalysisServiceTest {
   }
 
   @Before
-  public void setUp() {
+  public void setUp() throws Exception {
+    ISecurityHelper security = mock( ISecurityHelper.class );
+    when( security.runAsSystem( any() ) ).thenAnswer( call -> ( (Callable<?>) call.getArgument( 0 ) ).call() );
+    SecurityHelper.setMockInstance( security );
     analysisService = new AnalysisService();
     TestConnections.modelsNameOrdinaryConnections();
   }
@@ -115,6 +128,7 @@ public class AnalysisServiceTest {
   public void tearDown() throws Exception {
     Mockito.reset( metadataRepository, importer, policy, catalogService, permissionHandler );
     ModelSourceGuard.use( null );
+    SecurityHelper.setMockInstance( null );
   }
 
   private void policyAccess() {
@@ -131,13 +145,13 @@ public class AnalysisServiceTest {
   }
 
   @Test
-  public void testImportingSchemaRemovesExistingAnnotationsByDefault() throws Exception {
+  public void testImportingSchemaReplacesTheCatalogInPlace() throws Exception {
     MondrianCatalog otherCatalog = new MondrianCatalog( "other", "", "", null );
     MondrianCatalog salesCatalog = new MondrianCatalog( "sales", "", "", null );
     when( catalogService.getCatalog( eq( "sales" ), Mockito.<IPentahoSession>any() ) ).thenReturn( salesCatalog );
     putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true" );
     verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
-    verify( catalogService ).removeCatalog( eq( "sales" ), Mockito.<IPentahoSession>any() );
+    verify( catalogService, never() ).removeCatalog( any(), any() );
   }
 
   @Test
@@ -183,6 +197,57 @@ public class AnalysisServiceTest {
     verify( catalogService, never() ).removeCatalog( anyString(), any( IPentahoSession.class ) );
   }
 
+  @Test
+  public void aRenameOntoATakenNameThatIsRefusedKeepsTheEarlierCatalog() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      // the new name is taken: nothing is carried over, and the platform's addCatalog decides
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "old", "sales" ) ).thenReturn( null );
+      doThrow( new PlatformImportException( "refused" ) ).when( importer ).importFile( any() );
+      try {
+        putMondrianSchemaRenamedFrom( "old", "overwrite=true;retainInlineAnnotations=true" );
+        fail();
+      } catch ( PlatformImportException e ) {
+        // expected
+      }
+      verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
+      verify( catalogService, never() ).removeCatalog( any(), any() );
+    }
+  }
+
+  @Test
+  public void aRenameRemovesTheEarlierCatalogOnlyAfterTheImport() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "old", "sales" ) ).thenReturn( null );
+      putMondrianSchemaRenamedFrom( "old", "overwrite=true;retainInlineAnnotations=true" );
+      InOrder order = inOrder( importer, catalogService );
+      order.verify( importer ).importFile( any() );
+      order.verify( catalogService ).removeCatalog( eq( "old" ), any() );
+    }
+  }
+
+  @Test
+  public void aRenameThatMayNotChangeTheEarlierCatalogImportsNothing() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "old", "sales" ) )
+        .thenThrow( new MondrianCatalogServiceException( "no", MondrianCatalogServiceException.Reason.ACCESS_DENIED ) );
+      try {
+        putMondrianSchemaRenamedFrom( "old", "overwrite=true;retainInlineAnnotations=true" );
+        fail();
+      } catch ( MondrianCatalogServiceException e ) {
+        // expected
+      }
+      verify( importer, never() ).importFile( any() );
+      verify( catalogService, never() ).removeCatalog( any(), any() );
+    }
+  }
+
+  private void putMondrianSchemaRenamedFrom( String earlier, String parameters ) throws Exception {
+    policyAccess();
+    FormDataContentDisposition info = mock( FormDataContentDisposition.class );
+    when( info.getFileName() ).thenReturn( "stubFileName" );
+    analysisService.putMondrianSchema( getSchemaAsStream(), info, "sample", earlier, "sample", true, false, parameters, acl );
+  }
+
   private ArgumentMatcher<IPlatformImportBundle> matchBundle( final boolean overwrite, final RepositoryFileAclDto acl ) {
     return new ArgumentMatcher<IPlatformImportBundle>() {
       @Override
@@ -197,10 +262,19 @@ public class AnalysisServiceTest {
   @Test
   public void testDoGetAnalysisFilesAsDownload() throws Exception {
     allAccess();
-    final Map<String, InputStream> sampleData = analysisService.doGetAnalysisFilesAsDownload( "SampleData" );
-    assertEquals( 1, sampleData.size() );
-    final FileInputStream inputStream = new FileInputStream( "target/test-classes/solution1/etc/mondrian/SampleData/schema.xml" );
-    assertEquals( IOUtils.toString( inputStream ), IOUtils.toString( sampleData.get( "SampleData.mondrian.xml" ) ) );
+    // the platform reads data source files' permissions as the system (DataSourceFiles); this test has no user and
+    // role service, so "as the system" just runs the call
+    org.pentaho.platform.api.engine.ISecurityHelper security = mock( org.pentaho.platform.api.engine.ISecurityHelper.class );
+    when( security.runAsSystem( any() ) ).thenAnswer( call -> ( (java.util.concurrent.Callable<?>) call.getArgument( 0 ) ).call() );
+    org.pentaho.platform.engine.security.SecurityHelper.setMockInstance( security );
+    try {
+      final Map<String, InputStream> sampleData = analysisService.doGetAnalysisFilesAsDownload( "SampleData" );
+      assertEquals( 1, sampleData.size() );
+      final FileInputStream inputStream = new FileInputStream( "target/test-classes/solution1/etc/mondrian/SampleData/schema.xml" );
+      assertEquals( IOUtils.toString( inputStream ), IOUtils.toString( sampleData.get( "SampleData.mondrian.xml" ) ) );
+    } finally {
+      org.pentaho.platform.engine.security.SecurityHelper.setMockInstance( null );
+    }
   }
 
   @Test( expected = PentahoAccessControlException.class )

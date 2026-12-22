@@ -18,6 +18,7 @@ import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 
 import org.pentaho.platform.dataaccess.datasource.wizard.service.agile.AgileHelper;
+import org.pentaho.studio.pdi.TransformationFiles;
 
 import java.util.EnumMap;
 import java.util.List;
