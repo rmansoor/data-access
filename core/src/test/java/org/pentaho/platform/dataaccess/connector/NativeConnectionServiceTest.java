@@ -357,4 +357,41 @@ public class NativeConnectionServiceTest {
     fail( "expected a refusal" );
     return null;
   }
+
+  // ---- (CWBA-624e) Connector input and output steps --------------------------------------------------------------------
+
+  @Test
+  public void aStepGetsTheConnectionInClearOnlyAsSharedAndTheAuditHasNoValue() {
+    service.create( request( "Shop", "api.example.com", TOKEN, share( "user", "suzy", "READ" ),
+      share( "role", "Report Author", "READ", "WRITE" ) ) );
+    user.set( "suzy" );
+    NativeConnectionService.Opened o = service.forStep( "suzy", "Shop", NativeConnectionService.Access.READ ).orElseThrow();
+    assertEquals( FakeConnectors.ID, o.connector() );
+    assertEquals( "api.example.com", o.settings().get( "host" ) );
+    assertEquals( TOKEN, o.secrets().get( "token" ) );
+    assertFalse( o.toString().contains( TOKEN ) );
+    assertTrue( service.forStep( "suzy", "Shop", NativeConnectionService.Access.WRITE ).isEmpty() );
+    assertTrue( service.forStep( "tiffany", "Shop", NativeConnectionService.Access.WRITE ).isPresent() );
+    assertTrue( service.forStep( "joe", "Shop", NativeConnectionService.Access.READ ).isEmpty() );
+    assertTrue( service.forStep( "suzy", "Nope", NativeConnectionService.Access.READ ).isEmpty() );
+    assertTrue( audit.stream().anyMatch( l -> l.contains( "op=step-read result=ok" ) ) );
+    for ( String line : audit ) {
+      assertFalse( line, line.contains( TOKEN ) );
+    }
+  }
+
+  @Test
+  public void theRegistrarAnswersAsTheSessionsUser() {
+    service.create( request( "Shop", "api.example.com", TOKEN, share( "user", "suzy", "READ" ) ) );
+    AtomicReference<String> who = new AtomicReference<>( "suzy" );
+    org.pentaho.helix.plugins.connector.runtime.NativeConnectionResolver r =
+      NativeConnectionResolverRegistrar.Publish.resolver( () -> service, who::get );
+    assertEquals( TOKEN, r.resolve( "Shop", org.pentaho.helix.plugins.connector.runtime.NativeConnectionResolver.Access.READ )
+      .orElseThrow().secrets().get( "token" ) );
+    assertTrue( r.resolve( "Shop", org.pentaho.helix.plugins.connector.runtime.NativeConnectionResolver.Access.WRITE )
+      .isEmpty() );
+    who.set( null );
+    assertTrue( r.resolve( "Shop", org.pentaho.helix.plugins.connector.runtime.NativeConnectionResolver.Access.READ )
+      .isEmpty() );
+  }
 }

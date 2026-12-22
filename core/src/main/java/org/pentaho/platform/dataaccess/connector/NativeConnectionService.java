@@ -295,6 +295,46 @@ public class NativeConnectionService {
     return new Summary( c.id, c.name, c.connector, a );
   }
 
+  /**
+   * A connection as its connector opens it, in clear, for a "Connector input" or "Connector output" step that runs
+   * outside this plugin (CWBA-624e): in Kettle inside the server, in the PDI designer, on a Tray or Carte worker.
+   * Empty when {@code user} may not use it for {@code needs} (or it isn't there), with the same audit line as
+   * {@link #check}. The answer is never kept; the audit line names no value.
+   */
+  public Optional<Opened> forStep( String user, String name, Access needs ) {
+    Summary s;
+    try {
+      s = check( user, name, needs );
+    } catch ( DatasetApiException e ) {
+      return Optional.empty();
+    }
+    NativeConnectionRecord c = store.byId( s.id() ).orElse( null );
+    if ( c == null ) {
+      return Optional.empty();
+    }
+    Map<String, String> clear = unsealAll( c );
+    audit.accept( "user=" + clean( user ) + " connection=" + clean( c.name ) + " op=step-" + needs.name().toLowerCase(
+      Locale.ROOT ) + " result=ok" );
+    Map<String, String> settings = new LinkedHashMap<>( c.settings == null ? Map.of() : c.settings );
+    settings.values().removeIf( Objects::isNull );
+    clear.values().removeIf( Objects::isNull );
+    return Optional.of( new Opened( c.connector, settings, clear ) );
+  }
+
+  /** A connection's connector, settings and secrets in clear. {@link #toString()} names no value. */
+  public record Opened( String connector, Map<String, String> settings, Map<String, String> secrets ) {
+    public Opened {
+      settings = Map.copyOf( settings );
+      secrets = Map.copyOf( secrets );
+    }
+
+    @Override
+    public String toString() {
+      return "Opened[" + connector + ", settings=" + new TreeSet<>( settings.keySet() ) + ", secrets="
+        + new TreeSet<>( secrets.keySet() ) + "]";
+    }
+  }
+
   /** The installed connector's descriptor, by its id: what it declares it can do. */
   public Optional<ConnectorDescriptor> descriptor( String connectorId ) {
     return connectors.find( connectorId ).map( NativeConnectors.Found::descriptor );
