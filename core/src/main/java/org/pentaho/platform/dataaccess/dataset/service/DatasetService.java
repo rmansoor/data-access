@@ -1226,6 +1226,24 @@ public class DatasetService {
     return sources.vfsService();
   }
 
+  /**
+   * The secure settings handles granted to other plugins (CWBA-573): files of the administrator-only folder, read and
+   * written as the system, sealed with the VFS connections' key. The VFS connections are read once first, so the former
+   * connections file is moved over before a plugin gets the handle.
+   */
+  public org.pentaho.platform.dataaccess.secure.SecureSettingsGrants secureSettings() {
+    return new org.pentaho.platform.dataaccess.secure.SecureSettingsGrants(
+      new org.pentaho.platform.dataaccess.secure.RepositorySecureFiles(
+        () -> org.pentaho.platform.engine.core.system.PentahoSystem.get(
+          org.pentaho.platform.api.repository2.unified.IUnifiedRepository.class ) ),
+      sources.cloudSecrets(), () -> sources.vfsConnections().get() );
+  }
+
+  /** Which datasets read from a VFS connection (CWBA-573), for the plugin that manages them. */
+  public org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl vfsUsage() {
+    return new org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl( store::list );
+  }
+
   /** The storage providers on this server, found once. */
   public List<io.github.rmansoor.vfs.VfsProvider> vfsProviders() {
     return sources.vfsProviders();
