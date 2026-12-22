@@ -171,4 +171,19 @@ public class SecureSettingsGrantsTest {
     assertThrows( IllegalArgumentException.class, () -> handle().seal( "", "secretKey", "x" ) );
     assertThrows( IllegalArgumentException.class, () -> handle().seal( "c1", null, "x" ) );
   }
+
+  @Test
+  public void theCloudStoragePluginStillOpensSecretsSealedWithTheKeyInItsOldPlace() throws Exception {
+    // CWBA-755: a server from before kept the key in system/data-access; the handle reads through the same CloudSecrets
+    Path oldKey = folder.getRoot().toPath().resolve( "data-access/secrets.key" );
+    Path newKey = folder.getRoot().toPath().resolve( "helix-data/secrets.key" );
+    java.nio.file.Files.createDirectories( oldKey.getParent() );
+    String sealed = new CloudSecrets( () -> oldKey ).seal( "s3cr3t", "cloud-connection/c1/secretKey" );
+    files.files.put( "vfs-connections.json", connections( "c1", "secretKey", sealed ) );
+    grants = new SecureSettingsGrants( files, new CloudSecrets( () -> newKey, () -> oldKey ), migrations::incrementAndGet );
+    assertEquals( Optional.of( "s3cr3t" ), handle().open( "c1", "secretKey" ) );
+    java.nio.file.Files.delete( oldKey ); // the plugin's folder is replaced
+    grants = new SecureSettingsGrants( files, new CloudSecrets( () -> newKey, () -> oldKey ), migrations::incrementAndGet );
+    assertEquals( Optional.of( "s3cr3t" ), handle().open( "c1", "secretKey" ) );
+  }
 }
