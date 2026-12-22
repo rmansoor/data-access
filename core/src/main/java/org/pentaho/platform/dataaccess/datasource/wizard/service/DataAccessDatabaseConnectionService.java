@@ -25,7 +25,7 @@ public class DataAccessDatabaseConnectionService extends DatabaseConnectionServi
     try {
 
       connection
-        .setPassword( ConnectionServiceHelper.getConnectionPassword( connection.getName(), connection.getPassword() ) );
+        .setPassword( ConnectionServiceHelper.getConnectionPassword( connection ) );
       return super.testConnection( connection );
     } catch ( ConnectionServiceException e ) {
       return super.testConnection( connection );

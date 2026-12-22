@@ -13,6 +13,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils;
 
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.database.model.IDatabaseConnection;
@@ -50,6 +51,34 @@ public class ConnectionServiceHelper {
       throw new ConnectionServiceException( Messages.getErrorString(
         "ConnectionServiceHelper.ERROR_0001_UNABLE_TO_GET_CONNECTION_PASSWORD", connectionName,
         e.getLocalizedMessage() ), e ); //$NON-NLS-1$
+    }
+  }
+
+  /**
+   * The password {@code incoming} is saved or tried with: the one sent, or, when none was typed, the saved one, but only
+   * for the same place and user ({@link SavedPasswords}).
+   */
+  public static String getConnectionPassword( IDatabaseConnection incoming ) throws ConnectionServiceException {
+    if ( hasPasswordChanged( incoming.getPassword() ) ) {
+      return incoming.getPassword();
+    }
+    IDatabaseConnection saved;
+    try {
+      saved = datasourceMgmtSvc.getDatasourceByName( incoming.getName() );
+    } catch ( Exception e ) {
+      logger.error( Messages.getErrorString( "ConnectionServiceHelper.ERROR_0001_UNABLE_TO_GET_CONNECTION_PASSWORD", //$NON-NLS-1$
+        incoming.getName(), e.getLocalizedMessage() ) );
+      throw new ConnectionServiceException( Messages.getErrorString(
+        "ConnectionServiceHelper.ERROR_0001_UNABLE_TO_GET_CONNECTION_PASSWORD", incoming.getName(),
+        e.getLocalizedMessage() ), e ); //$NON-NLS-1$
+    }
+    if ( saved == null ) {
+      return incoming.getPassword();
+    }
+    try {
+      return SavedPasswords.keep( incoming, saved );
+    } catch ( SavedPasswords.Refused refused ) {
+      throw new ConnectionServiceException( 422, refused.getMessage() );
     }
   }
 
