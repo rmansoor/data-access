@@ -443,15 +443,12 @@ public final class SourceAdapters {
     return this;
   }
 
-  /** The rule the JDBC connection services use: read, create content, and administer security or manage data sources. */
+  /**
+   * Who may manage native connector connections: Manage Data Sources and Create Content, the rule for data sources and
+   * datasets (the user's, 2026-12-15). The console shows the form to the same users (bootstrap hasDataAccess and canCreate).
+   */
   static boolean platformMayManageConnections() {
-    org.pentaho.platform.api.engine.IAuthorizationPolicy policy =
-      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.engine.IAuthorizationPolicy.class );
-    return policy != null
-      && policy.isAllowed( org.pentaho.platform.security.policy.rolebased.actions.RepositoryReadAction.NAME )
-      && policy.isAllowed( org.pentaho.platform.security.policy.rolebased.actions.RepositoryCreateAction.NAME )
-      && ( policy.isAllowed( org.pentaho.platform.security.policy.rolebased.actions.AdministerSecurityAction.NAME )
-      || policy.isAllowed( org.pentaho.platform.security.policy.rolebased.actions.PublishAction.NAME ) );
+    return new org.pentaho.platform.dataaccess.dataset.service.PlatformDatasetPermissions().canManage();
   }
 
   /** Which VFS connections datasets may use, and under which folders (chosen by administrators). */
