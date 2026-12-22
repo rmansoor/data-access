@@ -23,6 +23,27 @@
     "relationships": { "type": "array", "items": { "$ref": "#/$defs/relationship" } },
     "security": { "$ref": "#/$defs/security" },
     "refresh": { "$ref": "#/$defs/refresh" },
+    "connectorOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nativeConnection", "nativeTable", "mode"],
+      "description": "CWBA-628: where the dataset's loaded rows are written: a table of a native connector connection, which the caller and the owner need Write on. REPLACE only on connectors that replace in one transaction (they declare replace and transactions).",
+      "properties": {
+        "nativeConnection": { "type": "string", "minLength": 1 },
+        "nativeTable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "namespace": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "name": { "type": "string", "minLength": 1 },
+            "columns": { "type": "array", "maxItems": 0, "description": "Not used here: the dataset's columns are written" }
+          }
+        },
+        "mode": { "enum": ["APPEND", "REPLACE"] },
+        "afterLoad": { "type": "boolean", "description": "Write after each successful load, scheduled ones included" }
+      }
+    },
     "certification": {
       "description": "Who certified the dataset as trusted, when and why. Set by the server (PUT .../certification); cleared when the dataset's content changes.",
       "$ref": "#/$defs/certification"

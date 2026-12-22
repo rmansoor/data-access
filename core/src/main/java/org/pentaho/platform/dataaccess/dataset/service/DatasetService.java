@@ -308,6 +308,7 @@ public class DatasetService {
     keepServerFields( definition, null );
     guardTransformation( definition, null );
     guardNativeConnection( definition, null );
+    guardConnectorOutput( definition, null );
     stampConnection( definition, null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
     return store.create( definition );
@@ -338,6 +339,7 @@ public class DatasetService {
     keepServerFields( definition, current );
     guardTransformation( definition, current );
     guardNativeConnection( definition, current );
+    guardConnectorOutput( definition, current );
     stampConnection( definition, current );
     // A certification vouches for what was reviewed: it goes when the data or model changes, not with a renaming.
     definition.setCertification( sameContent( definition, current ) ? current.getCertification() : null );
@@ -698,6 +700,122 @@ public class DatasetService {
           + "connection \"" + in.getNativeConnection() + "\"", null, null );
       }
     }
+  }
+
+  /**
+   * A dataset is set to write to a connector table (CWBA-628) only by someone who may write to it, for an owner who may,
+   * on a connector that can, in the mode asked: when the target is new or changes (connection, table or mode).
+   */
+  private void guardConnectorOutput( DatasetDefinition incoming, DatasetDefinition current ) {
+    DatasetDefinition.ConnectorOutput in = incoming.getConnectorOutput();
+    if ( in == null || in.getNativeConnection() == null || in.getNativeConnection().isBlank() ) {
+      return;
+    }
+    in.setNativeConnection( in.getNativeConnection().trim() );
+    DatasetDefinition.ConnectorOutput was = current == null ? null : current.getConnectorOutput();
+    if ( was != null && sameTarget( in, was ) ) {
+      return;
+    }
+    nativeWriter().check( in, incoming.getOwner() );
+  }
+
+  private static boolean sameTarget( DatasetDefinition.ConnectorOutput a, DatasetDefinition.ConnectorOutput b ) {
+    return java.util.Objects.equals( a.getNativeConnection(), b.getNativeConnection() == null ? null : b.getNativeConnection().trim() )
+      && a.getMode() == b.getMode() && a.getNativeTable() != null && b.getNativeTable() != null
+      && java.util.Objects.equals( a.getNativeTable().getNamespace(), b.getNativeTable().getNamespace() )
+      && java.util.Objects.equals( a.getNativeTable().getName(), b.getNativeTable().getName() );
+  }
+
+  private org.pentaho.platform.dataaccess.connector.NativeDatasetWriter nativeWriter;
+
+  /** Writes datasets' rows through native connector connections (CWBA-628). */
+  public synchronized org.pentaho.platform.dataaccess.connector.NativeDatasetWriter nativeWriter() {
+    if ( nativeWriter == null ) {
+      nativeWriter = new org.pentaho.platform.dataaccess.connector.NativeDatasetWriter( currentUser, this::nativeConnections );
+    }
+    return nativeWriter;
+  }
+
+  /**
+   * Writes the dataset's loaded rows to its connector table now, as its owner (CWBA-628). Recorded in its history as a
+   * WRITE, failed or not.
+   */
+  public DatasetRefresh writeToConnector( String id ) {
+    requireManage();
+    requireValidId( id, "" );
+    return writeRecorded( writable( id ), DatasetRefresh.Trigger.USER );
+  }
+
+  private DatasetRefresh writeRecorded( StoredDataset stored, DatasetRefresh.Trigger trigger ) {
+    DatasetDefinition d = stored.getDefinition();
+    String id = d.getId();
+    DatasetRefresh record = new DatasetRefresh();
+    record.setId( java.util.UUID.randomUUID().toString() );
+    record.setMode( DatasetRefresh.Mode.WRITE );
+    record.setTrigger( trigger );
+    record.setUser( currentUser.get() );
+    record.setStarted( java.time.Instant.now().toString() );
+    try {
+      long rows = writeRows( d );
+      record.setState( DatasetRefresh.State.SUCCEEDED );
+      record.setRows( rows );
+      return record;
+    } catch ( RuntimeException e ) {
+      SourceFailures.failed( "write", id, e );
+      record.setState( DatasetRefresh.State.FAILED );
+      record.setError( e.getMessage() );
+      throw e;
+    } finally {
+      record.setFinished( java.time.Instant.now().toString() );
+      try {
+        sources.history().add( id, record );
+      } catch ( RuntimeException e ) {
+        LOG.warn( "Could not record the write of dataset " + id, e );
+      }
+    }
+  }
+
+  private long writeRows( DatasetDefinition d ) {
+    DatasetDefinition.ConnectorOutput o = d.getConnectorOutput();
+    if ( o == null ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "connectorOutput", "This dataset isn't written anywhere", null, null );
+    }
+    List<DatasetProblem> problems = validator.validate( d ).stream().filter( p -> p.getPath().startsWith( "connectorOutput" ) )
+      .collect( Collectors.toList() );
+    if ( !problems.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(), "The rows can't be written: "
+        + problems.get( 0 ), problems, null );
+    }
+    String table = stagedTable( d );
+    if ( table == null ) {
+      throw new DatasetApiException( Code.CONFLICT, "connectorOutput", "The dataset has no loaded rows yet; load it first", null, null );
+    }
+    Map<String, String> stagedBySource = new java.util.HashMap<>();
+    for ( DatasetDefinition.StagedColumn c : d.getSource().getFile().getStagedColumns() ) {
+      stagedBySource.put( c.getSourceName(), c.getName() );
+    }
+    List<org.pentaho.platform.dataaccess.connector.NativeDatasetWriter.Out> columns = new ArrayList<>();
+    List<String> stagedNames = new ArrayList<>();
+    for ( DatasetDefinition.Column c : d.getColumns() ) {
+      if ( c.getExpression() != null && !c.getExpression().isBlank() || c.getSourceName() == null ) {
+        continue; // calculated: not in the staged table
+      }
+      String staged = stagedBySource.getOrDefault( c.getSourceName(), c.getSourceName() );
+      columns.add( new org.pentaho.platform.dataaccess.connector.NativeDatasetWriter.Out( c.getName(), c.getType(), staged ) );
+      stagedNames.add( staged );
+    }
+    if ( columns.isEmpty() ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "columns", "The dataset has no loaded columns to write", null, null );
+    }
+    CsvStager stager = sources.stager();
+    String connection = d.getSource().getConnection();
+    return nativeWriter().write( o, d.getOwner(), d.getName(), columns,
+      new org.pentaho.platform.dataaccess.connector.NativeDatasetWriter.Staged() {
+        @Override
+        public <T> T read( org.pentaho.platform.dataaccess.connector.NativeDatasetWriter.StagedReading<T> reading ) {
+          return stager.read( d.getId(), connection, table, stagedNames, reading::read );
+        }
+      } );
   }
 
   private org.pentaho.platform.dataaccess.connector.NativeDatasetReader nativeReader;
@@ -2697,7 +2815,7 @@ public class DatasetService {
     PreparedLoad load = prepareLoad( id, current.getVersion() ).as( DatasetRefresh.Mode.LOAD, trigger, true, null );
     performLoad( load, CsvStager.Progress.NONE );
     List<DatasetRefresh> recorded = sources.history().list( id );
-    return recorded.isEmpty() ? null : recorded.get( 0 );
+    return recorded.stream().filter( r -> r.getMode() != DatasetRefresh.Mode.WRITE ).findFirst().orElse( null );
   }
 
   /** The dataset's scheduled reload, if it has one. */
@@ -2900,7 +3018,21 @@ public class DatasetService {
    * the table it replaces is dropped, and a published dataset is republished under the same names.
    * A failed load changes nothing (its table is dropped, a new file discarded). Each load is recorded.
    */
+  /** Loads, then writes the rows to the dataset's connector table when it asks for that after each load (CWBA-628). */
   private Staging performLoad( PreparedLoad load, CsvStager.Progress progress ) {
+    Staging done = loadOnly( load, progress );
+    DatasetDefinition.ConnectorOutput o = done.getDataset().getDefinition().getConnectorOutput();
+    if ( o != null && o.isAfterLoad() ) {
+      try {
+        writeRecorded( done.getDataset(), load.trigger );
+      } catch ( RuntimeException e ) {
+        // recorded in the history and the log; the load itself succeeded and stays
+      }
+    }
+    return done;
+  }
+
+  private Staging loadOnly( PreparedLoad load, CsvStager.Progress progress ) {
     DatasetRefresh record = new DatasetRefresh();
     record.setId( java.util.UUID.randomUUID().toString() );
     record.setMode( load.mode );

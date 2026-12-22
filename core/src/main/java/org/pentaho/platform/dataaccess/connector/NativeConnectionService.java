@@ -295,6 +295,11 @@ public class NativeConnectionService {
     return new Summary( c.id, c.name, c.connector, a );
   }
 
+  /** The installed connector's descriptor, by its id: what it declares it can do. */
+  public Optional<ConnectorDescriptor> descriptor( String connectorId ) {
+    return connectors.find( connectorId ).map( NativeConnectors.Found::descriptor );
+  }
+
   /** What runs with an open session. */
   @FunctionalInterface
   public interface Work<T> {

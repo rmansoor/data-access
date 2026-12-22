@@ -31,7 +31,7 @@ import java.util.Map;
  */
 @JsonInclude( JsonInclude.Include.NON_DEFAULT )
 @JsonPropertyOrder( { "schemaVersion", "id", "name", "description", "owner", "source", "columns", "excludedColumns",
-  "model", "relationships", "security", "refresh", "certification", "legacy" } )
+  "model", "relationships", "security", "refresh", "connectorOutput", "certification", "legacy" } )
 public class DatasetDefinition {
 
   private int schemaVersion = DatasetUpgrades.CURRENT_VERSION;
@@ -40,6 +40,8 @@ public class DatasetDefinition {
   private String description;
   private String owner;
   private Source source;
+  /** Where the dataset's rows are written, on demand and after each load when asked (CWBA-628); none when null. */
+  private ConnectorOutput connectorOutput;
   private List<Column> columns = new ArrayList<>();
   /**
    * The source's columns the author chose to leave out, so that an edit can tell them from columns the source
@@ -93,6 +95,14 @@ public class DatasetDefinition {
 
   public void setOwner( String owner ) {
     this.owner = owner;
+  }
+
+  public ConnectorOutput getConnectorOutput() {
+    return connectorOutput;
+  }
+
+  public void setConnectorOutput( ConnectorOutput connectorOutput ) {
+    this.connectorOutput = connectorOutput;
   }
 
   public Source getSource() {
@@ -616,6 +626,56 @@ public class DatasetDefinition {
 
     public void setLastFile( RemoteFile lastFile ) {
       this.lastFile = lastFile;
+    }
+  }
+
+  /**
+   * Where a dataset's rows are written (CWBA-628): a table of a native connector connection, which the dataset's owner
+   * must have Write on. APPEND adds the rows; REPLACE swaps the table's rows for them, and is offered only by connectors
+   * that replace in one transaction (they declare {@code replace} and {@code transactions}), so a reader never sees a
+   * half-written table.
+   */
+  @JsonInclude( JsonInclude.Include.NON_DEFAULT )
+  @JsonPropertyOrder( { "nativeConnection", "nativeTable", "mode", "afterLoad" } )
+  public static class ConnectorOutput {
+    public enum Mode { APPEND, REPLACE }
+
+    private String nativeConnection;
+    private NativeTable nativeTable;
+    private Mode mode;
+    /** Write after each successful load, scheduled ones included. */
+    private boolean afterLoad;
+
+    public String getNativeConnection() {
+      return nativeConnection;
+    }
+
+    public void setNativeConnection( String nativeConnection ) {
+      this.nativeConnection = nativeConnection;
+    }
+
+    public NativeTable getNativeTable() {
+      return nativeTable;
+    }
+
+    public void setNativeTable( NativeTable nativeTable ) {
+      this.nativeTable = nativeTable;
+    }
+
+    public Mode getMode() {
+      return mode;
+    }
+
+    public void setMode( Mode mode ) {
+      this.mode = mode;
+    }
+
+    public boolean isAfterLoad() {
+      return afterLoad;
+    }
+
+    public void setAfterLoad( boolean afterLoad ) {
+      this.afterLoad = afterLoad;
     }
   }
 

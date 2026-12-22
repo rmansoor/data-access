@@ -51,6 +51,22 @@ public final class FakeConnectors implements NativeConnectors {
       new Property( "token", "Token", PropertyType.STRING, true, null, true, null, null, null, null ) ),
     List.of(), List.of( ConnectorDescriptor.Capability.READ, ConnectorDescriptor.Capability.TEST ), null );
 
+  /** What it declares; tests change it. */
+  public final List<ConnectorDescriptor.Capability> capabilities = new java.util.concurrent.CopyOnWriteArrayList<>(
+    List.of( ConnectorDescriptor.Capability.READ, ConnectorDescriptor.Capability.TEST ) );
+  /** The rows written, by table name; a REPLACE swaps them only once every row arrived. */
+  public final Map<String, List<Object[]>> written = new ConcurrentHashMap<>();
+  /** The schemas the rows were written with, by table name. */
+  public final Map<String, TableSchema> writtenSchemas = new ConcurrentHashMap<>();
+  /** When set, a write fails after this many rows, with the token in its message (a careless connector). */
+  public volatile Integer failWriteAfter;
+
+  public ConnectorDescriptor descriptor() {
+    return new ConnectorDescriptor( 1, ID, "Fake", "A connector for tests", ConnectorDescriptor.Category.API,
+      ConnectorDescriptor.Kind.NATIVE, null, DESCRIPTOR.nativeImpl(), null, DESCRIPTOR.properties(), List.of(),
+      List.copyOf( capabilities ), null );
+  }
+
   /** Every session opened: its settings and the token it was given. */
   public final List<Map<String, String>> opened = new ArrayList<>();
   public final Map<String, String> tokens = new ConcurrentHashMap<>();
@@ -61,12 +77,12 @@ public final class FakeConnectors implements NativeConnectors {
 
   @Override
   public Optional<Found> find( String connectorId ) {
-    return installed && ID.equals( connectorId ) ? Optional.of( new Found( DESCRIPTOR, source ) ) : Optional.empty();
+    return installed && ID.equals( connectorId ) ? Optional.of( new Found( descriptor(), source ) ) : Optional.empty();
   }
 
   @Override
   public List<ConnectorDescriptor> all() {
-    return installed ? List.of( DESCRIPTOR ) : List.of();
+    return installed ? List.of( descriptor() ) : List.of();
   }
 
   public static final TableRef ORDERS = new TableRef( Namespace.of( "shop" ), "orders" );
@@ -90,11 +106,41 @@ public final class FakeConnectors implements NativeConnectors {
       if ( "crash".equals( host ) ) {
         throw new IllegalStateException( "unexpected reply for Bearer " + token );
       }
-      return new Session();
+      return new Session( token );
     }
   }
 
   private final class Session implements ConnectorSession {
+    private final String token;
+
+    Session( String token ) {
+      this.token = token;
+    }
+
+    @Override
+    public org.pentaho.helix.connector.spi.WriteResult write( TableRef table, org.pentaho.helix.connector.spi.WriteMode mode,
+                                                             RowStream rows ) {
+      if ( !capabilities.contains( ConnectorDescriptor.Capability.WRITE ) ) {
+        throw new ConnectorException( ConnectorException.Reason.UNSUPPORTED, "This connector can't write" );
+      }
+      String key = String.join( ".", table.namespace().path() ) + "." + table.name();
+      List<Object[]> got = new ArrayList<>();
+      Object[] row;
+      while ( ( row = rows.next() ) != null ) {
+        if ( failWriteAfter != null && got.size() >= failWriteAfter ) {
+          throw new ConnectorException( ConnectorException.Reason.DATA, "row " + got.size() + " refused for token " + token );
+        }
+        got.add( row );
+      }
+      writtenSchemas.put( key, rows.schema() );
+      if ( mode == org.pentaho.helix.connector.spi.WriteMode.REPLACE ) {
+        written.put( key, got ); // in one step: a reader sees the old rows or the new ones
+      } else {
+        written.computeIfAbsent( key, k -> new java.util.concurrent.CopyOnWriteArrayList<>() ).addAll( got );
+      }
+      return new org.pentaho.helix.connector.spi.WriteResult( got.size() );
+    }
+
     @Override
     public void test() {
     }

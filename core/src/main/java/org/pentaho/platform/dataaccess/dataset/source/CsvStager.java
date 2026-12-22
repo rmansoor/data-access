@@ -306,6 +306,40 @@ public class CsvStager {
     };
   }
 
+  /** Reads the rows of a staged table, as a result set the reader must not keep. */
+  @FunctionalInterface
+  public interface StagedRows<T> {
+    T read( ResultSet rows ) throws SQLException;
+  }
+
+  /**
+   * Reads {@code columns} of a table a load of this dataset staged (CWBA-628: to write them elsewhere). Only a name this
+   * stager generates for the dataset is read ({@link #isOwnTable}), so a definition naming another table reads nothing.
+   */
+  public <T> T read( String datasetId, String connection, String table, List<String> columns, StagedRows<T> reader ) {
+    if ( !isOwnTable( datasetId, table ) ) {
+      throw new DatasetApiException( DatasetApiException.Code.CONFLICT, "The dataset's staged table isn't one this server "
+        + "staged for it; load it again" );
+    }
+    try ( Connection c = open( connection == null ? connection() : connection ) ) {
+      DatabaseMetaData md = c.getMetaData();
+      StringBuilder sql = new StringBuilder( "SELECT " );
+      for ( int i = 0; i < columns.size(); i++ ) {
+        sql.append( i == 0 ? "" : ", " ).append( quote( md, columns.get( i ) ) );
+      }
+      sql.append( " FROM " ).append( qualified( md, table ) );
+      try ( Statement st = c.createStatement() ) {
+        st.setFetchSize( 1000 );
+        try ( ResultSet rs = st.executeQuery( sql.toString() ) ) {
+          return reader.read( rs );
+        }
+      }
+    } catch ( SQLException e ) {
+      throw new DatasetApiException( DatasetApiException.Code.SOURCE_FAILED, "", "The staged rows couldn't be read: "
+        + e.getMessage(), null, e );
+    }
+  }
+
   /**
    * Drops a table an earlier load of this dataset made; logs rather than fails, since the dataset
    * no longer uses it. Only a name this stager generates for the dataset is ever dropped
