@@ -14,6 +14,10 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import org.pentaho.platform.plugin.services.importer.PlatformImportException;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.any;
+import org.pentaho.platform.repository2.unified.DataSourceFileRefusedException;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -288,5 +292,23 @@ public class DataSourceWizardResourceTest {
     assertEquals( 404, dataSourceWizardResource.deleteLogicalModel( "orders.xmi", "Gone" ).getStatus() );
     assertEquals( 400, dataSourceWizardResource.deleteLogicalModel( "orders.xmi", "" ).getStatus() );
     assertEquals( 400, dataSourceWizardResource.deleteLogicalModel( null, "Orders" ).getStatus() );
+  }
+
+  @Test
+  public void aDataSourceTheUserMayNotChangeIsNotRemoved() throws Exception {
+    doThrow( new DataSourceFileRefusedException( "write permission needed" ) ).when( dataSourceWizardResource.service )
+      .removeDSW( "dswId" );
+    Response response = dataSourceWizardResource.remove( "dswId" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "{\"error\":\"write permission needed\"}", response.getEntity() );
+  }
+
+  @Test
+  public void aDataSourceTheUserMayNotChangeIsNotPublished() throws Exception {
+    doThrow( new PlatformImportException( "write permission needed", PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
+      .when( dataSourceWizardResource.service ).publishDsw( any(), any(), anyBoolean(), anyBoolean(), any() );
+    Response response = dataSourceWizardResource.publishDsw( "d.xmi", mock( InputStream.class ), true, false, null );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "{\"error\":\"write permission needed\"}", response.getEntity() );
   }
 }

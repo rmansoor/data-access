@@ -800,7 +800,7 @@ public class DatasetService {
     if ( sources.transformationSettings().get().isAllowCodeSteps() ) {
       return;
     }
-    List<String> code = org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps( ktr );
+    List<String> code = org.pentaho.studio.pdi.TransformationPolicy.codeSteps( ktr );
     if ( !code.isEmpty() ) {
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "The transformation " + path + " won't run: "
         + "its steps " + String.join( ", ", code ) + " run code, which administrators haven't allowed (Settings)", null, null );
@@ -1043,9 +1043,52 @@ public class DatasetService {
     return sources.vfsService();
   }
 
+  /**
+   * The secure settings handles granted to other plugins (CWBA-573): files of the administrator-only folder, read and
+   * written as the system, sealed with the VFS connections' key. The VFS connections are read once first, so the former
+   * connections file is moved over before a plugin gets the handle.
+   */
+  public org.pentaho.platform.dataaccess.secure.SecureSettingsGrants secureSettings() {
+    return new org.pentaho.platform.dataaccess.secure.SecureSettingsGrants(
+      new org.pentaho.platform.dataaccess.secure.RepositorySecureFiles(
+        () -> org.pentaho.platform.engine.core.system.PentahoSystem.get(
+          org.pentaho.platform.api.repository2.unified.IUnifiedRepository.class ) ),
+      sources.cloudSecrets(), () -> sources.vfsConnections().get() );
+  }
+
+  /** Which datasets read from a VFS connection (CWBA-573), for the plugin that manages them. */
+  public org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl vfsUsage() {
+    return new org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl( store::list );
+  }
+
   /** The storage providers on this server, found once. */
   public List<io.github.rmansoor.vfs.VfsProvider> vfsProviders() {
     return sources.vfsProviders();
+  }
+
+  private org.pentaho.platform.dataaccess.connector.NativeConnectionService nativeConnections;
+
+  /** Who is calling. */
+  public String currentUser() {
+    return currentUser.get();
+  }
+
+  /** Native connector connections (CWBA-717): made by data source managers, used by the people they are shared with. */
+  public synchronized org.pentaho.platform.dataaccess.connector.NativeConnectionService nativeConnections() {
+    if ( nativeConnections == null ) {
+      nativeConnections = new org.pentaho.platform.dataaccess.connector.NativeConnectionService( sources.nativeConnectionStore(),
+        sources.cloudSecrets(), sources.nativeConnectors(), sources.mayManageConnections(), currentUser, sources.rolesOf(),
+        nativeAdminRole(), sources.nativeAudit(), java.time.Clock.systemUTC() );
+    }
+    return nativeConnections;
+  }
+
+  private static String nativeAdminRole() {
+    try {
+      return org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole();
+    } catch ( RuntimeException | LinkageError e ) {
+      return null; // no platform (tests): only shares grant access
+    }
   }
 
   /** Administrators' VFS connections (CWBA-367, renamed by CWBA-392): make, test, share and delete them in the console. */

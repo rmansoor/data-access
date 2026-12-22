@@ -31,6 +31,8 @@ import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServi
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
 
 import java.io.IOException;
 import java.net.ConnectException;
@@ -60,6 +62,10 @@ import java.util.function.Function;
  * <p>The password of a saved connection is only sent to where that connection goes. When none is typed, the saved one is
  * used if everything that decides the address is the same as in the saved connection; otherwise the caller has to type it.
  * What comes back is a {@link Reason}, never the driver's own text, which can repeat the address or the password.
+ *
+ * <p>Connections of a connector plugin (CWBA-621) open with the connector's own driver and settings, and their saved
+ * secrets (CWBA-620) are used under the same rule: only for the same destination. Every test writes one line to the
+ * server log: who, which type, and the outcome; never a value.
  */
 public class ConnectionTests {
 
@@ -128,6 +134,8 @@ public class ConnectionTests {
   private final Opener opener;
   private final long timeoutMillis;
   private final DatabaseDialectService dialects = new DatabaseDialectService( false );
+  /** A connection's dialect; null when its type is unknown. */
+  private final Function<IDatabaseConnection, IDatabaseDialect> dialectOf;
   /** Tests running now, by user. */
   private final Map<String, Integer> running = new HashMap<>();
 
@@ -141,6 +149,13 @@ public class ConnectionTests {
    * @param opener null for a real connection
    */
   ConnectionTests( DatasetPermissions permissions, Function<String, IDatabaseConnection> saved, Opener opener, long timeoutMillis ) {
+    this( permissions, saved, opener, timeoutMillis, null );
+  }
+
+  /** @param dialectOf null for the server's dialects (built-in types and connector plugins) */
+  ConnectionTests( DatasetPermissions permissions, Function<String, IDatabaseConnection> saved, Opener opener, long timeoutMillis,
+                   Function<IDatabaseConnection, IDatabaseDialect> dialectOf ) {
+    this.dialectOf = dialectOf == null ? dialects::getDialect : dialectOf;
     this.permissions = permissions;
     this.saved = saved;
     this.opener = opener == null ? this::open : opener;
@@ -169,14 +184,73 @@ public class ConnectionTests {
       if ( connection.getExtraOptions() == null ) {
         connection.setExtraOptions( new HashMap<>() );
       }
-      fillInPassword( connection );
+      if ( dialect( connection ) instanceof IConnectorDialect connector ) {
+        fillInSecrets( connector, connection );
+      } else {
+        fillInPassword( connection );
+      }
     }
     DatabaseConnectionUtils.applyEnvironmentSubstitution( connection, Variables.getADefaultVariableSpace() );
     Result result = run( connection );
-    if ( !result.isConnected() ) {
-      LOG.warn( "A connection test failed: " + result.getReason() );
-    }
+    audit( connection, result );
     return result;
+  }
+
+  /** One line per test: who, which type, the outcome. Never the address, the user or a secret. */
+  private static void audit( IDatabaseConnection connection, Result result ) {
+    String user = PentahoSessionHolder.getSession() == null ? "?" : String.valueOf( PentahoSessionHolder.getSession().getName() );
+    String type = connection.getDatabaseType() == null ? String.valueOf( connection.getAccessType() )
+      : connection.getDatabaseType().getShortName();
+    String line = "Connection test by " + user + " (" + type + "): " + ( result.isConnected() ? "connected" : result.getReason() );
+    if ( result.isConnected() ) {
+      LOG.info( line );
+    } else {
+      LOG.warn( line );
+    }
+  }
+
+  // ---- a connector connection's saved secrets (CWBA-620, CWBA-621)
+
+  /**
+   * Fills in the saved secrets that weren't typed, only for the saved connection's destination (the connector's rule:
+   * the same non-secret settings). A value sent encrypted must be the saved one. The secrets id never comes from the
+   * client: it is the saved connection's, when a saved secret is used.
+   */
+  private void fillInSecrets( IConnectorDialect connector, DatabaseConnection connection ) {
+    connection.setPassword( typedPassword( connection.getPassword() ) );
+    connection.getAttributes().remove( ConnectorSecrets.SECRETS_ID );
+    IDatabaseConnection old = connection.getName() == null || connection.getName().isBlank() ? null : saved.apply( connection.getName() );
+    String oldId = old == null || old.getAttributes() == null ? null : old.getAttributes().get( ConnectorSecrets.SECRETS_ID );
+    Boolean same = null;
+    boolean usedSaved = false;
+    for ( String name : connector.secretProperties() ) {
+      String sent = ConnectorSecrets.stored( connection, name );
+      if ( sent != null && !sent.isEmpty() && !ConnectorSecrets.isSealed( sent ) ) {
+        continue; // typed
+      }
+      String kept = oldId == null || oldId.isBlank() ? null : ConnectorSecrets.stored( old, name );
+      if ( !ConnectorSecrets.isSealed( kept ) || ( ConnectorSecrets.isSealed( sent ) && !sent.equals( kept ) ) ) {
+        if ( ConnectorSecrets.isSealed( sent ) ) {
+          throw invalid( name, "Type " + name + " to test this connection" );
+        }
+        continue; // none saved: tested without it
+      }
+      if ( same == null ) {
+        same = ConnectorSecrets.sameDestination( connector, connection, old );
+      }
+      if ( !same ) {
+        throw invalid( name, "The saved " + name + " is only used for the saved connection's settings. Type it to test these" );
+      }
+      if ( ConnectorSecrets.PASSWORD.equals( name ) ) {
+        connection.setPassword( kept );
+      } else {
+        connection.getAttributes().put( name, kept );
+      }
+      usedSaved = true;
+    }
+    if ( usedSaved ) {
+      connection.getAttributes().put( ConnectorSecrets.SECRETS_ID, oldId );
+    }
   }
 
   // ---- the saved password
@@ -326,6 +400,14 @@ public class ConnectionTests {
       return PentahoSystem.get( IDBDatasourceService.class, PentahoSessionHolder.getSession() )
         .getDataSource( connection.getDatabaseName() ).getConnection();
     }
+    if ( dialect( connection ) instanceof IConnectorDialect connector ) {
+      // the connector's own driver and settings, the secrets decrypted only here; never Class.forName or DriverManager
+      if ( !connector.isUsable() ) {
+        throw new ClassNotFoundException( "the connector isn't loaded" );
+      }
+      return connector.connectorDriver().connect( connector.getURLWithExtraOptions( connection ),
+        connector.connectionProperties( connection ) );
+    }
     List<String> target = target( connection );
     if ( target == null ) {
       throw new SQLException( "no address" );
@@ -345,7 +427,7 @@ public class ConnectionTests {
   }
 
   private IDatabaseDialect dialect( IDatabaseConnection connection ) {
-    return connection.getDatabaseType() == null || connection.getDatabaseType().getShortName() == null ? null : dialects.getDialect( connection );
+    return connection.getDatabaseType() == null || connection.getDatabaseType().getShortName() == null ? null : dialectOf.apply( connection );
   }
 
   private String driverClass( IDatabaseConnection connection ) {

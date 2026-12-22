@@ -16,19 +16,17 @@ import org.pentaho.di.core.database.DatabaseMeta;
 import org.pentaho.metadata.model.SqlDataSource;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
 import org.pentaho.metadata.util.ThinModelConverter;
-import org.apache.commons.logging.Log;
-import org.apache.commons.logging.LogFactory;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.dataset.source.ConnectionProvider;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianSchema;
-import org.pentaho.platform.plugin.action.olap.IOlapService;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -44,7 +42,6 @@ import java.util.NoSuchElementException;
  */
 public class PlatformModelPublisher implements ModelPublisher {
 
-  private static final Log LOG = LogFactory.getLog( PlatformModelPublisher.class );
   private final ConnectionProvider connections;
 
   public PlatformModelPublisher( ConnectionProvider connections ) {
@@ -119,8 +116,10 @@ public class PlatformModelPublisher implements ModelPublisher {
       IMondrianCatalogService catalogs = mondrian();
       String name = g.getIds().getCatalogName();
       if ( catalogs.getCatalog( name, session ) != null ) {
-        flushSchema( name );
-        catalogs.removeCatalog( name, session ); // drops annotations applied to the earlier version too
+        CatalogReplacement.prepare( name ); // drops annotations applied to the earlier version too
+        if ( g.getMondrianSchema() == null ) {
+          catalogs.removeCatalog( name, session );
+        }
       }
       if ( g.getMondrianSchema() != null ) {
         // EnableXmla stated, as the analysis import does: a catalog without it makes XMLA discovery fail server-wide.
@@ -142,28 +141,11 @@ public class PlatformModelPublisher implements ModelPublisher {
       }
       IPentahoSession session = PentahoSessionHolder.getSession();
       if ( removeCatalog && mondrian().getCatalog( ids.getCatalogName(), session ) != null ) {
-        flushSchema( ids.getCatalogName() );
+        CatalogReplacement.flushSchema( ids.getCatalogName() );
         mondrian().removeCatalog( ids.getCatalogName(), session );
       }
       return null;
     } );
-  }
-
-  /**
-   * Drops Mondrian's cached copy of the catalog's schema, before the catalog is replaced: replacing it
-   * doesn't, so Analyzer would keep answering from the old model until the server restarts. Flushing
-   * afterwards would find the new schema (its content is part of the cache key) and miss the old one.
-   */
-  private static void flushSchema( String catalogName ) {
-    IOlapService olap = PentahoSystem.get( IOlapService.class, PentahoSessionHolder.getSession() );
-    if ( olap == null ) {
-      return;
-    }
-    try {
-      olap.flush( PentahoSessionHolder.getSession(), catalogName );
-    } catch ( RuntimeException e ) {
-      LOG.warn( "Published, but Mondrian's cache of \"" + catalogName + "\" could not be flushed", e );
-    }
   }
 
   private static IMetadataDomainRepository metadata() {

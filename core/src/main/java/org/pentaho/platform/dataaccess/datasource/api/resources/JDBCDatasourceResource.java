@@ -26,6 +26,7 @@ import org.pentaho.di.core.encryption.Encr;
 import org.pentaho.platform.api.engine.IPluginResourceLoader;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.api.DatasourceService;
+import org.pentaho.platform.dataaccess.datasource.utils.ConnectionSecretsMask;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
@@ -243,7 +244,8 @@ public class JDBCDatasourceResource {
         connection.setPassword( Encr.PASSWORD_ENCRYPTED_PREFIX + Encr.encryptPassword( connection.getPassword() ) );
       }
 
-      return Response.ok( connection ).build();
+      // CWBA-620: a connector connection's secrets are never returned, whatever the settings above say
+      return Response.ok( ConnectionSecretsMask.mask( connection ) ).build();
     } catch ( ConnectionServiceException e ) {
       logger.error( "Error " + e.getMessage() );
       return Response.serverError().build();

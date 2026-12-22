@@ -27,6 +27,7 @@ import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
@@ -34,6 +35,7 @@ import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IAclAwareMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 import org.pentaho.platform.plugin.services.importer.IPlatformImporter;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.plugin.services.importer.RepositoryFileImportBundle;
@@ -251,20 +253,35 @@ public class AnalysisService extends DatasourceService {
     IPlatformImportBundle bundle =
       createPlatformBundle(
         parameters, dataInputStream, catalogName, overWriteInRepository, fileName, xmlaEnabledFlag, acl );
-    if ( isChangeCatalogName( origCatalogName, bundle ) ) {
-      IMondrianCatalogService catalogService =
-        PentahoSystem.get( IMondrianCatalogService.class, PentahoSessionHolder.getSession() );
-      catalogService.removeCatalog( origCatalogName, PentahoSessionHolder.getSession() );
+    final boolean renamed = isChangeCatalogName( origCatalogName, bundle );
+    if ( renamed ) {
+      RepositoryFileAcl settings;
+      try {
+        settings = CatalogReplacement.settingsForNewName( origCatalogName, bundle.getName() );
+      } catch ( MondrianCatalogServiceException e ) {
+        throw e;
+      } catch ( Exception e ) {
+        throw new PlatformImportException( e.getMessage(), PlatformImportException.PUBLISH_GENERAL_ERROR, e );
+      }
+      if ( acl == null && settings != null ) {
+        bundle.setAcl( settings );
+        bundle.setApplyAclSettings( true );
+      }
     }
     if ( isOverwriteAnnotations( parameters, overWriteInRepository ) ) {
       IMondrianCatalogService catalogService =
         PentahoSystem.get( IMondrianCatalogService.class, PentahoSessionHolder.getSession() );
       MondrianCatalog catalog = catalogService.getCatalog( bundle.getName(), PentahoSessionHolder.getSession() );
       if ( catalog != null ) {
-        catalogService.removeCatalog( bundle.getName(), PentahoSessionHolder.getSession() );
+        CatalogReplacement.prepare( bundle.getName() );
       }
     }
     importer.importFile( bundle );
+    if ( renamed ) { // last, so that it is still there when the import fails
+      IMondrianCatalogService catalogService =
+        PentahoSystem.get( IMondrianCatalogService.class, PentahoSessionHolder.getSession() );
+      catalogService.removeCatalog( origCatalogName, PentahoSessionHolder.getSession() );
+    }
   }
 
   private boolean isChangeCatalogName( final String origCatalogName, final IPlatformImportBundle bundle ) {
