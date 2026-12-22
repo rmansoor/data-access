@@ -17,6 +17,7 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.dataaccess.dataset.SecureFiles;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
+import org.pentaho.studio.pdi.TransformationPolicy;
 
 import java.util.function.Supplier;
 
@@ -41,7 +42,7 @@ public class TransformationSettings {
     this.folder = folder;
   }
 
-  /** Whether steps that run code ({@link TransformationPolicy#CODE_STEPS}) are allowed; off unless an administrator allows them. */
+  /** Whether steps that run code ({@link TransformationPolicy#CODE_STEPS}, studio-common's list) are allowed; off unless an administrator allows them. */
   public boolean isAllowCodeSteps() {
     return allowCodeSteps;
   }
@@ -50,10 +51,9 @@ public class TransformationSettings {
     this.allowCodeSteps = allowCodeSteps;
   }
 
-  /** Whether a path is inside the folder (not the folder itself). */
+  /** Whether a path is inside the folder (not the folder itself); the rule Studio Reporting shares (CWBA-695). */
   public boolean holds( String path ) {
-    String f = folder == null ? "" : folder.trim().replaceAll( "/+$", "" );
-    return !f.isEmpty() && path != null && path.startsWith( f + "/" ) && !RemoteFiles.climbs( path );
+    return TransformationPolicy.holds( folder, path );
   }
 
   public interface Store {
