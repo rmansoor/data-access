@@ -58,7 +58,7 @@ public final class SourceAdapters {
   /** Database tables, SQL and CSV, on the platform's connections and upload folders. */
   public static SourceAdapters platform() {
     ConnectionProvider connections = new PlatformConnectionProvider();
-    DatasetFiles files = new DatasetFiles( SourceAdapters::uploadsFolder, maxUploadBytes() );
+    DatasetFiles files = new DatasetFiles( SourceAdapters::uploadsFolder, SourceAdapters::oldUploadsFolder, maxUploadBytes() );
     UploadedFileLocator legacy = new UploadedFileLocator();
     // Files uploaded to a dataset first; then the wizard's upload folders, for files uploaded the old way.
     FileLocator locator = name -> files.locate( name ).or( () -> legacy.locate( name ) );
@@ -143,8 +143,17 @@ public final class SourceAdapters {
     return got == null ? java.util.List.of() : got;
   }
 
-  /** {@code system/data-access/uploads} in the solution folder: not served to browsers. */
-  private static java.nio.file.Path uploadsFolder() {
+  /**
+   * {@code system/helix-data/uploads} in the solution folder: not served to browsers, and outside the plugin's own folder,
+   * which an upgrade may replace (CWBA-754).
+   */
+  static java.nio.file.Path uploadsFolder() {
+    return java.nio.file.Paths.get( org.pentaho.platform.engine.core.system.PentahoSystem.getApplicationContext()
+      .getSolutionPath( "system/helix-data/uploads" ) );
+  }
+
+  /** {@code system/data-access/uploads}: where uploads were kept before CWBA-754; read, copied once, never written. */
+  static java.nio.file.Path oldUploadsFolder() {
     return java.nio.file.Paths.get( org.pentaho.platform.engine.core.system.PentahoSystem.getApplicationContext()
       .getSolutionPath( "system/data-access/uploads" ) );
   }
