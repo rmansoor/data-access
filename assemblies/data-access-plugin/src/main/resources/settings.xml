@@ -30,8 +30,10 @@
    -->
   <!-- roles with datasource view permissions -->
   <data-access-view-roles>Authenticated,Administrator</data-access-view-roles>
-  <!-- users with datasource view permissions -->
-  <data-access-view-users>suzy</data-access-view-users>
+  <!-- users with datasource view permissions: none by name (CWBA-525). Everyone signed in may view, through the role above. -->
+  <!--
+  <data-access-view-users></data-access-view-users>
+   -->
   <!-- default view acls for user or role -->
   <data-access-default-view-acls>31</data-access-default-view-acls>
 
