@@ -73,6 +73,11 @@
         destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <!-- The sample datasets that ship with the server (CWBA-525), installed once in a thread of their own, as an administrator the
+       server finds through the administrator role. lazy-init="false": nothing asks for this bean. Off with
+       -Dhelix.samples.install=false (or HELIX_SAMPLES_INSTALL=false). -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.service.SampleDatasetsStarter" lazy-init="false" init-method="start"
+        destroy-method="stop"/>
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />

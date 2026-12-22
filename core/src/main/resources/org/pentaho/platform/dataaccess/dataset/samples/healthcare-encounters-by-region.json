@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "healthcare-encounters-by-region",
+  "name": "Meridian Health: encounters by region",
+  "description": "Sample on the Healthcare data (Meridian Health). Row security sample: people in the Regional Analyst role see only the West region; the roles listed in the rules see every region; everyone else sees no rows.",
+  "source": {
+    "type": "TABLES",
+    "connection": "Healthcare",
+    "tables": ["ENCOUNTER", "FACILITY", "DIM_DATE"]
+  },
+  "columns": [
+    { "name": "region", "table": "FACILITY", "sourceName": "REGION", "type": "STRING", "label": "Region" },
+    { "name": "state", "table": "FACILITY", "sourceName": "STATE_NAME", "type": "STRING", "label": "State" },
+    { "name": "facility", "table": "FACILITY", "sourceName": "FACILITY_NAME", "type": "STRING", "label": "Facility" },
+    { "name": "type", "table": "ENCOUNTER", "sourceName": "ENCOUNTER_TYPE", "type": "STRING", "label": "Encounter type" },
+    { "name": "los", "table": "ENCOUNTER", "sourceName": "LENGTH_OF_STAY", "type": "INTEGER", "label": "Length of stay (days)" },
+    { "name": "charges", "table": "ENCOUNTER", "sourceName": "TOTAL_CHARGES", "type": "DECIMAL", "label": "Total charges" },
+    { "name": "year", "table": "DIM_DATE", "sourceName": "YEAR_ID", "type": "INTEGER", "label": "Year" },
+    { "name": "quarter", "table": "DIM_DATE", "sourceName": "QTR_NAME", "type": "STRING", "label": "Quarter" }
+  ],
+  "relationships": [
+    { "fromTable": "ENCOUNTER", "fromColumn": "FACILITY_ID", "toTable": "FACILITY", "toColumn": "FACILITY_ID", "joinType": "INNER", "cardinality": "MANY_TO_ONE" },
+    { "fromTable": "ENCOUNTER", "fromColumn": "ADMIT_DATE_KEY", "toTable": "DIM_DATE", "toColumn": "DATE_KEY", "joinType": "INNER", "cardinality": "MANY_TO_ONE" }
+  ],
+  "model": {
+    "dimensions": [
+      { "name": "Location", "levels": ["region", "state", "facility"] },
+      { "name": "Visit", "levels": ["type"] },
+      { "name": "Time", "levels": ["year", "quarter"] }
+    ],
+    "measures": [
+      { "name": "Encounters", "column": "type", "aggregation": "COUNT", "format": "#,##0" },
+      { "name": "Total charges", "column": "charges", "aggregation": "SUM", "format": "#,##0" },
+      { "name": "Average length of stay", "column": "los", "aggregation": "AVERAGE", "format": "#,##0.0" }
+    ]
+  },
+  "security": {
+    "rules": [
+      { "role": "Regional Analyst", "column": "region", "values": ["West"] },
+      { "role": "Administrator", "allRows": true },
+      { "role": "Power User", "allRows": true },
+      { "role": "Business Analyst", "allRows": true },
+      { "role": "Report Author", "allRows": true },
+      { "role": "Schedule Power User", "allRows": true }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "saas-mrr-by-plan",
+  "name": "Flowboard SaaS: MRR by plan and month",
+  "description": "Sample on the SaaS data (Flowboard): monthly recurring revenue, seats and net new MRR by plan and month.",
+  "source": {
+    "type": "TABLES",
+    "connection": "SaaS",
+    "tables": ["MRR_MONTHLY", "PLAN", "DIM_MONTH"]
+  },
+  "columns": [
+    { "name": "plan", "table": "PLAN", "sourceName": "PLAN_NAME", "type": "STRING", "label": "Plan" },
+    { "name": "year", "table": "DIM_MONTH", "sourceName": "YEAR_ID", "type": "INTEGER", "label": "Year" },
+    { "name": "month", "table": "DIM_MONTH", "sourceName": "YEAR_MONTH", "type": "STRING", "label": "Month" },
+    { "name": "mrr", "table": "MRR_MONTHLY", "sourceName": "MRR", "type": "DECIMAL", "label": "MRR" },
+    { "name": "seats", "table": "MRR_MONTHLY", "sourceName": "SEATS", "type": "INTEGER", "label": "Seats" },
+    { "name": "netnew", "table": "MRR_MONTHLY", "sourceName": "NET_NEW_MRR", "type": "DECIMAL", "label": "Net new MRR" }
+  ],
+  "relationships": [
+    { "fromTable": "MRR_MONTHLY", "fromColumn": "PLAN_ID", "toTable": "PLAN", "toColumn": "PLAN_ID", "joinType": "INNER", "cardinality": "MANY_TO_ONE" },
+    { "fromTable": "MRR_MONTHLY", "fromColumn": "MONTH_KEY", "toTable": "DIM_MONTH", "toColumn": "MONTH_KEY", "joinType": "INNER", "cardinality": "MANY_TO_ONE" }
+  ],
+  "model": {
+    "dimensions": [
+      { "name": "Plan", "levels": ["plan"] },
+      { "name": "Time", "levels": ["year", "month"] }
+    ],
+    "measures": [
+      { "name": "MRR", "column": "mrr", "aggregation": "SUM", "format": "#,##0" },
+      { "name": "Seats", "column": "seats", "aggregation": "SUM", "format": "#,##0" },
+      { "name": "Net new MRR", "column": "netnew", "aggregation": "SUM", "format": "#,##0" }
+    ]
+  }
+}

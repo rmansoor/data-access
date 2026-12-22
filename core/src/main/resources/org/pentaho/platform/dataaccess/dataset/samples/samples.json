@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "datasets": [
+    { "id": "healthcare-encounters-by-region", "since": 1, "file": "healthcare-encounters-by-region.json" },
+    { "id": "saas-mrr-by-plan", "since": 1, "file": "saas-mrr-by-plan.json" }
+  ]
+}
