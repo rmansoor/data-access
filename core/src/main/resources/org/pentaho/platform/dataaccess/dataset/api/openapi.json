@@ -846,6 +846,23 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/connector-output": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "writeDatasetToConnector",
+        "summary": "Write the dataset's loaded rows to its connector table now",
+        "description": "CWBA-628. To `connectorOutput`, as the dataset's owner after checking you: both need Write on the connection. Recorded in the dataset's history as a WRITE, whether it worked or not. The error never holds a secret.",
+        "responses": {
+          "200": { "description": "Written: the WRITE recorded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Refresh" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "The dataset has no loaded rows yet" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/pull": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
@@ -1593,7 +1610,7 @@
         "type": "object",
         "properties": {
           "id": { "type": "string" },
-          "mode": { "type": "string", "enum": ["LOAD", "REPLACE", "APPEND"] },
+          "mode": { "type": "string", "enum": ["LOAD", "REPLACE", "APPEND", "WRITE"], "description": "WRITE: the rows were written to the dataset's connector table (CWBA-628)" },
           "trigger": { "type": "string", "enum": ["USER", "SCHEDULE"] },
           "user": { "type": "string" },
           "runLog": { "type": "string", "description": "A transformation dataset (CWBA-78): its run's log, GET datasets/{id}/runlogs/{runLog}" },
