@@ -92,6 +92,8 @@ The chips at the top filter by kind. **New database connection** adds a connecti
 **Test connection** tries one before you save it, and says what to check when it doesn't work. When you edit a connection,
 a blank password stands for the saved one; after a change of the server, database or options, type it again to test.
 Schemas and models can be downloaded.
+To load an analysis model from a file, use **Data sources**, or import a zip with an export manifest in Files. Importing
+a single schema file in Files only stores that file.
 
 ![The Data sources page, filtered to SteelWheels](images/data-sources.png)
 

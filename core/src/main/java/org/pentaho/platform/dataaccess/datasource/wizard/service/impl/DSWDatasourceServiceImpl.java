@@ -14,6 +14,8 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
+import org.pentaho.platform.plugin.services.metadata.IAclAwarePentahoMetadataDomainRepositoryImporter;
 import java.io.File;
 import java.io.IOException;
 import java.sql.SQLException;
@@ -164,6 +166,14 @@ public class DSWDatasourceServiceImpl implements IDSWDatasourceService {
     if ( !hasDataAccessPermission() ) {
       logger.error( Messages.getErrorString( "DatasourceServiceImpl.ERROR_0001_PERMISSION_DENIED" ) ); //$NON-NLS-1$
       return false;
+    }
+    try {
+      // nothing is dropped or removed unless the whole data source may go
+      if ( getMetadataDomainRepository() instanceof IAclAwarePentahoMetadataDomainRepositoryImporter ) {
+        ( (IAclAwarePentahoMetadataDomainRepositoryImporter) getMetadataDomainRepository() ).checkMayChange( domainId );
+      }
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      throw new DatasourceServiceException( e.getMessage(), e );
     }
     String catalogRef = null;
     String targetTable = null;
@@ -455,6 +465,9 @@ public class DSWDatasourceServiceImpl implements IDSWDatasourceService {
     try {
       getMetadataDomainRepository().storeDomain( domain, overwrite );
       return true;
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      logger.error( e.getMessage() );
+      throw new DatasourceServiceException( e.getMessage(), e );
     } catch ( DomainStorageException dse ) {
       logger.error( Messages.getErrorString(
         "DatasourceServiceImpl.ERROR_0012_UNABLE_TO_STORE_DOMAIN", domainName, dse.getLocalizedMessage() ), dse ); //$NON-NLS-1$

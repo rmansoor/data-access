@@ -21,6 +21,7 @@ import org.glassfish.jersey.media.multipart.FormDataParam;
 import org.codehaus.enunciate.Facet;
 import org.codehaus.enunciate.jaxrs.ResponseCode;
 import org.codehaus.enunciate.jaxrs.StatusCodes;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.RepositoryException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
@@ -42,6 +43,10 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 
 import java.io.FileNotFoundException;
 import java.io.InputStream;
@@ -66,6 +71,8 @@ public class AnalysisResource {
   protected static final String PARAMETERS = "parameters";
   private static final String DATASOURCE_ACL = "acl";
   private static final int SUCCESS = 3;
+  /** The platform's message for a catalog it doesn't find, or one the user may not see */
+  private static final String CATALOG_NOT_FOUND = "MondrianCatalogHelper.ERROR_0015";
   protected static final Logger logger = LoggerFactory.getLogger( AnalysisResource.class );
 
   protected AnalysisService service;
@@ -131,6 +138,7 @@ public class AnalysisResource {
   @StatusCodes( {
       @ResponseCode( code = 200, condition = "Successfully downloaded the analysis file" ),
       @ResponseCode( code = 401, condition = "Unauthorized" ),
+      @ResponseCode( code = 403, condition = "User may not read this analysis datasource" ),
       @ResponseCode( code = 500, condition = "Unabled to download analysis file" )
   } )
   public Response downloadSchema( @PathParam( CATALOG_ID ) String catalog ) {
@@ -139,6 +147,8 @@ public class AnalysisResource {
       return createAttachment( fileData, catalog );
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // the model's own permissions
     } catch ( RepositoryException e ) {
       throw new WebApplicationException( Response.Status.BAD_REQUEST );
     }
@@ -343,8 +353,17 @@ public class AnalysisResource {
       int statusCode = PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL;
       logger.error( "Error putMondrianSchema " + pac.getMessage() + " status = " + statusCode );
       throw new ResourceUtil.AccessControlException( pac.getMessage() );
+    } catch ( MondrianCatalogServiceException mse ) {
+      if ( mse.getReason() == MondrianCatalogServiceException.Reason.ACCESS_DENIED ) {
+        throw new ResourceUtil.AccessControlException( mse.getMessage() );
+      }
+      logger.error( "Error putMondrianSchema " + mse.getMessage() );
+      throw new ResourceUtil.UnspecifiedErrorException( mse.getMessage() );
     } catch ( PlatformImportException pe ) {
-
+      if ( pe.getErrorStatus() == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+        // refused for lack of permission: the message says which one is missing
+        throw new ResourceUtil.AccessControlException( pe.getMessage() );
+      }
 
       if ( pe.getErrorStatus() == PlatformImportException.PUBLISH_PROHIBITED_SYMBOLS_ERROR ) {
         throw new ResourceUtil.PublishProhibitedException( pe.getMessage() );
@@ -391,6 +410,10 @@ public class AnalysisResource {
     } catch ( PentahoAccessControlException pac ) {
       logger.error( pac.getMessage() );
       statusCode = PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL;
+    } catch ( MondrianCatalogServiceException mse ) {
+      logger.error( "Error putMondrianSchema " + mse.getMessage() );
+      statusCode = mse.getReason() == MondrianCatalogServiceException.Reason.ACCESS_DENIED
+        ? PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL : PlatformImportException.PUBLISH_GENERAL_ERROR;
     } catch ( PlatformImportException pe ) {
       statusCode = pe.getErrorStatus();
       logger.error( "Error putMondrianSchema " + pe.getMessage() + " status = " + statusCode );
@@ -490,6 +513,8 @@ public class AnalysisResource {
   @StatusCodes( {
       @ResponseCode( code = 200, condition = "Successfully removed the analysis data" ),
       @ResponseCode( code = 401, condition = "User is not authorized to delete the analysis datasource" ),
+      @ResponseCode( code = 403, condition = "User may not delete this analysis datasource" ),
+      @ResponseCode( code = 404, condition = "No analysis datasource of that name that the user may see" ),
       @ResponseCode( code = 500, condition = "Unable to remove the analysis data." )
   } )
   public Response doRemoveAnalysis( @PathParam( "catalog" ) String catalog ) {
@@ -498,7 +523,28 @@ public class AnalysisResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
+    } catch ( MondrianCatalogServiceException e ) {
+      Response.Status status;
+      if ( e.getReason() == MondrianCatalogServiceException.Reason.ACCESS_DENIED ) {
+        status = Response.Status.FORBIDDEN; // one the user sees but may not delete
+      } else if ( e.getMessage() != null && e.getMessage().startsWith( CATALOG_NOT_FOUND ) ) {
+        status = Response.Status.NOT_FOUND; // none, or none the user may see
+      } else {
+        logger.error( "Error removing analysis model " + e.getMessage() );
+        status = Response.Status.INTERNAL_SERVER_ERROR;
+      }
+      return jsonError( status, e.getMessage() );
     }
+  }
+
+  static Response jsonError( Response.Status status, String message ) {
+    String body;
+    try {
+      body = new ObjectMapper().writeValueAsString( Map.of( "error", message == null ? "" : message ) );
+    } catch ( JsonProcessingException e ) {
+      body = "{\"error\":\"\"}";
+    }
+    return Response.status( status ).type( MediaType.APPLICATION_JSON_TYPE ).entity( body ).build();
   }
 
   /**

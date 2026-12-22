@@ -14,6 +14,10 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.any;
+import static org.junit.Assert.assertThrows;
+import org.pentaho.platform.repository2.unified.DataSourceFileRefusedException;
 import static junit.framework.Assert.fail;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.Mockito.*;
@@ -362,5 +366,23 @@ public class MetadataResourceTest {
     verify( metadataResource, times( 1 ) ).uploadMetadataFilesToTempDir( metadataFile, schemaFileInfo, localeFiles );
     assertEquals( metaDto.toJSONString(), res );
   }
-}
 
+  @Test
+  public void aDomainTheUserMayNotChangeIsNotRemoved() throws Exception {
+    doThrow( new DataSourceFileRefusedException( "write permission needed" ) ).when( metadataResource.service )
+      .removeMetadata( "metadataId" );
+    Response response = metadataResource.deleteMetadata( "metadataId" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "{\"error\":\"write permission needed\"}", response.getEntity() );
+  }
+
+  @Test
+  public void aDomainTheUserMayNotChangeIsNotReplaced() throws Exception {
+    doThrow( new PlatformImportException( "write permission needed", PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
+      .when( metadataResource.service ).importMetadataDatasource( any(), any(), any(), anyBoolean(), any(), any(), any() );
+    WebApplicationException e = assertThrows( WebApplicationException.class,
+      () -> metadataResource.importMetadata( "d", mock( InputStream.class ), null, true, null, null, null ) );
+    assertEquals( 403, e.getResponse().getStatus() );
+    assertEquals( "{\"error\":\"write permission needed\"}", e.getResponse().getEntity() );
+  }
+}
