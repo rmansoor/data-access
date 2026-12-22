@@ -2712,12 +2712,19 @@ public class DatasetService {
     private final String schema;
     private final StagingSettings saved;
     private final StagingSettings defaults;
+    private Integer moved;
 
     StagingState( StagingConfig config ) {
       this.connection = config.connection();
       this.schema = config.schema();
       this.saved = config.saved();
       this.defaults = config.defaults();
+    }
+
+    /** Datasets moved to another database whose old tables are kept until the move is undone or finished (CWBA-413). */
+    @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+    public Integer getMoved() {
+      return moved;
     }
 
     public String getConnection() {
@@ -2868,7 +2875,26 @@ public class DatasetService {
   /** Where uploaded files are loaded. For people who manage datasets. */
   public StagingState getStaging() {
     requireManage();
-    return new StagingState( sources.staging() );
+    StagingState state = new StagingState( sources.staging() );
+    if ( permissions.canAdminister() && sources.canStage() ) {
+      state.moved = stagingMove().pending();
+    }
+    return state;
+  }
+
+  /**
+   * Moves back each moved dataset still reading the copy the move made (CWBA-413); one loaded again since keeps its
+   * newer data. Administrators only.
+   */
+  public List<StagingMove.Outcome> undoStagingMove() {
+    requireAdministrator( "Only an administrator can move where uploaded files are loaded" );
+    return stagingMove().undo();
+  }
+
+  /** Drops the tables moved datasets were moved from, where no dataset reads them (CWBA-413). Administrators only. */
+  public List<StagingMove.Outcome> finishStagingMove() {
+    requireAdministrator( "Only an administrator can move where uploaded files are loaded" );
+    return stagingMove().finish();
   }
 
   /**
