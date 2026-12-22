@@ -193,9 +193,30 @@ public final class DatasetValidator {
     boolean vfs = !blank( r.getConnection() );
     boolean api = !blank( r.getApiConnection() );
     boolean ktr = !blank( r.getTransformation() );
-    if ( ( vfs ? 1 : 0 ) + ( api ? 1 : 0 ) + ( ktr ? 1 : 0 ) != 1 ) {
-      run.add( "source.file.remote", "needs one of a file connection, an API connection or a transformation" );
+    boolean connector = r.readsConnector();
+    if ( ( vfs ? 1 : 0 ) + ( api ? 1 : 0 ) + ( ktr ? 1 : 0 ) + ( connector ? 1 : 0 ) != 1 ) {
+      run.add( "source.file.remote", "needs one of a file connection, an API connection, a transformation or a connector connection" );
       return;
+    }
+    if ( connector ) {
+      DatasetDefinition.NativeTable t = r.getNativeTable();
+      if ( t == null || blank( t.getName() ) ) {
+        run.add( "source.file.remote.nativeTable.name", "is required: the table the connection reads" );
+      } else {
+        if ( t.getNamespace().stream().anyMatch( DatasetValidator::blank ) ) {
+          run.add( "source.file.remote.nativeTable.namespace", "may not have an empty part" );
+        }
+        if ( t.getColumns().stream().anyMatch( DatasetValidator::blank ) || new java.util.HashSet<>( t.getColumns() ).size() != t.getColumns().size() ) {
+          run.add( "source.file.remote.nativeTable.columns", "must name each column once" );
+        }
+      }
+      if ( r.getFolder() != null || r.getPattern() != null || r.getUrl() != null || r.isOnlyNew() || !blank( r.getDataServiceConnection() ) ) {
+        run.add( "source.file.remote", "mixes a connector connection with a folder, a path or a data service" );
+      }
+      return;
+    }
+    if ( r.getNativeTable() != null ) {
+      run.add( "source.file.remote.nativeTable", "only goes with a connector connection" );
     }
     if ( ktr ) {
       if ( !r.getTransformation().trim().startsWith( "/" ) || !r.getTransformation().trim().toLowerCase( java.util.Locale.ROOT ).endsWith( ".ktr" ) ) {

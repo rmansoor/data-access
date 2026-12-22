@@ -417,7 +417,7 @@ public class DatasetDefinition {
    */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
   @JsonPropertyOrder( { "connection", "connectionKind", "connectionId", "folder", "pattern", "apiConnection", "url", "transformation", "step",
-    "parameters", "transformationVersion", "dataServiceConnection", "onlyNew", "lastFile" } )
+    "parameters", "transformationVersion", "dataServiceConnection", "nativeConnection", "nativeTable", "onlyNew", "lastFile" } )
   public static class RemoteSource {
     /** Kept in {@link #connectionKind}: the connection is one of Helix's VFS connections (CWBA-392). */
     public static final String KIND_VFS = "vfs";
@@ -460,6 +460,13 @@ public class DatasetDefinition {
      * when the file has changed since, so editing the file can't change what the server runs.
      */
     private String transformationVersion;
+    /**
+     * A native connector connection (CWBA-627), by name: each load reads {@link #nativeTable} through it, as the
+     * dataset's owner, who must have Read on it, and stages the rows. Its settings and secrets stay in the connection.
+     */
+    private String nativeConnection;
+    /** The table, collection or object {@link #nativeConnection} reads, and which of its columns (all when none). */
+    private NativeTable nativeTable;
     /** Scheduled reloads load only when a newer file arrived since the last load (reload on arrival). */
     private boolean onlyNew;
     /** The file the last fetch read; set by the server. */
@@ -581,12 +588,68 @@ public class DatasetDefinition {
       this.onlyNew = onlyNew;
     }
 
+    public String getNativeConnection() {
+      return nativeConnection;
+    }
+
+    public void setNativeConnection( String nativeConnection ) {
+      this.nativeConnection = nativeConnection;
+    }
+
+    public NativeTable getNativeTable() {
+      return nativeTable;
+    }
+
+    public void setNativeTable( NativeTable nativeTable ) {
+      this.nativeTable = nativeTable;
+    }
+
+    /** Whether each load reads through a native connector connection (CWBA-627). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean readsConnector() {
+      return nativeConnection != null && !nativeConnection.isBlank();
+    }
+
     public RemoteFile getLastFile() {
       return lastFile;
     }
 
     public void setLastFile( RemoteFile lastFile ) {
       this.lastFile = lastFile;
+    }
+  }
+
+  /** What a native connector connection reads (CWBA-627): a table under a namespace, such as a schema or a database. */
+  @JsonInclude( JsonInclude.Include.NON_EMPTY )
+  @JsonPropertyOrder( { "namespace", "name", "columns" } )
+  public static class NativeTable {
+    private List<String> namespace = new ArrayList<>();
+    private String name;
+    /** The columns to read, in this order; every column when empty. */
+    private List<String> columns = new ArrayList<>();
+
+    public List<String> getNamespace() {
+      return namespace;
+    }
+
+    public void setNamespace( List<String> namespace ) {
+      this.namespace = namespace == null ? new ArrayList<>() : namespace;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    public void setName( String name ) {
+      this.name = name;
+    }
+
+    public List<String> getColumns() {
+      return columns;
+    }
+
+    public void setColumns( List<String> columns ) {
+      this.columns = columns == null ? new ArrayList<>() : columns;
     }
   }
 

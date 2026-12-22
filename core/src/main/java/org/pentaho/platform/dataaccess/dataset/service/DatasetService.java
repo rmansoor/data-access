@@ -307,6 +307,7 @@ public class DatasetService {
     }
     keepServerFields( definition, null );
     guardTransformation( definition, null );
+    guardNativeConnection( definition, null );
     stampConnection( definition, null );
     definition.setSchemaVersion( DatasetUpgrades.CURRENT_VERSION );
     return store.create( definition );
@@ -336,6 +337,7 @@ public class DatasetService {
     }
     keepServerFields( definition, current );
     guardTransformation( definition, current );
+    guardNativeConnection( definition, current );
     stampConnection( definition, current );
     // A certification vouches for what was reviewed: it goes when the data or model changes, not with a renaming.
     definition.setCertification( sameContent( definition, current ) ? current.getCertification() : null );
@@ -668,6 +670,69 @@ public class DatasetService {
         "must be in " + settings.getFolder() ) ), null );
     }
     in.setTransformationVersion( sources.transformationFiles().stamp( path ) );
+  }
+
+  /**
+   * A dataset read through a native connector connection (CWBA-627) is saved onto it only by someone who may read it,
+   * for an owner who may: when it is new, or names another connection. Saving other changes to a dataset whose
+   * connection is no longer shared stays possible; its next load is refused.
+   */
+  private void guardNativeConnection( DatasetDefinition incoming, DatasetDefinition current ) {
+    DatasetDefinition.RemoteSource in = remoteOf( incoming );
+    if ( in == null || !in.readsConnector() ) {
+      return;
+    }
+    DatasetDefinition.RemoteSource was = remoteOf( current );
+    if ( was != null && was.readsConnector() && in.getNativeConnection().trim().equals( was.getNativeConnection().trim() ) ) {
+      return;
+    }
+    in.setNativeConnection( in.getNativeConnection().trim() );
+    org.pentaho.platform.dataaccess.connector.NativeConnectionService svc = nativeConnections();
+    svc.check( currentUser.get(), in.getNativeConnection(), org.pentaho.platform.dataaccess.connector.NativeConnectionService.Access.READ );
+    String owner = incoming.getOwner();
+    if ( owner != null && !owner.isBlank() && !owner.equals( currentUser.get() ) ) {
+      try {
+        svc.check( owner, in.getNativeConnection(), org.pentaho.platform.dataaccess.connector.NativeConnectionService.Access.READ );
+      } catch ( DatasetApiException e ) {
+        throw new DatasetApiException( Code.FORBIDDEN, "owner", "The dataset's owner, " + owner + ", may not use the connector "
+          + "connection \"" + in.getNativeConnection() + "\"", null, null );
+      }
+    }
+  }
+
+  private org.pentaho.platform.dataaccess.connector.NativeDatasetReader nativeReader;
+
+  /** Reads datasets' tables through native connector connections (CWBA-627). */
+  public synchronized org.pentaho.platform.dataaccess.connector.NativeDatasetReader nativeReader() {
+    if ( nativeReader == null ) {
+      nativeReader = new org.pentaho.platform.dataaccess.connector.NativeDatasetReader( currentUser, this::nativeConnections,
+        sources.maxStagedRows() );
+    }
+    return nativeReader;
+  }
+
+  /** The tables a connector connection shared with the caller offers, for the dataset editor. */
+  public List<org.pentaho.platform.dataaccess.connector.NativeDatasetReader.Table> connectorTables( String connection ) {
+    requireManage();
+    return nativeReader().tables( connection );
+  }
+
+  /** A table's columns, through a connector connection shared with the caller. */
+  public List<org.pentaho.platform.dataaccess.connector.NativeDatasetReader.ColumnInfo> connectorColumns( String connection,
+                                                                                                         DatasetDefinition.NativeTable table ) {
+    requireManage();
+    return nativeReader().columns( connection, table );
+  }
+
+  /** A table's first rows, through a connector connection shared with the caller, before any dataset is saved. */
+  public org.pentaho.platform.dataaccess.connector.NativeDatasetReader.Preview connectorPreview( String connection,
+                                                                                               DatasetDefinition.NativeTable table, int limit ) {
+    requireManage();
+    if ( limit < 1 || limit > org.pentaho.platform.dataaccess.dataset.source.SourceLimits.MAX_SAMPLE_ROWS ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "limit", "must be between 1 and "
+        + org.pentaho.platform.dataaccess.dataset.source.SourceLimits.MAX_SAMPLE_ROWS, null, null );
+    }
+    return nativeReader().preview( connection, table, limit );
   }
 
   /**
@@ -1060,9 +1125,21 @@ public class DatasetService {
     if ( nativeConnections == null ) {
       nativeConnections = new org.pentaho.platform.dataaccess.connector.NativeConnectionService( sources.nativeConnectionStore(),
         sources.cloudSecrets(), sources.nativeConnectors(), sources.mayManageConnections(), currentUser, sources.rolesOf(),
-        nativeAdminRole(), sources.nativeAudit(), java.time.Clock.systemUTC() );
+        nativeAdminRole(), sources.nativeAudit(), java.time.Clock.systemUTC() ).withUsage( this::datasetsReading );
     }
     return nativeConnections;
+  }
+
+  /** The names of the datasets that read through the connector connection named {@code name} (CWBA-627). */
+  private List<String> datasetsReading( String name ) {
+    List<String> out = new ArrayList<>();
+    for ( StoredDataset s : store.list() ) {
+      DatasetDefinition.RemoteSource r = remoteOf( s.getDefinition() );
+      if ( r != null && r.readsConnector() && r.getNativeConnection().trim().equalsIgnoreCase( name ) ) {
+        out.add( s.getDefinition().getName() );
+      }
+    }
+    return out;
   }
 
   private static String nativeAdminRole() {
@@ -1215,6 +1292,30 @@ public class DatasetService {
             stored = files.store( id, name, in );
           }
           // Written by the runner: a header, commas, double quotes.
+          file.setHeaderRow( true );
+          file.setDelimiter( "," );
+          file.setEnclosure( "\"" );
+          file.setEncoding( "UTF-8" );
+        } finally {
+          java.nio.file.Files.deleteIfExists( tmp );
+        }
+      } else if ( r.readsConnector() ) {
+        // A native connector connection (CWBA-627): checked for the caller, read as the dataset's owner, written as CSV.
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile( "dataset-connector-", ".csv" );
+        try {
+          long rows;
+          try ( java.io.OutputStream out = java.nio.file.Files.newOutputStream( tmp ) ) {
+            rows = nativeReader().load( r, current.getDefinition().getOwner(), d.getName(), out, files.getMaxBytes() );
+          }
+          String table = r.getNativeTable().getName();
+          name = table.replaceAll( "[^A-Za-z0-9_.-]", "_" ) + ".csv";
+          String label = String.join( ".", r.getNativeTable().getNamespace() );
+          meta = new DatasetDefinition.RemoteFile( r.getNativeConnection() + ": " + ( label.isEmpty() ? "" : label + "." ) + table, now,
+            java.nio.file.Files.size( tmp ), now );
+          meta.setRows( rows );
+          try ( java.io.InputStream in = java.nio.file.Files.newInputStream( tmp ) ) {
+            stored = files.store( id, name, in );
+          }
           file.setHeaderRow( true );
           file.setDelimiter( "," );
           file.setEnclosure( "\"" );
