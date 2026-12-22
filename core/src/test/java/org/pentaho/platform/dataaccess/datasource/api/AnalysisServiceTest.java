@@ -197,10 +197,19 @@ public class AnalysisServiceTest {
   @Test
   public void testDoGetAnalysisFilesAsDownload() throws Exception {
     allAccess();
-    final Map<String, InputStream> sampleData = analysisService.doGetAnalysisFilesAsDownload( "SampleData" );
-    assertEquals( 1, sampleData.size() );
-    final FileInputStream inputStream = new FileInputStream( "target/test-classes/solution1/etc/mondrian/SampleData/schema.xml" );
-    assertEquals( IOUtils.toString( inputStream ), IOUtils.toString( sampleData.get( "SampleData.mondrian.xml" ) ) );
+    // the platform reads data source files' permissions as the system (DataSourceFiles); this test has no user and
+    // role service, so "as the system" just runs the call
+    org.pentaho.platform.api.engine.ISecurityHelper security = mock( org.pentaho.platform.api.engine.ISecurityHelper.class );
+    when( security.runAsSystem( any() ) ).thenAnswer( call -> ( (java.util.concurrent.Callable<?>) call.getArgument( 0 ) ).call() );
+    org.pentaho.platform.engine.security.SecurityHelper.setMockInstance( security );
+    try {
+      final Map<String, InputStream> sampleData = analysisService.doGetAnalysisFilesAsDownload( "SampleData" );
+      assertEquals( 1, sampleData.size() );
+      final FileInputStream inputStream = new FileInputStream( "target/test-classes/solution1/etc/mondrian/SampleData/schema.xml" );
+      assertEquals( IOUtils.toString( inputStream ), IOUtils.toString( sampleData.get( "SampleData.mondrian.xml" ) ) );
+    } finally {
+      org.pentaho.platform.engine.security.SecurityHelper.setMockInstance( null );
+    }
   }
 
   @Test( expected = PentahoAccessControlException.class )
