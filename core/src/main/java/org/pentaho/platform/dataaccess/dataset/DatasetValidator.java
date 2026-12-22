@@ -212,7 +212,32 @@ public final class DatasetValidator {
       }
     }
     if ( o.getMode() == null ) {
-      run.add( "connectorOutput.mode", "is required: APPEND or REPLACE" );
+      run.add( "connectorOutput.mode", "is required: APPEND, REPLACE or UPSERT" );
+    }
+    List<String> keys = o.getKeys();
+    if ( o.getMode() == DatasetDefinition.ConnectorOutput.Mode.UPSERT ) {
+      if ( keys.isEmpty() ) {
+        run.add( "connectorOutput.keys", "are required for UPSERT: the columns a row is matched on" );
+      }
+      java.util.Set<String> written = new java.util.HashSet<>();
+      for ( DatasetDefinition.Column c : d.getColumns() ) {
+        if ( ( c.getExpression() == null || c.getExpression().isBlank() ) && c.getSourceName() != null ) {
+          written.add( c.getName() );
+        }
+      }
+      java.util.Set<String> seen = new java.util.HashSet<>();
+      for ( int i = 0; i < keys.size(); i++ ) {
+        String k = keys.get( i );
+        if ( blank( k ) ) {
+          run.add( "connectorOutput.keys[" + i + "]", "is blank" );
+        } else if ( !seen.add( k ) ) {
+          run.add( "connectorOutput.keys[" + i + "]", "names " + k + " twice" );
+        } else if ( !written.contains( k ) ) {
+          run.add( "connectorOutput.keys[" + i + "]", "must be a loaded column of the dataset: " + k + " isn't" );
+        }
+      }
+    } else if ( !keys.isEmpty() ) {
+      run.add( "connectorOutput.keys", "are only for UPSERT" );
     }
   }
 

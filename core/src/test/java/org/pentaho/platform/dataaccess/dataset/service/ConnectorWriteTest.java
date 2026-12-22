@@ -360,6 +360,107 @@ public class ConnectorWriteTest {
     assertEquals( DatasetRefresh.State.FAILED, service.refreshes( "orders" ).get( 0 ).getState() );
   }
 
+  // ---- UPSERT (CWBA-728) ---------------------------------------------------------------------------------------------------
+
+  private static ConnectorOutput upsert( String... keys ) {
+    ConnectorOutput o = output( ConnectorOutput.Mode.UPSERT, false );
+    o.setKeys( new ArrayList<>( List.of( keys ) ) );
+    return o;
+  }
+
+  @Test
+  public void upsertIsOfferedOnlyByConnectorsThatDeclareIt() {
+    warehouse( "dw.example.com", "READ", "WRITE" );
+    user.set( "suzy" );
+    DatasetApiException e = refused( () -> loaded( upsert( "id" ) ) );
+    assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+    assertEquals( "connectorOutput.mode", e.getPath() );
+    assertTrue( e.getMessage(), e.getMessage().contains( "can't update rows by key" ) );
+    assertTrue( datasets.list().isEmpty() );
+  }
+
+  @Test
+  public void upsertMatchesRowsOnTheKeysAndAddsTheRest() throws Exception {
+    connectors.capabilities.add( Capability.UPSERT );
+    warehouse( "dw.example.com", "READ", "WRITE" );
+    user.set( "suzy" );
+    StoredDataset s = loaded( upsert( "id" ) );
+    assertEquals( Long.valueOf( 2 ), service.writeToConnector( "orders" ).getRows() );
+    service.writeToConnector( "orders" );
+    assertEquals( "the same rows twice: matched, not added", 2, connectors.written.get( TARGET ).size() );
+    assertEquals( List.of( List.of( "id" ), List.of( "id" ) ), connectors.upsertKeys );
+
+    // a new load: Ann's amount changes and Cy is new
+    s = service.uploadFile( "orders", s.getVersion(), "orders.csv", new ByteArrayInputStream(
+      ( "id,customer,amount,paid,day,at\n1,Ann,99.00,true,2026-01-02,2026-01-02 08:30:00\n3,Cy,5.00,true,2026-01-04,2026-01-04 10:00:00\n" )
+        .getBytes( StandardCharsets.UTF_8 ) ) );
+    service.stage( "orders", s.getVersion() );
+    service.writeToConnector( "orders" );
+    List<Object[]> rows = connectors.written.get( TARGET );
+    assertEquals( 3, rows.size() );
+    Map<Object, Object> amount = new HashMap<>();
+    for ( Object[] r : rows ) {
+      amount.put( r[ 0 ], r[ 2 ] == null ? null : ( (BigDecimal) r[ 2 ] ).setScale( 2, java.math.RoundingMode.UNNECESSARY ) );
+    }
+    assertEquals( new BigDecimal( "99.00" ), amount.get( 1L ) );
+    assertNull( "Bo is kept as it was", amount.get( 2L ) );
+    assertEquals( new BigDecimal( "5.00" ), amount.get( 3L ) );
+    assertEquals( DatasetRefresh.State.SUCCEEDED, service.refreshes( "orders" ).get( 0 ).getState() );
+  }
+
+  @Test
+  public void upsertNeedsKeysThatAreLoadedColumnsAndOtherModesTakeNone() {
+    connectors.capabilities.add( Capability.UPSERT );
+    warehouse( "dw.example.com", "READ", "WRITE" );
+    user.set( "suzy" );
+    // a draft may be incomplete; the write (and publishing) checks the keys, and nothing is written
+    assertProblem( upsert(), "connectorOutput.keys" );
+    assertProblem( upsert( "nope" ), "connectorOutput.keys[0]" );
+    assertProblem( upsert( "id", "id" ), "connectorOutput.keys[1]" );
+    ConnectorOutput append = output( ConnectorOutput.Mode.APPEND, false );
+    append.setKeys( new ArrayList<>( List.of( "id" ) ) );
+    assertProblem( append, "connectorOutput.keys" );
+    assertNull( connectors.written.get( TARGET ) );
+    assertTrue( connectors.upsertKeys.isEmpty() );
+  }
+
+  private void assertProblem( ConnectorOutput o, String path ) {
+    datasets.list().forEach( d -> datasets.delete( d.getDefinition().getId(), d.getVersion() ) );
+    loaded( o );
+    DatasetApiException e = refused( () -> service.writeToConnector( "orders" ) );
+    assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+    assertTrue( e.getProblems().toString(), e.getProblems().stream().anyMatch( p -> p.getPath().equals( path ) ) );
+  }
+
+  @Test
+  public void upsertNeedsWriteForTheCallerAndTheOwnerLikeAppend() {
+    connectors.capabilities.add( Capability.UPSERT );
+    NativeConnectionService.View c = warehouse( "dw.example.com", "READ" );
+    user.set( "suzy" );
+    assertEquals( 403, refused( () -> loaded( upsert( "id" ) ) ).getCode().getStatus() );
+
+    shareOnly( c, "READ", "WRITE" );
+    loaded( upsert( "id" ) );
+    shareOnly( c, "READ" );
+    assertEquals( 403, refused( () -> service.writeToConnector( "orders" ) ).getCode().getStatus() );
+    assertNull( connectors.written.get( TARGET ) );
+  }
+
+  @Test
+  public void aFailingUpsertNeverShowsTheSecretAndLeavesTheTable() {
+    connectors.capabilities.add( Capability.UPSERT );
+    warehouse( "dw.example.com", "READ", "WRITE" );
+    user.set( "suzy" );
+    loaded( upsert( "id" ) );
+    service.writeToConnector( "orders" );
+    connectors.failWriteAfter = 1;
+    DatasetApiException e = refused( () -> service.writeToConnector( "orders" ) );
+    assertEquals( DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
+    assertFalse( e.getMessage(), e.getMessage().contains( TOKEN ) );
+    assertFalse( service.refreshes( "orders" ).get( 0 ).getError().contains( TOKEN ) );
+    assertEquals( 2, connectors.written.get( TARGET ).size() );
+  }
+
   // ---- errors never carry the secret -------------------------------------------------------------------------------------
 
   @Test

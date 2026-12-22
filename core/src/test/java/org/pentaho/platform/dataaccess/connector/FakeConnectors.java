@@ -60,6 +60,8 @@ public final class FakeConnectors implements NativeConnectors {
   public final Map<String, TableSchema> writtenSchemas = new ConcurrentHashMap<>();
   /** When set, a write fails after this many rows, with the token in its message (a careless connector). */
   public volatile Integer failWriteAfter;
+  /** The keys of every UPSERT the connector was asked for. */
+  public final List<List<String>> upsertKeys = new java.util.concurrent.CopyOnWriteArrayList<>();
 
   public ConnectorDescriptor descriptor() {
     return new ConnectorDescriptor( 1, ID, "Fake", "A connector for tests", ConnectorDescriptor.Category.API,
@@ -139,6 +141,42 @@ public final class FakeConnectors implements NativeConnectors {
         written.computeIfAbsent( key, k -> new java.util.concurrent.CopyOnWriteArrayList<>() ).addAll( got );
       }
       return new org.pentaho.helix.connector.spi.WriteResult( got.size() );
+    }
+
+    /** UPSERT matched on the request's keys, swapped in one step; other modes as before (CWBA-728). */
+    @Override
+    public org.pentaho.helix.connector.spi.WriteResult write( TableRef table,
+                                                             org.pentaho.helix.connector.spi.WriteRequest request,
+                                                             RowStream rows ) {
+      if ( request.mode() != org.pentaho.helix.connector.spi.WriteMode.UPSERT ) {
+        return write( table, request.mode(), rows );
+      }
+      if ( !capabilities.contains( ConnectorDescriptor.Capability.WRITE )
+        || !capabilities.contains( ConnectorDescriptor.Capability.UPSERT ) ) {
+        throw new ConnectorException( ConnectorException.Reason.UNSUPPORTED, "This connector can't upsert" );
+      }
+      request.checkAgainst( rows.schema() );
+      upsertKeys.add( request.keys() );
+      List<Integer> at = new ArrayList<>();
+      for ( String k : request.keys() ) {
+        at.add( rows.schema().indexOf( k ) );
+      }
+      String key = String.join( ".", table.namespace().path() ) + "." + table.name();
+      List<Object[]> next = new ArrayList<>( written.getOrDefault( key, List.of() ) );
+      long n = 0;
+      Object[] row;
+      while ( ( row = rows.next() ) != null ) {
+        if ( failWriteAfter != null && n >= failWriteAfter ) {
+          throw new ConnectorException( ConnectorException.Reason.DATA, "row " + n + " refused for token " + token );
+        }
+        Object[] r = row;
+        next.removeIf( old -> at.stream().allMatch( i -> java.util.Objects.equals( old[ i ], r[ i ] ) ) );
+        next.add( r );
+        n++;
+      }
+      writtenSchemas.put( key, rows.schema() );
+      written.put( key, new java.util.concurrent.CopyOnWriteArrayList<>( next ) );
+      return new org.pentaho.helix.connector.spi.WriteResult( n );
     }
 
     @Override
