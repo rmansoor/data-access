@@ -14,6 +14,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.dataaccess.datasource.utils.ConnectionSecretsMask;
 import org.pentaho.database.IDatabaseDialect;
 import org.pentaho.database.dialect.GenericDatabaseDialect;
 import org.pentaho.database.model.DatabaseConnectionPoolParameter;
@@ -562,6 +563,8 @@ public class ConnectionService implements ConnectionsApi {
   }
 
   protected LevelAwareDatabaseConnection toApiConnection( IDatabaseConnection connection ) {
+    // CWBA-620: the secrets are emptied first, so no copy below carries them (the connection is this request's own)
+    ConnectionSecretsMask.mask( connection );
     LevelAwareDatabaseConnection responseConnection = new LevelAwareDatabaseConnection();
 
     responseConnection.setId( connection.getId() );
@@ -633,7 +636,7 @@ public class ConnectionService implements ConnectionsApi {
       } else {
         hidePassword( conn );
       }
-      return conn;
+      return ConnectionSecretsMask.mask( conn );
     } catch ( ConnectionServiceException ex ) {
       throw new WebApplicationException( ex.getMessage(), Response.Status.INTERNAL_SERVER_ERROR );
     } catch ( Exception ex ) {
@@ -671,7 +674,7 @@ public class ConnectionService implements ConnectionsApi {
       } else {
         hidePassword( conn );
       }
-      return conn;
+      return ConnectionSecretsMask.mask( conn );
     } catch ( ConnectionServiceException ex ) {
       throw new WebApplicationException( ex.getMessage(), Response.Status.INTERNAL_SERVER_ERROR );
     }
@@ -724,7 +727,7 @@ public class ConnectionService implements ConnectionsApi {
         StandardCharsets.UTF_8 ) );
       sanitizer.unsanitizeConnectionParameters( conn );
       hidePassword( conn );
-      return conn;
+      return ConnectionSecretsMask.mask( conn );
     } catch ( ConnectionServiceException ex ) {
       int status = ex.getStatusCode();
       String entity = null;
@@ -763,6 +766,10 @@ public class ConnectionService implements ConnectionsApi {
   }
 
   protected void encryptPassword( IDatabaseConnection conn ) {
+    if ( ConnectionSecretsMask.isConnector( conn ) ) {
+      conn.setPassword( null );
+      return;
+    }
     conn.setPassword( Encr.encryptPasswordIfNotUsingVariables( conn.getPassword() ) );
   }
 
