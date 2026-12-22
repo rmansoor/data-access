@@ -336,19 +336,31 @@ public class SampleDatasetsTest {
   }
 
   @Test
-  public void thePropertyAndTheEnvironmentVariableSwitchItOffOnlyWithFalse() {
+  public void offByDefaultAndOnlyTrueSwitchesItOn() {
+    assertFalse( "off when nothing is set (production servers)", SampleDatasets.enabled( null, null ) );
+    assertFalse( "a blank setting is no setting", SampleDatasets.enabled( " ", "" ) );
+    for ( String on : new String[] { "true", "TRUE", " true " } ) {
+      assertTrue( on, SampleDatasets.enabled( on, null ) );
+      assertTrue( on, SampleDatasets.enabled( null, on ) );
+    }
+    for ( String off : new String[] { "false", "yes", "1", "on", "truee" } ) {
+      assertFalse( "'" + off + "' is not 'true'", SampleDatasets.enabled( off, null ) );
+      assertFalse( "'" + off + "' is not 'true'", SampleDatasets.enabled( null, off ) );
+    }
+    // the property wins over the environment variable, both ways; a blank property leaves it to the variable
+    assertFalse( SampleDatasets.enabled( "false", "true" ) );
+    assertTrue( SampleDatasets.enabled( "true", "false" ) );
+    assertTrue( SampleDatasets.enabled( "", "true" ) );
+  }
+
+  @Test
+  public void theJvmPropertyIsRead() {
     String before = System.getProperty( SampleDatasets.PROPERTY );
     try {
-      System.clearProperty( SampleDatasets.PROPERTY );
-      assertTrue( "on by default", SampleDatasets.enabled() || System.getenv( SampleDatasets.ENVIRONMENT ) != null );
-      for ( String off : new String[] { "false", "FALSE", " false " } ) {
-        System.setProperty( SampleDatasets.PROPERTY, off );
-        assertFalse( off, SampleDatasets.enabled() );
-      }
-      for ( String on : new String[] { "true", "yes", "", "0" } ) {
-        System.setProperty( SampleDatasets.PROPERTY, on );
-        assertTrue( "'" + on + "' is not 'false'", SampleDatasets.enabled() );
-      }
+      System.setProperty( SampleDatasets.PROPERTY, "true" );
+      assertTrue( SampleDatasets.enabled() );
+      System.setProperty( SampleDatasets.PROPERTY, "false" );
+      assertFalse( SampleDatasets.enabled() );
     } finally {
       if ( before == null ) {
         System.clearProperty( SampleDatasets.PROPERTY );

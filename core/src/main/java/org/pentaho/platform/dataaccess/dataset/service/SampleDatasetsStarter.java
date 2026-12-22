@@ -40,7 +40,7 @@ public class SampleDatasetsStarter {
   /** Spring's init-method. */
   public void start() {
     if ( !SampleDatasets.enabled() ) {
-      LOG.info( "Sample datasets: off (" + SampleDatasets.PROPERTY + "=false), none are installed" );
+      LOG.info( "Sample datasets: off, none are installed (" + SampleDatasets.PROPERTY + "=true installs them)" );
       return;
     }
     thread = new Thread( () -> {

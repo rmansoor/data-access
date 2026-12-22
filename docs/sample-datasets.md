@@ -1,6 +1,6 @@
 # Sample datasets
 
-Helix ships a small set of sample datasets (CWBA-525) and installs them once, at the first start of a new server, so that a new installation has something to explore. They are ordinary datasets: an administrator can change, share or delete them like any other.
+Helix ships a small set of sample datasets (CWBA-525). The demo and trial downloads install them once, at the first start of a new server, so that a new installation has something to explore. A production server installs none unless you switch them on. They are ordinary datasets: an administrator can change, share or delete them like any other.
 
 [Deutsch](sample-datasets.de.md)
 
@@ -18,10 +18,10 @@ Helix ships a small set of sample datasets (CWBA-525) and installs them once, at
 ## The marker
 The installer records what it installed in `/etc/datasets/samples-installed.json` in the repository: the version of the sample set, and the id of every sample it has installed with the set version that brought it. An id stays listed for good. A sample you delete is therefore **not** installed again at the next start, nor by a later Helix version. A later version that adds samples installs only the new ones.
 
-## Switching it off
-Start the server with `-Dhelix.samples.install=false` (for example in `JAVA_OPTS_EXTRA`), or set the environment variable `HELIX_SAMPLES_INSTALL=false`. Only the value `false` switches it off. The installer is on by default. Switching it off later doesn't remove samples that are already installed.
+## Switching it on or off
+The installer is **off** by default, and so on the production server download. It runs only when the server starts with `-Dhelix.samples.install=true` (for example in `JAVA_OPTS_EXTRA`), or with the environment variable `HELIX_SAMPLES_INSTALL=true`. Only the value `true` switches it on. The property wins over the environment variable, so `-Dhelix.samples.install=false` keeps it off whatever the variable says. A demo or trial download is built with it set to `true`; the standard server download is not.
 
-For production servers, switch it off.
+Switching it off later doesn't remove samples that are already installed. Switching it on for a server that had it off installs the samples at its next start, as long as the sample connections exist.
 
 ## Row security in the healthcare sample
 `healthcare-encounters-by-region` has row rules: **Regional Analyst** sees region West; Administrator, Power User, Business Analyst, Report Author and Schedule Power User see all rows. As soon as a dataset has any row rule, a role without one sees **no rows**. The sample user `viewer` (no role) therefore sees the dataset but no data. That is deliberate: it shows the rule. The sample users are made under Administration › Users › **Sample users…**.
