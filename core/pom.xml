@@ -670,106 +670,12 @@
       <version>${helix-plugin-core.version}</version>
       <scope>provided</scope>
     </dependency>
-    <!-- VFS connections (CWBA-392): the library and its three cloud providers, loaded once by the service (ServiceLoader)
-         from the plugin's lib. Each provider brings its own SDK; the SDK dependencies below are the ones the cloud
-         connections' own stores (CloudFiles, removed with CWBA-393) still use, at the same versions. -->
+    <!-- VFS connections (CWBA-392): only the library's core, for its Scrubber (native connector connections, CWBA-717).
+         The providers and their cloud SDKs ship with the helix-cloud-storage plugin since CWBA-573. -->
     <dependency>
       <groupId>io.github.rmansoor.vfs</groupId>
       <artifactId>vfs-core</artifactId>
       <version>${vfs.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.github.rmansoor.vfs</groupId>
-      <artifactId>vfs-s3</artifactId>
-      <version>${vfs.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.github.rmansoor.vfs</groupId>
-      <artifactId>vfs-azure</artifactId>
-      <version>${vfs.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>io.github.rmansoor.vfs</groupId>
-      <artifactId>vfs-gcs</artifactId>
-      <version>${vfs.version}</version>
-    </dependency>
-    <!-- Cloud connections (CWBA-376): each provider's own SDK, shipped in the plugin's lib (its classloader loads them
-         first). HTTP through the JDK (AWS) and OkHttp (Azure, already in lib) or Google's HTTP transport: no Netty, no
-         gRPC. Jackson and SLF4J come from the webapp. -->
-    <dependency>
-      <groupId>software.amazon.awssdk</groupId>
-      <artifactId>s3</artifactId>
-      <version>${aws-sdk.version}</version>
-      <exclusions>
-        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>netty-nio-client</artifactId></exclusion>
-        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache-client</artifactId></exclusion>
-        <exclusion><groupId>software.amazon.awssdk</groupId><artifactId>apache5-client</artifactId></exclusion>
-        <exclusion><groupId>org.slf4j</groupId><artifactId>*</artifactId></exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>software.amazon.awssdk</groupId>
-      <artifactId>url-connection-client</artifactId>
-      <version>${aws-sdk.version}</version>
-      <exclusions>
-        <exclusion><groupId>org.slf4j</groupId><artifactId>*</artifactId></exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>com.azure</groupId>
-      <artifactId>azure-storage-blob</artifactId>
-      <version>${azure-storage-blob.version}</version>
-      <exclusions>
-        <exclusion><groupId>com.azure</groupId><artifactId>azure-core-http-netty</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.core</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.datatype</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>org.slf4j</groupId><artifactId>*</artifactId></exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>com.azure</groupId>
-      <artifactId>azure-core-http-okhttp</artifactId>
-      <version>${azure-core-http-okhttp.version}</version>
-      <exclusions>
-        <exclusion><groupId>com.squareup.okhttp3</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.core</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.datatype</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>org.slf4j</groupId><artifactId>*</artifactId></exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>com.azure</groupId>
-      <artifactId>azure-identity</artifactId>
-      <version>${azure-identity.version}</version>
-      <exclusions>
-        <exclusion><groupId>com.microsoft.azure</groupId><artifactId>msal4j-persistence-extension</artifactId></exclusion>
-        <exclusion><groupId>net.java.dev.jna</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.azure</groupId><artifactId>azure-core-http-netty</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.core</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.datatype</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>org.slf4j</groupId><artifactId>*</artifactId></exclusion>
-      </exclusions>
-    </dependency>
-    <dependency>
-      <groupId>com.google.cloud</groupId>
-      <artifactId>google-cloud-storage</artifactId>
-      <version>${google-cloud-storage.version}</version>
-      <exclusions>
-        <exclusion><groupId>io.grpc</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.google.api</groupId><artifactId>gax-grpc</artifactId></exclusion>
-        <exclusion><groupId>com.google.api.grpc</groupId><artifactId>grpc-google-cloud-storage-v2</artifactId></exclusion>
-        <exclusion><groupId>com.google.api.grpc</groupId><artifactId>gapic-google-cloud-storage-v2</artifactId></exclusion>
-        <exclusion><groupId>com.google.cloud</groupId><artifactId>google-cloud-monitoring</artifactId></exclusion>
-        <exclusion><groupId>com.google.api.grpc</groupId><artifactId>proto-google-cloud-monitoring-v3</artifactId></exclusion>
-        <exclusion><groupId>com.google.cloud</groupId><artifactId>google-cloud-core-grpc</artifactId></exclusion>
-        <exclusion><groupId>org.conscrypt</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>io.opentelemetry</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>io.opentelemetry.contrib</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>io.opentelemetry.semconv</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.google.cloud.opentelemetry</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>com.fasterxml.jackson.core</groupId><artifactId>*</artifactId></exclusion>
-        <exclusion><groupId>org.slf4j</groupId><artifactId>*</artifactId></exclusion>
-      </exclusions>
     </dependency>
     <dependency>
       <groupId>org.owasp.encoder</groupId>
@@ -847,8 +753,8 @@
       </testResource>
     </testResources>
     <plugins>
-      <!-- CWBA-376: the cloud SDKs and their own dependencies, copied for the plugin's lib (the assembly takes direct
-           dependencies only). Jackson, SLF4J, Gson and Apache HTTP come from the webapp; annotation-only jars aren't needed. -->
+      <!-- The VFS library's core, copied for the plugin's lib (the assembly takes direct dependencies only). The cloud
+           SDKs it used to copy here (CWBA-376) ship with the helix-cloud-storage plugin since CWBA-573. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-dependency-plugin</artifactId>
@@ -860,8 +766,7 @@
             <configuration>
               <outputDirectory>${project.build.directory}/cloud-libs</outputDirectory>
               <includeScope>runtime</includeScope>
-              <includeGroupIds>software.amazon.awssdk,software.amazon.eventstream,com.azure,com.microsoft.azure,io.projectreactor,org.reactivestreams,com.google.cloud,com.google.api,com.google.api.grpc,com.google.apis,com.google.auth,com.google.http-client,com.google.oauth-client,com.google.api-client,com.google.protobuf,com.google.guava,com.google.re2j,io.opencensus,org.threeten,com.nimbusds,net.minidev,com.github.stephenc.jcip,io.github.rmansoor.vfs</includeGroupIds>
-              <excludeArtifactIds>listenablefuture</excludeArtifactIds>
+              <includeGroupIds>io.github.rmansoor.vfs</includeGroupIds>
             </configuration>
           </execution>
         </executions>

@@ -1193,9 +1193,7 @@ public class DatasetService {
     }
   }
 
-  private org.pentaho.platform.dataaccess.dataset.output.VfsOutput output;
   private VfsDatasetFiles vfsFiles;
-  private org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin;
 
   /** A connection named in the editor, before any dataset is saved with it: its kind decided as a save would. */
   private DatasetDefinition.RemoteSource browsed( String connection, String folder ) {
@@ -1206,30 +1204,18 @@ public class DatasetService {
     return r;
   }
 
-  /** Datasets' files in Helix VFS connections, through the platform's service (CWBA-393). */
+  /**
+   * Datasets' files in Helix VFS connections, through the platform's service (CWBA-393), which the helix-cloud-storage
+   * plugin publishes (CWBA-573). Whether a connection exists at all is read from the connections file here, whoever
+   * may use it: for the message and the audit line only.
+   */
   VfsDatasetFiles vfsFiles() {
     if ( vfsFiles == null ) {
       vfsFiles = new VfsDatasetFiles( currentUser, sources::vfsService, r -> r.getConnectionId() != null && !r.getConnectionId().isBlank()
         ? sources.vfsConnections().byId( r.getConnectionId() ).isPresent() : sources.vfsConnections().named( r.getConnection() ).isPresent(),
-        ( user, id, name, op, path, kind ) -> sources.vfsService().refused( user, id, name, op, path, kind ) );
+        sources::vfsRefused );
     }
     return vfsFiles;
-  }
-
-  /** Scheduled output to Helix VFS connections (CWBA-377), through the platform's service (CWBA-393). */
-  public org.pentaho.platform.dataaccess.dataset.output.VfsOutput output() {
-    if ( output == null ) {
-      output = new org.pentaho.platform.dataaccess.dataset.output.VfsOutput( currentUser, sources::vfsService,
-        id -> sources.vfsConnections().byId( id ).map( c -> new org.pentaho.platform.dataaccess.dataset.output.VfsOutput.Place( c.getName(),
-          c.getContainer(), c.getPrefix() ) ), permissions::canAdminister,
-        ( user, id, name, op, path, kind ) -> sources.vfsService().refused( user, id, name, op, path, kind ) );
-    }
-    return output;
-  }
-
-  /** The platform's VFS connections service: the object other plugins get from PentahoSystem. */
-  public org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl vfsService() {
-    return sources.vfsService();
   }
 
   /**
@@ -1245,14 +1231,12 @@ public class DatasetService {
       sources.cloudSecrets(), () -> sources.vfsConnections().get() );
   }
 
-  /** Which datasets read from a VFS connection (CWBA-573), for the plugin that manages them. */
+  /**
+   * Which datasets read from a VFS connection, and the names of the PDI connections (CWBA-573), for the plugin that
+   * manages them.
+   */
   public org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl vfsUsage() {
-    return new org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl( store::list );
-  }
-
-  /** The storage providers on this server, found once. */
-  public List<io.github.rmansoor.vfs.VfsProvider> vfsProviders() {
-    return sources.vfsProviders();
+    return new org.pentaho.platform.dataaccess.vfs.VfsConnectionUsageImpl( store::list, this::pdiConnectionNames );
   }
 
   private org.pentaho.platform.dataaccess.connector.NativeConnectionService nativeConnections;
@@ -1292,17 +1276,7 @@ public class DatasetService {
     }
   }
 
-  /** Administrators' VFS connections (CWBA-367, renamed by CWBA-392): make, test, share and delete them in the console. */
-  public org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin() {
-    if ( vfsAdmin == null ) {
-      vfsAdmin = new org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin( permissions, currentUser, sources.vfsConnections(),
-        sources.cloudSecrets(), sources.vfsService(), sources::vfsProviders, this::pdiConnectionNames, store::list,
-        line -> org.apache.commons.logging.LogFactory.getLog( org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl.AUDIT_LOGGER )
-          .info( line ) ).withPrincipals( sources.allRoles(), sources.allUsers() );
-    }
-    return vfsAdmin;
-  }
-
+  /** The names of the server's PDI file connections, as they are; none when they can't be listed. */
   private List<String> pdiConnectionNames() {
     try {
       return sources.remote().connections().stream().map( c -> c.name ).collect( Collectors.toList() );

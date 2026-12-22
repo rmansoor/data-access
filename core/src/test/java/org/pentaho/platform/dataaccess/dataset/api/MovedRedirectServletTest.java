@@ -32,13 +32,14 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 
 /**
- * CWBA-422: what the old connections address really sends, over HTTP through Jersey's servlet, as on the server. Jersey
- * makes a relative Location in a JAX-RS response absolute, so only the header on the wire shows whether it is relative.
+ * CWBA-422, CWBA-573: what the moved addresses really send, over HTTP through Jersey's servlet, as on the server (the
+ * redirect's methods are inherited, which Jersey serves too). Jersey makes a relative Location in a JAX-RS response
+ * absolute, so only the header on the wire shows whether it is relative.
  */
-public class CloudConnectionsRedirectServletTest extends JerseyTest {
+public class MovedRedirectServletTest extends JerseyTest {
 
-  private static final String OLD = "/pentaho/plugin/data-access/api/v2/settings/cloud-connections";
-  private static final String NEW = "/pentaho/plugin/data-access/api/v2/settings/vfs-connections";
+  private static final String PLUGIN = "/pentaho/plugin";
+  private static final String CONNECTIONS = PLUGIN + "/helix-cloud-storage/api/v1/connections";
 
   @Override
   protected TestContainerFactory getTestContainerFactory() {
@@ -50,7 +51,8 @@ public class CloudConnectionsRedirectServletTest extends JerseyTest {
     forceSet( "jersey.config.test.container.port", "0" );
     GenericApplicationContext context = new GenericApplicationContext();
     context.refresh();
-    Application app = new ResourceConfig().property( "contextConfig", context ).register( CloudConnectionsRedirect.class );
+    Application app = new ResourceConfig().property( "contextConfig", context ).register( CloudConnectionsRedirect.class )
+      .register( VfsConnectionsRedirect.class ).register( CloudOutputRedirect.class );
     return ServletDeploymentContext.forServlet( new ServletContainer( ResourceConfig.forApplication( app ) ) ).contextPath( "pentaho" )
       .servletPath( "plugin" ).build();
   }
@@ -66,14 +68,25 @@ public class CloudConnectionsRedirectServletTest extends JerseyTest {
   @Test
   public void theLocationOnTheWireIsRelativeAndKeepsTheQuery() throws Exception {
     String[][] cases = { { "GET", "", null }, { "GET", "?a=b%20c&d=%C3%A9", null }, { "GET", "/principals?kind=roles&q=an%20a&limit=5", null },
-      { "GET", "/a%20b/usage", null }, { "POST", "", "{\"name\":\"x\"}" }, { "PUT", "/6d1c", "{}" }, { "DELETE", "/6d1c?confirm=true", null },
-      { "HEAD", "/types", null } }; // OPTIONS below the root is answered by Jersey itself (200), as before
-    for ( String[] c : cases ) {
-      HttpResponse<String> r = send( c[ 0 ], OLD + c[ 1 ], c[ 2 ] );
-      String what = c[ 0 ] + " " + c[ 1 ];
-      assertEquals( what, 308, r.statusCode() );
-      assertEquals( what, List.of( NEW + c[ 1 ] ), r.headers().allValues( "Location" ) );
-      assertEquals( what, "", r.body() );
+      { "GET", "/a%20b/usage", null }, { "POST", "", "{\"name\":\"x\"}" }, { "POST", "/test?id=x", "{}" }, { "PUT", "/6d1c", "{}" },
+      { "DELETE", "/6d1c?confirm=true", null }, { "HEAD", "/types", null } }; // OPTIONS below the root is answered by Jersey itself (200)
+    for ( String old : new String[] { "/data-access/api/v2/settings/vfs-connections", "/data-access/api/v2/settings/cloud-connections" } ) {
+      for ( String[] c : cases ) {
+        expect( c[ 0 ], PLUGIN + old + c[ 1 ], c[ 2 ], CONNECTIONS + c[ 1 ] );
+      }
     }
+    String targets = PLUGIN + "/helix-cloud-storage/api/v1/output/targets";
+    expect( "GET", PLUGIN + "/data-access/api/v2/cloud-output/targets", null, targets );
+    expect( "GET", PLUGIN + "/data-access/api/v2/cloud-output/targets?owner=suzy", null, targets + "?owner=suzy" );
+    expect( "GET", PLUGIN + "/data-access/api/v2/cloud-output/targets/abc/folders?folder=reports%2Fdaily&owner=pat", null,
+      targets + "/abc/folders?folder=reports%2Fdaily&owner=pat" );
+  }
+
+  private void expect( String method, String pathAndQuery, String body, String location ) throws Exception {
+    HttpResponse<String> r = send( method, pathAndQuery, body );
+    String what = method + " " + pathAndQuery;
+    assertEquals( what, 308, r.statusCode() );
+    assertEquals( what, List.of( location ), r.headers().allValues( "Location" ) );
+    assertEquals( what, "", r.body() );
   }
 }
