@@ -1169,6 +1169,36 @@
         }
       }
     },
+    "/data-access/api/v2/settings/staging/move/undo": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "undoStagingMove",
+        "summary": "Move datasets back to where they were moved from",
+        "description": "Administrators only. Each moved dataset still reading the copy the move made goes back to its old table (republished if published), and the copy is dropped. A dataset loaded again since the move keeps its newer data (SKIPPED). Uploaded files load again where most of them came from. Refused (409) while a move runs. Each dataset gets an audit line.",
+        "responses": {
+          "200": { "description": "What happened to each moved dataset", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/StagingMoveOutcome" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "A move is running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/staging/move/finish": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "finishStagingMove",
+        "summary": "Finish a move: drop the old tables",
+        "description": "Administrators only. Drops each moved dataset's old table when it has the shape this server gives a dataset's tables and no dataset reads it (otherwise SKIPPED, with the reason, and left in place), and forgets it; undo is no longer possible. Refused (409) while a move runs. Each dataset gets an audit line.",
+        "responses": {
+          "200": { "description": "What happened to each moved dataset", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/StagingMoveOutcome" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "A move is running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
     "/data-access/api/v2/settings/staging": {
       "get": {
         "tags": ["Datasets"],
@@ -1923,6 +1953,16 @@
           }
         }
       },
+      "StagingMoveOutcome": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "state": { "type": "string", "enum": ["MOVED", "SKIPPED", "FAILED"], "description": "MOVED: moved back (undo) or its old table dropped (finish)." },
+          "reason": { "type": "string" },
+          "warning": { "type": "string" }
+        }
+      },
       "StagingSettings": {
         "type": "object",
         "additionalProperties": false,
@@ -1938,7 +1978,8 @@
           "connection": { "type": "string", "description": "In effect" },
           "schema": { "type": "string", "description": "In effect" },
           "saved": { "$ref": "#/components/schemas/StagingSettings" },
-          "defaults": { "$ref": "#/components/schemas/StagingSettings" }
+          "defaults": { "$ref": "#/components/schemas/StagingSettings" },
+          "moved": { "type": "integer", "description": "For administrators: datasets moved to another database whose old tables are kept until the move is undone or finished (see /settings/staging/move)." }
         }
       },
       "LoadJob": {

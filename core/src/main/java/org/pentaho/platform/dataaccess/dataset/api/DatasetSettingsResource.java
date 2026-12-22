@@ -83,6 +83,26 @@ public class DatasetSettingsResource {
         .entity( DatasetsResource.MAPPER.writeValueAsString( service.get().startStagingMove( to, schema ) ) ).build() );
   }
 
+  /**
+   * Administrators only (CWBA-413): moves back each moved dataset still reading the copy the move made, and drops the
+   * copy; {@code [{id, name, state: MOVED|SKIPPED|FAILED, reason, warning}]}.
+   */
+  @POST
+  @Path( "staging/move/undo" )
+  public Response undoStagingMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().undoStagingMove() ) ).build() );
+  }
+
+  /**
+   * Administrators only (CWBA-413): drops the tables moved datasets were moved from, where they have the shape this
+   * server gives a dataset's tables and no dataset reads them; undo is no longer possible afterwards.
+   */
+  @POST
+  @Path( "staging/move/finish" )
+  public Response finishStagingMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().finishStagingMove() ) ).build() );
+  }
+
   /** Administrators only (CWBA-413): the move running now, or the last one, with each dataset's state. */
   @GET
   @Path( "staging/move" )

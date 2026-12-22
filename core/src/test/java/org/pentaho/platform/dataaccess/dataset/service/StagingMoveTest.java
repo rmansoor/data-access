@@ -403,4 +403,95 @@ public class StagingMoveTest {
     assertTrue( "the running move, or a later one that found nothing left", again == r || again.getMoved() == 0 );
     assertEquals( 1, store.list().stream().filter( d -> d.getDefinition().getSource().getFile().getMovedFrom() != null ).count() );
   }
+
+  @Test
+  public void undoMovesBackWhatWasNotLoadedAgainAndDropsTheCopy() throws Exception {
+    staged( "orders", "Hibernate", hibernate, 3, true );
+    staged( "lines", "Hibernate", hibernate, 2, false );
+    move.runNow( "Datasets", null );
+    String ordersCopy = store.load( "orders" ).orElseThrow().getDefinition().getSource().getFile().getStagingTable();
+    // "lines" is loaded again after the move: a new table on Datasets
+    StoredDataset lines = store.load( "lines" ).orElseThrow();
+    String newer = "DS_LINES_LQ0000ZZ";
+    try ( Statement s = datasets.createStatement() ) {
+      s.execute( "CREATE TABLE " + newer + " (\"id\" INTEGER)" );
+    }
+    lines.getDefinition().getSource().getFile().setStagingTable( newer );
+    store.update( lines.getDefinition(), lines.getVersion() );
+    audit.clear();
+    republished.clear();
+
+    List<StagingMove.Outcome> undone = move.undo();
+    StagingMove.Outcome orders = undone.stream().filter( o -> o.getId().equals( "orders" ) ).findFirst().orElseThrow();
+    StagingMove.Outcome skipped = undone.stream().filter( o -> o.getId().equals( "lines" ) ).findFirst().orElseThrow();
+    assertEquals( StagingMove.ItemState.MOVED, orders.getState() );
+    assertEquals( StagingMove.ItemState.SKIPPED, skipped.getState() );
+    assertTrue( skipped.getReason(), skipped.getReason().contains( "Loaded again" ) );
+
+    DatasetDefinition d = store.load( "orders" ).orElseThrow().getDefinition();
+    assertEquals( "Hibernate", d.getSource().getConnection() );
+    assertEquals( "DS_ORDERS_LQ0000A1", d.getSource().getFile().getStagingTable() );
+    assertNull( d.getSource().getFile().getMovedFrom() );
+    assertFalse( "the copy is dropped", exists( datasets, ordersCopy ) );
+    assertEquals( List.of( "orders@Hibernate/DS_ORDERS_LQ0000A1" ), republished );
+    assertEquals( "uploads load where they came from", "Hibernate", stagedInto );
+    assertEquals( 2, audit.size() );
+    assertTrue( audit.get( 0 ) + audit.get( 1 ), String.join( " ", audit ).contains( "result=moved-back" ) );
+    assertEquals( 1, move.pending() );
+  }
+
+  @Test
+  public void finishDropsOldTablesNoDatasetReads() throws Exception {
+    staged( "orders", "Hibernate", hibernate, 3, false );
+    staged( "lines", "Hibernate", hibernate, 2, false );
+    staged( "odd", "Hibernate", hibernate, 1, false );
+    move.runNow( "Datasets", null );
+    assertEquals( 3, move.pending() );
+    // another dataset reads "lines"'s old table (say, a copy of the dataset made before the move)
+    DatasetDefinition twin = new DatasetDefinition();
+    twin.setId( "twin" );
+    twin.setName( "twin" );
+    DatasetDefinition.Source s = new DatasetDefinition.Source();
+    s.setType( SourceType.FILE );
+    s.setConnection( "Hibernate" );
+    FileSource f = new FileSource();
+    f.setKeptTable( "DS_LINES_LQ0000A1" );
+    s.setFile( f );
+    twin.setSource( s );
+    store.create( twin );
+    // and "odd" says it was moved from a table this server didn't make for it
+    StoredDataset odd = store.load( "odd" ).orElseThrow();
+    odd.getDefinition().getSource().getFile().getMovedFrom().setTable( "CUSTOMERS" );
+    store.update( odd.getDefinition(), odd.getVersion() );
+    try ( Statement st = hibernate.createStatement() ) {
+      st.execute( "CREATE TABLE CUSTOMERS (\"id\" INTEGER)" );
+    }
+    audit.clear();
+
+    List<StagingMove.Outcome> done = move.finish();
+    assertEquals( 3, done.size() );
+    assertFalse( exists( hibernate, "DS_ORDERS_LQ0000A1" ) );
+    assertTrue( "in use", exists( hibernate, "DS_LINES_LQ0000A1" ) );
+    assertTrue( "not its own", exists( hibernate, "CUSTOMERS" ) );
+    assertTrue( "the one left behind is still there", exists( hibernate, "DS_ODD_LQ0000A1" ) );
+    for ( StagingMove.Outcome o : done ) {
+      assertEquals( o.getId(), o.getId().equals( "orders" ) ? StagingMove.ItemState.MOVED : StagingMove.ItemState.SKIPPED, o.getState() );
+    }
+    assertEquals( "nothing waits any more", 0, move.pending() );
+    assertTrue( String.join( " ", audit ), audit.stream().anyMatch( l -> l.contains( "dataset=orders" ) && l.contains( "result=old-table-dropped" ) ) );
+    assertTrue( "nothing left to undo", move.undo().isEmpty() );
+  }
+
+  @Test
+  public void undoAndFinishWaitForARunningMove() throws Exception {
+    last.set( new StagingMove.Report( "Datasets", null, StagingMove.State.RUNNING, "admin", List.of(), List.of() ) );
+    for ( Runnable r : List.<Runnable>of( move::undo, move::finish ) ) {
+      try {
+        r.run();
+        fail();
+      } catch ( DatasetApiException e ) {
+        assertEquals( DatasetApiException.Code.CONFLICT, e.getCode() );
+      }
+    }
+  }
 }

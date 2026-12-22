@@ -602,6 +602,191 @@ public class StagingMove {
     }
   }
 
+  /** What undo or finish did with one dataset. */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  public static final class Outcome {
+    private final String id;
+    private final String name;
+    private final ItemState state;
+    private final String reason;
+    private final String warning;
+
+    Outcome( String id, String name, ItemState state, String reason, String warning ) {
+      this.id = id;
+      this.name = name;
+      this.state = state;
+      this.reason = reason;
+      this.warning = warning;
+    }
+
+    public String getId() {
+      return id;
+    }
+
+    public String getName() {
+      return name;
+    }
+
+    /** MOVED: moved back (undo) or the old table dropped (finish); SKIPPED with a reason; FAILED with a reason. */
+    public ItemState getState() {
+      return state;
+    }
+
+    public String getReason() {
+      return reason;
+    }
+
+    public String getWarning() {
+      return warning;
+    }
+  }
+
+  /**
+   * Moves datasets back to the tables they were moved from, for each dataset still reading the copy the move made.
+   * One loaded again since the move keeps its newer data and is skipped (finish drops its old table). The copy is
+   * dropped; uploaded files load where most of the datasets moved back came from.
+   */
+  public List<Outcome> undo() {
+    requireIdle();
+    String user = env.user();
+    List<Outcome> out = new ArrayList<>();
+    java.util.Map<String, Integer> back = new java.util.HashMap<>();
+    for ( StoredDataset sd : moved() ) {
+      DatasetDefinition d = sd.getDefinition();
+      FileSource f = d.getSource().getFile();
+      MovedFrom from = f.getMovedFrom();
+      String id = d.getId();
+      if ( !from.getMovedToConnection().equals( d.getSource().getConnection() ) || !from.getMovedTo().equals( f.getStagingTable() ) ) {
+        out.add( outcome( user, "staging-undo", d, from, ItemState.SKIPPED, "Loaded again since the move, so it keeps its newer data", null ) );
+        continue;
+      }
+      boolean there;
+      try ( Connection c = env.open( from.getConnection() ) ) {
+        there = c.getMetaData() != null && count( c, from.getTable() ) >= 0;
+      } catch ( SQLException | RuntimeException e ) {
+        there = false;
+      }
+      if ( !there ) {
+        out.add( outcome( user, "staging-undo", d, from, ItemState.FAILED, "Its old table " + from.getTable() + " on " + from.getConnection()
+          + " can't be read any more", null ) );
+        continue;
+      }
+      d.getSource().setConnection( from.getConnection() );
+      f.setStagingTable( from.getTable() );
+      f.setMovedFrom( null );
+      StoredDataset updated;
+      try {
+        updated = env.update( d, sd.getVersion() );
+      } catch ( RuntimeException e ) {
+        out.add( outcome( user, "staging-undo", d, from, ItemState.FAILED, "It changed meanwhile; try again: " + e.getMessage(), null ) );
+        continue;
+      }
+      back.merge( from.getConnection(), 1, Integer::sum );
+      String warning = republish( updated );
+      env.stager().drop( id, from.getMovedToConnection(), from.getMovedTo() );
+      out.add( outcome( user, "staging-undo", d, from, ItemState.MOVED, null, warning ) );
+    }
+    back.entrySet().stream().max( java.util.Map.Entry.comparingByValue() ).ifPresent( e -> env.stageInto( e.getKey(), null ) );
+    last.set( null );
+    return out;
+  }
+
+  /**
+   * Ends a move: drops each moved dataset's old table, when it has the shape this server gives a dataset's tables and
+   * no dataset reads it, and forgets where the data was. Undo is no longer possible afterwards.
+   */
+  public List<Outcome> finish() {
+    requireIdle();
+    String user = env.user();
+    List<StoredDataset> all = env.list();
+    List<Outcome> out = new ArrayList<>();
+    for ( StoredDataset sd : moved() ) {
+      DatasetDefinition d = sd.getDefinition();
+      FileSource f = d.getSource().getFile();
+      MovedFrom from = f.getMovedFrom();
+      String reason = null;
+      if ( !CsvStager.isOwnTable( d.getId(), from.getTable() ) ) {
+        reason = "Its old table " + from.getTable() + " isn't one this server made for it, so it is left for you to drop";
+      } else if ( usedBy( all, from.getConnection(), from.getTable() ) ) {
+        reason = "Another dataset still reads its old table " + from.getTable() + ", so it is kept";
+      }
+      f.setMovedFrom( null );
+      try {
+        env.update( d, sd.getVersion() );
+      } catch ( RuntimeException e ) {
+        out.add( outcome( user, "staging-finish", d, from, ItemState.FAILED, "It changed meanwhile; try again: " + e.getMessage(), null ) );
+        continue;
+      }
+      if ( reason == null ) {
+        env.stager().drop( d.getId(), from.getConnection(), from.getTable() );
+        out.add( outcome( user, "staging-finish", d, from, ItemState.MOVED, null, null ) );
+      } else {
+        out.add( outcome( user, "staging-finish", d, from, ItemState.SKIPPED, reason, null ) );
+      }
+    }
+    last.set( null );
+    return out;
+  }
+
+  /** Whether a dataset reads {@code table} on {@code connection}: its table, the wizard table it kept, or one moved from. */
+  private static boolean usedBy( List<StoredDataset> all, String connection, String table ) {
+    for ( StoredDataset sd : all ) {
+      DatasetDefinition d = sd.getDefinition();
+      if ( d == null || d.getSource() == null || d.getSource().getFile() == null ) {
+        continue;
+      }
+      FileSource f = d.getSource().getFile();
+      if ( connection.equalsIgnoreCase( String.valueOf( d.getSource().getConnection() ) )
+        && ( table.equalsIgnoreCase( String.valueOf( f.getStagingTable() ) ) || table.equalsIgnoreCase( String.valueOf( f.getKeptTable() ) ) ) ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** How many datasets were moved and wait for undo or finish. */
+  public int pending() {
+    return moved().size();
+  }
+
+  private List<StoredDataset> moved() {
+    List<StoredDataset> out = new ArrayList<>();
+    for ( StoredDataset sd : env.list() ) {
+      DatasetDefinition d = sd.getDefinition();
+      if ( d != null && d.getSource() != null && d.getSource().getFile() != null && d.getSource().getFile().getMovedFrom() != null ) {
+        out.add( sd );
+      }
+    }
+    return out;
+  }
+
+  private void requireIdle() {
+    Report running = last.get();
+    if ( running != null && running.state == State.RUNNING ) {
+      throw new DatasetApiException( DatasetApiException.Code.CONFLICT, "A move is running; wait until it has finished" );
+    }
+  }
+
+  private String republish( StoredDataset sd ) {
+    if ( !PublishedIds.published( sd.getDefinition() ) || !env.canPublish() ) {
+      return null;
+    }
+    try {
+      env.republish( sd.getDefinition() );
+      return null;
+    } catch ( RuntimeException e ) {
+      LOG.warn( "Dataset " + sd.getDefinition().getId() + " couldn't be republished", e );
+      return "Republishing failed, so its reports read the other table until it is published again: " + e.getMessage();
+    }
+  }
+
+  private Outcome outcome( String user, String action, DatasetDefinition d, MovedFrom from, ItemState state, String reason, String warning ) {
+    env.audit( "user=" + user + " action=" + action + " dataset=" + d.getId() + " from=" + from.getConnection() + "/" + from.getTable()
+      + " to=" + from.getMovedToConnection() + "/" + from.getMovedTo() + " result=" + ( state != ItemState.MOVED
+      ? state.name().toLowerCase( Locale.ROOT ) : action.equals( "staging-undo" ) ? "moved-back" : "old-table-dropped" ) );
+    return new Outcome( d.getId(), d.getName(), state, reason, warning );
+  }
+
   private static String blank( String s ) {
     return s == null || s.isBlank() ? null : s.trim();
   }

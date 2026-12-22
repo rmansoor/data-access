@@ -53,6 +53,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -413,6 +414,12 @@ public class DatasetStagingTest {
     assertEquals( r, service.stagingMoveStatus() );
     assertEquals( 1, tables( other ).size() );
     assertEquals( "kept until the move is finished", 1, tables( db ).size() );
+    assertEquals( Integer.valueOf( 1 ), service.getStaging().getMoved() );
+    admin = false;
+    expect( Code.FORBIDDEN, () -> service.undoStagingMove() );
+    expect( Code.FORBIDDEN, () -> service.finishStagingMove() );
+    assertNull( "only administrators see it", service.getStaging().getMoved() );
+    admin = true;
     String stored = DatasetJson.mapper().writeValueAsString( service.get( "orders" ).getDefinition() );
     service.delete( "orders", service.get( "orders" ).getVersion() );
     assertEquals( "deleting a moved dataset drops both tables", 0, tables( db ).size() + tables( other ).size() );
