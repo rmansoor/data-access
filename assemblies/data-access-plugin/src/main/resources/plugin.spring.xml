@@ -77,6 +77,12 @@
         destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <!-- Scheduled report rows to connector tables (CWBA-729): the platform's IConnectorRowTarget, registered only on a
+       platform that has it. Eager for the same reason as the registrars above. -->
+  <bean class="org.pentaho.platform.dataaccess.connector.ConnectorRowTargetRegistrar" lazy-init="false" init-method="register"
+        destroy-method="unregister">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <!-- The sample datasets that ship with the server (CWBA-525), installed once in a thread of their own, as an administrator the
        server finds through the administrator role. lazy-init="false": nothing asks for this bean. Off unless
        -Dhelix.samples.install=true (or HELIX_SAMPLES_INSTALL=true), which the demo and trial downloads set. -->
