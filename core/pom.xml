@@ -634,6 +634,14 @@
       <artifactId>metastore</artifactId>
       <scope>provided</scope>
     </dependency>
+    <!-- Native connector connections (CWBA-717): the connector SPI and registry types. The server has them in
+         WEB-INF/lib and shares them with every plugin, so they are never packaged here (provided). -->
+    <dependency>
+      <groupId>org.pentaho.helix</groupId>
+      <artifactId>helix-plugin-core</artifactId>
+      <version>${helix-plugin-core.version}</version>
+      <scope>provided</scope>
+    </dependency>
     <!-- VFS connections (CWBA-392): the library and its three cloud providers, loaded once by the service (ServiceLoader)
          from the plugin's lib. Each provider brings its own SDK; the SDK dependencies below are the ones the cloud
          connections' own stores (CloudFiles, removed with CWBA-393) still use, at the same versions. -->

@@ -55,6 +55,10 @@
   <bean class="org.pentaho.platform.dataaccess.dataset.api.VfsConnectionsResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <!-- Native connector connections (CWBA-717): /connector-connections, for connectors that aren't JDBC. -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.NativeConnectionsResource">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <!-- The old address of that API, /settings/cloud-connections, redirects (308) to /settings/vfs-connections. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudConnectionsRedirect"/>
   <!-- The platform's VFS connections service (IVfsConnectionService), for every plugin; it loads the storage providers once.
