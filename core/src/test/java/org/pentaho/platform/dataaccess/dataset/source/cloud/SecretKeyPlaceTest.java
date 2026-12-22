@@ -109,6 +109,8 @@ public class SecretKeyPlaceTest {
       CloudSecrets s = secrets();
       CloudSecrets.Unreadable read = assertThrows( CloudSecrets.Unreadable.class, () -> s.unseal( sealed, CONTEXT ) );
       CloudSecrets.Unreadable write = assertThrows( CloudSecrets.Unreadable.class, () -> s.seal( "y", CONTEXT ) );
+      assertTrue( "marked as locked, for the plugins", read.getCause() instanceof CloudSecrets.SecretKeyLocked );
+      assertTrue( write.getCause() instanceof CloudSecrets.SecretKeyLocked );
       new SecretKeyMove( () -> oldKey, () -> newKey ).start();
       assertEquals( "neither key is replaced", oldText, Files.readString( oldKey ).trim() );
       assertEquals( newText, Files.readString( newKey ).trim() );

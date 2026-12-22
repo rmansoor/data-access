@@ -157,6 +157,25 @@ public class SecureSettingsGrantsTest {
     assertEquals( Optional.empty(), h.open( "c2", "secretKey" ) );
   }
 
+  /** CWBA-573: a locked key (two different keys) reaches the plugin marked as such, with no path and nothing of the keys. */
+  @Test
+  public void aLockedKeyReachesThePluginMarkedAsLocked() throws Exception {
+    Path newKey = folder.getRoot().toPath().resolve( "new/secrets.key" );
+    Path oldKey = folder.getRoot().toPath().resolve( "old/secrets.key" );
+    java.nio.file.Files.createDirectories( newKey.getParent() );
+    java.nio.file.Files.createDirectories( oldKey.getParent() );
+    String sealed = new CloudSecrets( () -> oldKey ).seal( "s3cr3t", "cloud-connection/c1/secretKey" );
+    new CloudSecrets( () -> newKey ).seal( "other", "x" );
+    files.files.put( "vfs-connections.json", connections( "c1", "secretKey", sealed ) );
+    ISecureSettings h = new SecureSettingsGrants( files, new CloudSecrets( () -> newKey, () -> oldKey ), () -> { } )
+      .forPlugin( SecureSettingsGrants.CLOUD_STORAGE ).orElseThrow();
+    IllegalStateException open = assertThrows( IllegalStateException.class, () -> h.open( "c1", "secretKey" ) );
+    assertTrue( open.getCause() instanceof CloudSecrets.SecretKeyLocked );
+    assertFalse( open.getMessage(), open.getMessage().contains( folder.getRoot().toString() ) );
+    IllegalStateException seal = assertThrows( IllegalStateException.class, () -> h.seal( "c1", "secretKey", "y" ) );
+    assertTrue( seal.getCause() instanceof CloudSecrets.SecretKeyLocked );
+  }
+
   @Test
   public void storedSecretsOpenAsTheyAre() throws Exception {
     // a value the VFS connections service sealed before the move, with its binding: no one enters it again

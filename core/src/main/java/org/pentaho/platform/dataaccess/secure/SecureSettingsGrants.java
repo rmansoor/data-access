@@ -157,7 +157,8 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
       try {
         return Optional.of( secrets.unseal( stored.asText(), context( entryId, field ) ) );
       } catch ( CloudSecrets.Unreadable e ) {
-        throw new IllegalStateException( e.getMessage(), null );
+        // Only the message, and whether the key is locked (CloudSecrets.SecretKeyLocked): nothing of the crypto
+        throw new IllegalStateException( e.getMessage(), e.getCause() instanceof CloudSecrets.SecretKeyLocked ? e.getCause() : null );
       }
     }
 

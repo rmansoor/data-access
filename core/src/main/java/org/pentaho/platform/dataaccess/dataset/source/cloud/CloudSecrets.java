@@ -87,6 +87,16 @@ public final class CloudSecrets {
     }
   }
 
+  /**
+   * The cause of an {@link Unreadable} when the key is in two places and they differ: entering the secrets again doesn't
+   * help, an administrator must settle the key. Plugins recognise it by its simple name; it holds no path and no key.
+   */
+  public static final class SecretKeyLocked extends IllegalStateException {
+    SecretKeyLocked() {
+      super( "The server's key for stored secrets must be settled by an administrator" );
+    }
+  }
+
   /** Whether a stored value is one this class encrypted. */
   public static boolean isSealed( String stored ) {
     return stored != null && stored.startsWith( PREFIX );
@@ -193,7 +203,8 @@ public final class CloudSecrets {
         LOG.error( "Stored secrets are locked: the key for them is in two places and the two keys differ: " + file + " and "
           + old + ". The right key is the one with which the saved connections open. Keep that one as " + file
           + ", remove " + old + ", and the secrets open again." );
-        throw new Unreadable( "The server has two different keys for stored secrets; an administrator must keep one (see the server log)", null );
+        throw new Unreadable( "The server has two different keys for stored secrets; an administrator must keep one (see the server log)",
+          new SecretKeyLocked() );
       }
       return mine;
     }
