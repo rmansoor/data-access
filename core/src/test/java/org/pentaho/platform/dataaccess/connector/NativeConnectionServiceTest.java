@@ -381,6 +381,25 @@ public class NativeConnectionServiceTest {
   }
 
   @Test
+  public void usableByWorkersIsOnByDefaultAndTurningItOffNeedsNoSecretAgain() {
+    NativeConnectionService.View made = service.create( request( "Shop", "api.example.com", TOKEN, share( "user", "suzy", "READ" ) ) );
+    assertTrue( made.usableByWorkers );
+    assertEquals( "Y", service.forStep( "suzy", "Shop", NativeConnectionService.Access.READ ).orElseThrow().settings()
+      .get( NativeConnectionService.USABLE_BY_WORKERS ) );
+    Request off = request( "Shop", "api.example.com", null, share( "user", "suzy", "READ" ) );
+    off.usableByWorkers = false;
+    assertFalse( service.update( made.id, off ).usableByWorkers );
+    NativeConnectionService.Opened o = service.forStep( "suzy", "Shop", NativeConnectionService.Access.READ ).orElseThrow();
+    assertEquals( "N", o.settings().get( NativeConnectionService.USABLE_BY_WORKERS ) );
+    assertEquals( "the secret is kept", TOKEN, o.secrets().get( "token" ) );
+    Request same = request( "Shop", "api.example.com", null, share( "user", "suzy", "READ" ) );
+    assertFalse( "left out keeps the choice", service.update( made.id, same ).usableByWorkers );
+    Request asSetting = request( "Shop", "api.example.com", null );
+    asSetting.settings.put( NativeConnectionService.USABLE_BY_WORKERS, "Y" );
+    assertRefused( Code.VALIDATION_FAILED, () -> service.update( made.id, asSetting ) );
+  }
+
+  @Test
   public void theRegistrarAnswersAsTheSessionsUser() {
     service.create( request( "Shop", "api.example.com", TOKEN, share( "user", "suzy", "READ" ) ) );
     AtomicReference<String> who = new AtomicReference<>( "suzy" );
