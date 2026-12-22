@@ -1135,6 +1135,40 @@
         }
       }
     },
+    "/data-access/api/v2/settings/staging/move": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "moveStaging",
+        "summary": "Move the data of datasets loaded from files to another database",
+        "description": "Administrators only. With `dryRun=true` (the default) nothing changes: the answer lists each dataset loaded from a file, its rows, whether its files are still there to load it again, and whether it can move and why not. With `dryRun=false` the move starts in the background (202) and runs a dataset at a time: its table is copied to the connection `to`, the row counts are compared, the dataset is switched to the copy (refused if it changed meanwhile) and, if published, republished under the same names. The old table is kept until the move is finished. A dataset that fails or is loading keeps its old table and goes on working; running the move again moves what is left. From then on uploaded files load into `to`. The server's own databases, and moves between different database products, are refused. Each dataset moved is recorded in the audit log (`org.pentaho.platform.datasets.audit`).",
+        "parameters": [
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string" }, "description": "The connection to move to, such as Datasets." },
+          { "name": "schema", "in": "query", "schema": { "type": "string" }, "description": "The schema on it; empty for the connection's default." },
+          { "name": "dryRun", "in": "query", "schema": { "type": "boolean", "default": true } }
+        ],
+        "responses": {
+          "200": { "description": "What the move would do", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingMove" } } } },
+          "202": { "description": "Started; or the move already running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      },
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getStagingMove",
+        "summary": "The move of uploaded data running now, or the last one",
+        "description": "Administrators only. Each dataset's state (READY, MOVED, SKIPPED, FAILED) with its reason or error.",
+        "responses": {
+          "200": { "description": "The move", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
     "/data-access/api/v2/settings/staging": {
       "get": {
         "tags": ["Datasets"],
@@ -1850,6 +1884,43 @@
             }
           },
           "truncated": { "type": "boolean", "description": "The connection has more tables than were listed" }
+        }
+      },
+      "StagingMove": {
+        "type": "object",
+        "properties": {
+          "to": { "type": "string" },
+          "schema": { "type": "string" },
+          "state": { "type": "string", "enum": ["DRY_RUN", "RUNNING", "DONE"] },
+          "by": { "type": "string" },
+          "started": { "type": "string", "format": "date-time" },
+          "finished": { "type": "string", "format": "date-time" },
+          "moved": { "type": "integer" },
+          "failed": { "type": "integer" },
+          "left": { "type": "integer", "description": "Datasets that can move and haven't yet." },
+          "wizardModels": { "type": "array", "items": { "type": "string" }, "description": "Data Source Wizard models from uploaded files that weren't upgraded to datasets; they stay where they are." },
+          "datasets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "connection": { "type": "string" },
+                "table": { "type": "string" },
+                "rows": { "type": "integer" },
+                "appended": { "type": "integer" },
+                "reloadable": { "type": "boolean", "description": "False when a file it was loaded from is gone: its data still moves, but it can't be loaded again." },
+                "published": { "type": "boolean" },
+                "canMove": { "type": "boolean" },
+                "reason": { "type": "string" },
+                "state": { "type": "string", "enum": ["READY", "MOVED", "SKIPPED", "FAILED"] },
+                "movedTo": { "type": "string" },
+                "error": { "type": "string" },
+                "warning": { "type": "string" }
+              }
+            }
+          }
         }
       },
       "StagingSettings": {
