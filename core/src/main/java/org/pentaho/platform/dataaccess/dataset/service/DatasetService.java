@@ -800,7 +800,7 @@ public class DatasetService {
     if ( sources.transformationSettings().get().isAllowCodeSteps() ) {
       return;
     }
-    List<String> code = org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps( ktr );
+    List<String> code = org.pentaho.studio.pdi.TransformationPolicy.codeSteps( ktr );
     if ( !code.isEmpty() ) {
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.transformation", "The transformation " + path + " won't run: "
         + "its steps " + String.join( ", ", code ) + " run code, which administrators haven't allowed (Settings)", null, null );

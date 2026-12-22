@@ -23,6 +23,19 @@
   <version>11.1.0.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <dependencies>
+    <!-- CWBA-695: the shared transformation policy (rmansoor/pentaho-studio-common release). -->
+    <dependency>
+      <groupId>org.pentaho.studio</groupId>
+      <artifactId>studio-common</artifactId>
+      <version>${studio-common.version}</version>
+      <scope>runtime</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <!-- Reads Parquet dataset files (DuckDB, with its native libraries). -->
     <dependency>
       <groupId>org.duckdb</groupId>
