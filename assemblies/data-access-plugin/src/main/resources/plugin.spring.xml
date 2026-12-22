@@ -88,13 +88,13 @@
        -Dhelix.samples.install=true (or HELIX_SAMPLES_INSTALL=true), which the demo and trial downloads set. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.service.SampleDatasetsStarter" lazy-init="false" init-method="start"
         destroy-method="stop"/>
-  <!-- CWBA-413: an upgraded server keeps loading uploaded files beside the datasets loaded before, until they are moved,
-       and the log says when uploaded data is in one of the server's own databases. lazy-init="false": nothing asks for it. -->
   <!-- CWBA-754: copies files uploaded to datasets from system/data-access/uploads (inside this plugin's folder) to
        system/helix-data/uploads once, in the background; never deletes the old files, which are read until then. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.source.UploadsMove" lazy-init="false" init-method="start"
         destroy-method="stop"/>
 
+  <!-- CWBA-413: an upgraded server keeps loading uploaded files beside the datasets loaded before, until they are moved,
+       and the log says when uploaded data is in one of the server's own databases. lazy-init="false": nothing asks for it. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.service.StagingPin" lazy-init="false" init-method="start"
         destroy-method="stop"/>
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
