@@ -1791,26 +1791,116 @@ public class DatasetService {
    * Administrators: turns the assistant on or off and chooses its language model. An API key left out keeps the saved
    * one; an empty one removes it.
    */
-  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View setAssistantSettings(
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View setAssistantSettings( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings merged = mergedAssistant( incoming );
+    sources.assistant().set( merged );
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+  }
+
+  /** The outcome of the Test button (CWBA-751): whether the model answered, and the provider's words when it didn't. */
+  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
+  public static final class AssistantTest {
+    private final boolean ok;
+    private final String error;
+
+    AssistantTest( boolean ok, String error ) {
+      this.ok = ok;
+      this.error = error;
+    }
+
+    public boolean isOk() {
+      return ok;
+    }
+
+    public String getError() {
+      return error;
+    }
+  }
+
+  /**
+   * Administrators: tries the settings as entered (not yet saved; a key left out is the saved one) with one small call
+   * describing a one-column dataset. Saves nothing; the provider's error text comes back, the key never.
+   */
+  public AssistantTest testAssistant( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings merged = mergedAssistant( incoming );
+    if ( merged.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE ) {
+      return new AssistantTest( false, "Choose a language model to test" );
+    }
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( merged );
+    if ( model == null ) {
+      return new AssistantTest( false, "The language model isn't set up completely (" + missing( merged ) + ")" );
+    }
+    try {
+      model.describe( org.pentaho.platform.dataaccess.dataset.assistant.Models.TEST_INPUT );
+      LOG.info( "Modeling assistant: " + merged.getProvider() + " answered a test call" );
+      return new AssistantTest( true, null );
+    } catch ( RuntimeException e ) {
+      LOG.info( "Modeling assistant: " + merged.getProvider() + " failed a test call: " + e.getMessage() );
+      return new AssistantTest( false, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage() );
+    }
+  }
+
+  /** What a provider still needs, in a few words. */
+  private static String missing( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings s ) {
+    List<String> m = new ArrayList<>();
+    if ( s.getProvider().needsKey() && ( s.getApiKey() == null || s.getApiKey().isBlank() ) ) {
+      m.add( "no API key" );
+    }
+    boolean endpoint = s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM
+      || s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.AZURE_OPENAI;
+    if ( endpoint && ( s.getEndpoint() == null || s.getEndpoint().isBlank() ) ) {
+      m.add( "no endpoint" );
+    }
+    if ( ( s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.OPENAI || s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.GEMINI )
+      && ( s.getModel() == null || s.getModel().isBlank() ) ) {
+      m.add( "no model" );
+    }
+    if ( s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.AZURE_OPENAI ) {
+      if ( s.getDeployment() == null || s.getDeployment().isBlank() ) {
+        m.add( "no deployment" );
+      }
+      if ( s.getApiVersion() == null || s.getApiVersion().isBlank() ) {
+        m.add( "no API version" );
+      }
+    }
+    return m.isEmpty() ? "incomplete" : String.join( ", ", m );
+  }
+
+  /** Administrators only: the incoming settings with the saved key where none was sent, checked. */
+  private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings mergedAssistant( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
     if ( !permissions.canAdminister() ) {
       throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may change the modeling assistant" );
     }
     org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings saved = sources.assistant().get();
     if ( incoming.getApiKey() == null ) {
-      incoming.setApiKey( saved.getApiKey() );
+      // The saved key is for the saved provider: switching to another one doesn't hand it over.
+      incoming.setApiKey( saved.getProvider() == incoming.getProvider() ? saved.getApiKey() : null );
     } else if ( incoming.getApiKey().isBlank() ) {
       incoming.setApiKey( null );
     }
-    if ( incoming.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM ) {
-      String e = incoming.getEndpoint() == null ? "" : incoming.getEndpoint().trim();
-      if ( !e.matches( "(?i)https?://.+" ) ) {
-        throw new DatasetApiException( Code.VALIDATION_FAILED, "endpoint", "The endpoint must be an http(s) URL, such as "
-          + "http://llm.internal:11434/v1", List.of( new DatasetProblem( "endpoint", "must be an http(s) URL" ) ), null );
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider p = incoming.getProvider();
+    if ( p == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM ) {
+      requireUrl( incoming.getEndpoint(), "http://llm.internal:11434/v1", false );
+    }
+    if ( p == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.AZURE_OPENAI ) {
+      requireUrl( incoming.getEndpoint(), "https://NAME.openai.azure.com", true );
+      for ( String[] f : new String[][] { { "deployment", incoming.getDeployment() }, { "apiVersion", incoming.getApiVersion() } } ) {
+        if ( f[1] != null && !f[1].isBlank() && !f[1].trim().matches( "[A-Za-z0-9._-]+" ) ) {
+          throw new DatasetApiException( Code.VALIDATION_FAILED, f[0], "Use letters, digits, dots, dashes and underscores only",
+            List.of( new DatasetProblem( f[0], "letters, digits, dots, dashes and underscores only" ) ), null );
+        }
       }
     }
-    sources.assistant().set( incoming );
-    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+    return incoming;
+  }
+
+  private static void requireUrl( String value, String example, boolean httpsOnly ) {
+    String e = value == null ? "" : value.trim();
+    if ( !e.matches( httpsOnly ? "(?i)https://.+" : "(?i)https?://.+" ) ) {
+      String what = httpsOnly ? "an https URL" : "an http(s) URL";
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "endpoint", "The endpoint must be " + what + ", such as " + example,
+        List.of( new DatasetProblem( "endpoint", "must be " + what ) ), null );
+    }
   }
 
   /** What the assistant proposes for a dataset; nothing is applied. */
@@ -1914,13 +2004,11 @@ public class DatasetService {
     boolean sent = false;
     org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( settings );
     if ( model == null && settings.getProvider() != org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE ) {
-      warnings.add( "The language model isn't set up completely (" + ( settings.getProvider()
-        == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.CLAUDE ? "no API key" : "no endpoint" )
-        + "): descriptions weren't suggested" );
+      warnings.add( "The language model isn't set up completely (" + missing( settings ) + "): descriptions weren't suggested" );
     }
     if ( model != null ) {
       try {
-        sent = settings.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.CLAUDE;
+        sent = settings.getProvider().sendsData();
         org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Output described = model.describe( facts( d, profiles, out ) );
         explanation = described.explanation();
         out.addAll( descriptions( d, described ) );
