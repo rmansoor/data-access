@@ -638,11 +638,13 @@ public class DatasetDefinition {
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
   @JsonPropertyOrder( { "nativeConnection", "nativeTable", "mode", "afterLoad" } )
   public static class ConnectorOutput {
-    public enum Mode { APPEND, REPLACE }
+    public enum Mode { APPEND, REPLACE, UPSERT }
 
     private String nativeConnection;
     private NativeTable nativeTable;
     private Mode mode;
+    /** For UPSERT (CWBA-728): the dataset columns a row is matched on; empty for the other modes. */
+    private List<String> keys = new ArrayList<>();
     /** Write after each successful load, scheduled ones included. */
     private boolean afterLoad;
 
@@ -668,6 +670,15 @@ public class DatasetDefinition {
 
     public void setMode( Mode mode ) {
       this.mode = mode;
+    }
+
+    @JsonInclude( JsonInclude.Include.NON_EMPTY )
+    public List<String> getKeys() {
+      return keys;
+    }
+
+    public void setKeys( List<String> keys ) {
+      this.keys = keys == null ? new ArrayList<>() : keys;
     }
 
     public boolean isAfterLoad() {

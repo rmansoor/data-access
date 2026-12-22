@@ -704,7 +704,7 @@ public class DatasetService {
 
   /**
    * A dataset is set to write to a connector table (CWBA-628) only by someone who may write to it, for an owner who may,
-   * on a connector that can, in the mode asked: when the target is new or changes (connection, table or mode).
+   * on a connector that can, in the mode asked: when the target is new or changes (connection, table, mode or keys).
    */
   private void guardConnectorOutput( DatasetDefinition incoming, DatasetDefinition current ) {
     DatasetDefinition.ConnectorOutput in = incoming.getConnectorOutput();
@@ -721,7 +721,8 @@ public class DatasetService {
 
   private static boolean sameTarget( DatasetDefinition.ConnectorOutput a, DatasetDefinition.ConnectorOutput b ) {
     return java.util.Objects.equals( a.getNativeConnection(), b.getNativeConnection() == null ? null : b.getNativeConnection().trim() )
-      && a.getMode() == b.getMode() && a.getNativeTable() != null && b.getNativeTable() != null
+      && a.getMode() == b.getMode() && java.util.Objects.equals( a.getKeys(), b.getKeys() )
+      && a.getNativeTable() != null && b.getNativeTable() != null
       && java.util.Objects.equals( a.getNativeTable().getNamespace(), b.getNativeTable().getNamespace() )
       && java.util.Objects.equals( a.getNativeTable().getName(), b.getNativeTable().getName() );
   }

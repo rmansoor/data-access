@@ -18,11 +18,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 import org.pentaho.helix.connector.spi.Column;
+import org.pentaho.helix.connector.spi.ConnectorException;
+import org.pentaho.helix.connector.spi.ConnectorSession;
 import org.pentaho.helix.connector.spi.PortableType;
 import org.pentaho.helix.connector.spi.RowStream;
 import org.pentaho.helix.connector.spi.TableRef;
 import org.pentaho.helix.connector.spi.TableSchema;
 import org.pentaho.helix.connector.spi.WriteMode;
+import org.pentaho.helix.connector.spi.WriteRequest;
 import org.pentaho.helix.plugins.connector.ConnectorDescriptor;
 import org.pentaho.helix.plugins.connector.ConnectorDescriptor.Capability;
 import org.pentaho.platform.dataaccess.connector.NativeConnectionService.Access;
@@ -40,6 +43,10 @@ import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
  * <p>Only connectors that declare {@code write} are written to. REPLACE needs {@code replace} and {@code transactions}:
  * the connector swaps the rows in one transaction, so a reader sees the old rows or the new ones, never a table emptied
  * by a write that failed halfway. A connector that can't promise that isn't offered REPLACE.
+ *
+ * <p>UPSERT (CWBA-728) needs {@code upsert}, and key columns that are columns of the dataset. The keys go to the
+ * connector in a {@link WriteRequest}; a connector that implements only the older {@code write(table, mode, rows)}
+ * would match on its own key instead, so UPSERT through it is refused rather than matched on the wrong columns.
  */
 public class NativeDatasetWriter {
 
@@ -90,12 +97,41 @@ public class NativeDatasetWriter {
       cols.add( new Column( c.name(), portable( c.type() ), 0, 0, true ) );
     }
     TableSchema schema = new TableSchema( ref, cols );
-    WriteMode mode = o.getMode() == ConnectorOutput.Mode.REPLACE ? WriteMode.REPLACE : WriteMode.APPEND;
-    return svc.use( actor, o.getNativeConnection(), Access.WRITE, "write", session -> staged.read( rs -> {
-      try ( RowStream rows = new Rows( schema, columns, rs ) ) {
-        return session.write( ref, mode, rows ).rowsWritten();
+    WriteRequest request = request( o, schema );
+    return svc.use( actor, o.getNativeConnection(), Access.WRITE, "write", session -> {
+      if ( request.mode() == WriteMode.UPSERT && !takesRequests( session ) ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, "connectorOutput.mode", "The connector of \""
+          + o.getNativeConnection() + "\" can't be told which columns to match on; use APPEND or REPLACE", null, null );
       }
-    } ) );
+      return staged.read( rs -> {
+        try ( RowStream rows = new Rows( schema, columns, rs ) ) {
+          return session.write( ref, request, rows ).rowsWritten();
+        }
+      } );
+    } );
+  }
+
+  /** The SPI request for the output: its mode, and UPSERT's keys checked against the columns written. */
+  static WriteRequest request( ConnectorOutput o, TableSchema schema ) {
+    try {
+      return switch ( o.getMode() ) {
+        case REPLACE -> WriteRequest.of( WriteMode.REPLACE );
+        case UPSERT -> new WriteRequest( WriteMode.UPSERT, o.getKeys() ).checkAgainst( schema );
+        default -> WriteRequest.of( WriteMode.APPEND );
+      };
+    } catch ( ConnectorException e ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "connectorOutput.keys", e.getMessage(), null, null );
+    }
+  }
+
+  /** Whether the session overrides the {@link WriteRequest} form of write, so it sees UPSERT's keys. */
+  static boolean takesRequests( ConnectorSession session ) {
+    try {
+      return session.getClass().getMethod( "write", TableRef.class, WriteRequest.class, RowStream.class )
+        .getDeclaringClass() != ConnectorSession.class;
+    } catch ( NoSuchMethodException e ) {
+      return false;
+    }
   }
 
   private static String requireOwner( NativeConnectionService svc, ConnectorOutput o, String owner, String caller,
@@ -126,6 +162,11 @@ public class NativeDatasetWriter {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "connectorOutput.mode", "The connector " + d.name()
         + " can't replace a table's rows in one transaction, so a failed write could leave it half written; use APPEND",
         null, null );
+    }
+    if ( o.getMode() == ConnectorOutput.Mode.UPSERT && !d.can( Capability.UPSERT ) ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "connectorOutput.mode", "The connector " + d.name()
+        + " can't update rows by key; use APPEND" + ( d.can( Capability.REPLACE ) && d.can( Capability.TRANSACTIONS )
+        ? " or REPLACE" : "" ), null, null );
     }
   }
 

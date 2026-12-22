@@ -27,7 +27,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["nativeConnection", "nativeTable", "mode"],
-      "description": "CWBA-628: where the dataset's loaded rows are written: a table of a native connector connection, which the caller and the owner need Write on. REPLACE only on connectors that replace in one transaction (they declare replace and transactions).",
+      "description": "CWBA-628: where the dataset's loaded rows are written: a table of a native connector connection, which the caller and the owner need Write on. REPLACE only on connectors that replace in one transaction (they declare replace and transactions). UPSERT (CWBA-728) only on connectors that declare upsert, matched on keys: loaded columns of the dataset.",
       "properties": {
         "nativeConnection": { "type": "string", "minLength": 1 },
         "nativeTable": {
@@ -40,7 +40,8 @@
             "columns": { "type": "array", "maxItems": 0, "description": "Not used here: the dataset's columns are written" }
           }
         },
-        "mode": { "enum": ["APPEND", "REPLACE"] },
+        "mode": { "enum": ["APPEND", "REPLACE", "UPSERT"] },
+        "keys": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "UPSERT only, and required for it: the dataset columns a row is matched on" },
         "afterLoad": { "type": "boolean", "description": "Write after each successful load, scheduled ones included" }
       }
     },
