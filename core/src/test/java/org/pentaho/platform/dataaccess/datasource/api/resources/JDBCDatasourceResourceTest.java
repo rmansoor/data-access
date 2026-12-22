@@ -177,9 +177,17 @@ public class JDBCDatasourceResourceTest {
   @Test
   public void testUpdate() throws Exception {
     connection.setPassword( null );
-
-    IDatabaseConnection saved = mock( DatabaseConnection.class );
-    doReturn( "***" ).when( saved ).getPassword();
+    // the same place and user as the saved one, so its password is kept
+    connection.setAccessType( org.pentaho.database.model.DatabaseAccessType.NATIVE );
+    connection.setDatabaseType( new org.pentaho.database.model.DatabaseType( "Hypersonic", "HYPERSONIC",
+      java.util.List.of( org.pentaho.database.model.DatabaseAccessType.NATIVE ), 9001, "" ) );
+    connection.setHostname( "localhost" );
+    DatabaseConnection saved = new DatabaseConnection();
+    saved.setName( "Name" );
+    saved.setAccessType( connection.getAccessType() );
+    saved.setDatabaseType( connection.getDatabaseType() );
+    saved.setHostname( "localhost" );
+    saved.setPassword( "***" );
 
     doReturn( saved ).when( service ).getConnectionByName( "Name" );
     doReturn( true ).when( service ).updateConnection( connection );

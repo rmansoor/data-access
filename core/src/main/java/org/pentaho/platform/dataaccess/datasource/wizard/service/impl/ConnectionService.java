@@ -15,6 +15,7 @@
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
 import org.pentaho.platform.dataaccess.datasource.utils.ConnectionSecretsMask;
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import org.pentaho.database.IDatabaseDialect;
 import org.pentaho.database.dialect.GenericDatabaseDialect;
 import org.pentaho.database.model.DatabaseConnectionPoolParameter;
@@ -22,7 +23,6 @@ import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.database.model.IDatabaseConnectionPoolParameter;
 import org.pentaho.database.service.DatabaseDialectService;
 import org.pentaho.platform.dataaccess.datasource.connection.DatabaseUtil;
-import org.pentaho.di.core.encryption.Encr;
 import org.pentaho.di.core.variables.VariableSpace;
 import org.pentaho.di.core.variables.Variables;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
@@ -374,11 +374,15 @@ public class ConnectionService implements ConnectionsApi {
 
   private void applySavedPassword( IDatabaseConnection conn, boolean resolveVariables ) throws ConnectionServiceException {
 
+    // the saved password first: settings are compared as written, before variables are filled in
+    keepSavedPassword( conn );
     if ( resolveVariables ) {
       VariableSpace variables = Variables.getADefaultVariableSpace();
       DatabaseConnectionUtils.applyEnvironmentSubstitution( conn, variables );
     }
-    
+  }
+
+  private void keepSavedPassword( IDatabaseConnection conn ) throws ConnectionServiceException {
     if ( StringUtils.isBlank( conn.getPassword() ) ) {
       IDatabaseConnection savedConn;
       if ( conn.getId() != null ) {
@@ -394,7 +398,11 @@ public class ConnectionService implements ConnectionsApi {
       // The connection might not be in the database because this may be a new
       // hive connection that doesn't require a password
       if ( savedConn != null ) {
-        conn.setPassword( savedConn.getPassword() );
+        try {
+          conn.setPassword( SavedPasswords.keep( conn, savedConn ) );
+        } catch ( SavedPasswords.Refused refused ) {
+          throw new ConnectionServiceException( 422, refused.getMessage() );
+        }
       }
     }
   }
@@ -765,12 +773,9 @@ public class ConnectionService implements ConnectionsApi {
     conn.setPassword( null );
   }
 
+  /** "Masked" means no password at all: a client leaves it empty to keep the saved one. */
   protected void encryptPassword( IDatabaseConnection conn ) {
-    if ( ConnectionSecretsMask.isConnector( conn ) ) {
-      conn.setPassword( null );
-      return;
-    }
-    conn.setPassword( Encr.encryptPasswordIfNotUsingVariables( conn.getPassword() ) );
+    conn.setPassword( null );
   }
 
 }

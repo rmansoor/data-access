@@ -104,6 +104,13 @@ public class ConnectionServiceConcreteTest {
 
     when( connection.getPassword() ).thenReturn( "" );
     when( connection.getId() ).thenReturn( "" );
+    // the same place as the saved one, so its password is kept
+    org.pentaho.database.model.DatabaseType type = new org.pentaho.database.model.DatabaseType( "Hypersonic", "HYPERSONIC",
+      java.util.List.of( org.pentaho.database.model.DatabaseAccessType.NATIVE ), 9001, "" );
+    for ( IDatabaseConnection c : java.util.List.of( iConnection, connection ) ) {
+      when( c.getDatabaseType() ).thenReturn( type );
+      when( c.getAccessType() ).thenReturn( org.pentaho.database.model.DatabaseAccessType.NATIVE );
+    }
 
     concrete.updateConnection( connection );
 
