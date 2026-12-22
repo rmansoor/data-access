@@ -216,6 +216,27 @@ public class SecureFilesTest {
     return SecureFiles.newAdminOnly( role );
   }
 
+  /** The owner's roles can't be looked up: not trusted, and a warning says why with the exception's type only. */
+  @Test
+  public void anOwnerWhoseRolesCantBeLookedUpIsNotTrustedAndSaysWhy() {
+    RepositoryFileAcl suzys = new RepositoryFileAcl.Builder( "f", "suzy", RepositoryFileSid.Type.USER ).entriesInheriting( false ).build();
+    org.pentaho.platform.api.engine.IUserRoleListService users = mock( org.pentaho.platform.api.engine.IUserRoleListService.class );
+    when( users.getRolesForUser( any(), eq( "suzy" ) ) ).thenThrow( new IllegalStateException( "ldap://directory.example password=x" ) );
+    java.util.List<String> warnings = new java.util.ArrayList<>();
+    java.util.function.Consumer<String> before = SecureFiles.warn;
+    SecureFiles.warn = warnings::add;
+    try ( MockedStatic<PentahoSystem> system = mockStatic( PentahoSystem.class ) ) {
+      system.when( () -> PentahoSystem.get( org.pentaho.platform.api.engine.IUserRoleListService.class ) ).thenReturn( users );
+      assertFalse( SecureFiles.isAdminOnly( suzys, "Administrator" ) );
+    } finally {
+      SecureFiles.warn = before;
+    }
+    assertEquals( 1, warnings.size() );
+    String w = warnings.get( 0 );
+    assertTrue( w, w.contains( "suzy" ) && w.contains( "java.lang.IllegalStateException" ) && w.contains( "not trusted" ) );
+    assertFalse( "not the exception's message", w.contains( "ldap://" ) || w.contains( "password" ) );
+  }
+
   @Test
   public void theAdministratorRoleAndUserAreThePlatforms() {
     assertEquals( "without a platform, its defaults", "Administrator", SecureFiles.adminRole() );

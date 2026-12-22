@@ -15,12 +15,14 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.di.core.encryption.Encr;
 import org.pentaho.di.core.encryption.KettleTwoWayPasswordEncoder;
+import org.pentaho.platform.api.engine.IUserRoleListService;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFilePermission;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileSid;
 import org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData;
+import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.studio.pdi.AdminOnly;
 
 import java.io.ByteArrayInputStream;
@@ -201,11 +203,30 @@ public final class SecureFiles {
 
   /**
    * Whether an ACL's owner is an administrator: the platform's administrator user, the repository's own admin user,
-   * the administrator role, or a user in that role.
+   * the administrator role, or a user in that role (studio-common's {@link AdminOnly} decides). When it says no
+   * because the owner's roles couldn't be looked up, a warning says so (the exception's type only), so an
+   * administrator can see why a secure file isn't trusted.
    */
   static boolean adminOwner( RepositoryFileSid owner ) {
-    return AdminOnly.adminOwner( owner );
+    if ( AdminOnly.adminOwner( owner ) ) {
+      return true;
+    }
+    if ( owner != null && owner.getName() != null && owner.getType() == RepositoryFileSid.Type.USER ) {
+      try {
+        IUserRoleListService users = PentahoSystem.get( IUserRoleListService.class );
+        if ( users != null ) {
+          users.getRolesForUser( null, owner.getName() );
+        }
+      } catch ( RuntimeException | LinkageError e ) {
+        warn.accept( "Couldn't look up the roles of " + owner.getName() + ", who owns a file in " + FOLDER + " ("
+          + e.getClass().getName() + "): it is not trusted" );
+      }
+    }
+    return false;
   }
+
+  /** Where {@link #adminOwner}'s warning goes; tests replace it. */
+  static java.util.function.Consumer<String> warn = LOG::warn;
 
   /**
    * {@code current} with every entry replaced by full control for the administrator role, nothing inherited, and
@@ -231,7 +252,7 @@ public final class SecureFiles {
    * the administrator role's; no entries at all counts (CWBA-206). Studio-common's {@link AdminOnly} decides.
    */
   public static boolean isAdminOnly( RepositoryFileAcl acl, String role ) {
-    return AdminOnly.isAdminOnly( acl, role );
+    return AdminOnly.isAdminOnly( acl, role, SecureFiles::adminOwner );
   }
 
   static boolean isAdminOnly( RepositoryFileAcl acl, String role, Predicate<RepositoryFileSid> adminOwner ) {
