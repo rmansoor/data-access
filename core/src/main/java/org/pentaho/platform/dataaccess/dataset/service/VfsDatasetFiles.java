@@ -36,7 +36,9 @@ import java.util.stream.Collectors;
 
 /**
  * Datasets' files in Helix VFS connections (CWBA-393): listed, browsed and read through {@link IVfsConnectionService},
- * the same service other plugins use. This class holds no store, sharing or secret of its own.
+ * the same service other plugins use, published by the helix-cloud-storage plugin (CWBA-573). This class holds no store,
+ * sharing or secret of its own. Without the service there are no VFS connections to choose, and a dataset that reads
+ * from one fails with a clear reason; nothing else changes.
  *
  * <p><b>Who acts.</b> Browsing acts as the caller. A dataset's fetch checks that the caller may read the connection,
  * then reads as the dataset's <b>owner</b>, who must still be allowed to: a dataset whose owner lost access fails rather
@@ -75,27 +77,48 @@ public class VfsDatasetFiles {
     this.refusals = refusals;
   }
 
+  /** The service; null when there is none (the helix-cloud-storage plugin isn't installed or not started). */
+  private IVfsConnectionService installed() {
+    try {
+      return service.get();
+    } catch ( RuntimeException | LinkageError e ) {
+      LOG.warn( "The VFS connections service couldn't be reached: " + e.getMessage() );
+      return null;
+    }
+  }
+
+  /** The service, for a use that got past {@link #connection}: which found it a moment ago. */
   private IVfsConnectionService svc() {
-    IVfsConnectionService s = service.get();
+    IVfsConnectionService s = installed();
     if ( s == null ) {
-      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.connection", "The VFS connections service isn't running", null, null );
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.connection", NO_SERVICE, null, null );
     }
     return s;
   }
 
-  /** The VFS connections the caller may read, by name and type only. */
+  static final String NO_SERVICE = "VFS connections aren't available on this server: the cloud storage plugin (helix-cloud-storage) "
+    + "isn't installed or isn't running";
+
+  /** The VFS connections the caller may read, by name and type only; none without the service. */
   public List<RemoteFiles.Connection> usable() {
-    return svc().usable( currentUser.get(), VfsAccess.READ ).stream().map( c -> new RemoteFiles.Connection( c.name(), c.type() ) )
+    IVfsConnectionService s = installed();
+    if ( s == null ) {
+      return List.of();
+    }
+    return s.usable( currentUser.get(), VfsAccess.READ ).stream().map( c -> new RemoteFiles.Connection( c.name(), c.type() ) )
       .collect( Collectors.toList() );
   }
 
-  /** The name now of the connection with this id, when the caller may read it; empty otherwise. */
+  /** The name now of the connection with this id, when the caller may read it; empty otherwise, and without the service. */
   public Optional<String> currentName( String id ) {
     if ( id == null || id.isBlank() ) {
       return Optional.empty();
     }
     String caller = currentUser.get();
-    IVfsConnectionService s = svc();
+    IVfsConnectionService s = installed();
+    if ( s == null ) {
+      return Optional.empty();
+    }
     return s.accessOf( caller, id ).contains( VfsAccess.READ )
       ? s.usable( caller, VfsAccess.READ ).stream().filter( c -> c.id().equals( id ) ).map( VfsConnectionSummary::name ).findFirst()
       : Optional.empty();
@@ -104,7 +127,13 @@ public class VfsDatasetFiles {
   /** The connection of a source, by id when it has one, else by name, as the caller. */
   private VfsConnectionSummary connection( RemoteSource r, String op ) {
     String caller = currentUser.get();
-    IVfsConnectionService s = svc();
+    IVfsConnectionService s = installed();
+    if ( s == null ) {
+      // without the service no connection can be used: said as it is, naming no connection, and logged for administrators
+      LOG.warn( "A dataset's VFS connection was asked for (" + op + ") but there is no VFS connections service: install or start "
+        + "the helix-cloud-storage plugin" );
+      throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.connection", NO_SERVICE, null, null );
+    }
     Optional<VfsConnectionSummary> found;
     if ( r.getConnectionId() != null && !r.getConnectionId().isBlank() ) {
       String id = r.getConnectionId();

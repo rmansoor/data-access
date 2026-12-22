@@ -42,7 +42,7 @@
               <exclude>*sources*</exclude>
             </excludes>
           </fileSet>
-          <!-- CWBA-376: the cloud SDKs (core's target/cloud-libs) -->
+          <!-- the VFS library's core (core's target/cloud-libs); the cloud SDKs moved to helix-cloud-storage (CWBA-573) -->
           <fileSet>
             <directory>${project.build.directory}/cloud-libs</directory>
             <outputDirectory>lib</outputDirectory>
