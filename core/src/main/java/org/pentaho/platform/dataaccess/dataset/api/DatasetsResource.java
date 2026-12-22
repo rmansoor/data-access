@@ -468,6 +468,13 @@ public class DatasetsResource {
   }
 
   /** The dataset's scheduled reload: {@code {cron, timeZone, jobId, state, owner, nextRun, lastRun}}; 404 when it has none. */
+  /** Writes the dataset's loaded rows to its connector table now (CWBA-628): the WRITE recorded in its history. */
+  @POST
+  @Path( "{id}/connector-output" )
+  public Response writeToConnector( @PathParam( "id" ) String id ) {
+    return respond( () -> Response.ok( MAPPER.writeValueAsString( service.get().writeToConnector( id ) ) ).build() );
+  }
+
   @GET
   @Path( "{id}/schedule" )
   public Response schedule( @PathParam( "id" ) String id ) {

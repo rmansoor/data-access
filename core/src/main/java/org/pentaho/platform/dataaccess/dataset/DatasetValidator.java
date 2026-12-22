@@ -82,6 +82,7 @@ public final class DatasetValidator {
     relationships( d, tables, run );
     security( d, columns, run );
     refresh( d.getRefresh(), run );
+    connectorOutput( d, run );
     if ( live( d ) && d.getRefresh() != null && d.getRefresh().getMode() == DatasetDefinition.RefreshMode.SCHEDULED ) {
       run.add( "refresh.mode", "can't be SCHEDULED for a live transformation: reports query it each time, nothing is reloaded" );
     }
@@ -185,6 +186,33 @@ public final class DatasetValidator {
     }
     if ( f.getEnclosure() != null && f.getEnclosure().length() > 1 ) {
       run.add( "source.file.enclosure", "must be a single character or empty" );
+    }
+  }
+
+  /** Where the rows are written (CWBA-628): a file dataset's, to a connection's table, APPEND or REPLACE. */
+  private static void connectorOutput( DatasetDefinition d, Run run ) {
+    DatasetDefinition.ConnectorOutput o = d.getConnectorOutput();
+    if ( o == null ) {
+      return;
+    }
+    if ( d.getSource() == null || d.getSource().getType() != SourceType.FILE ) {
+      run.add( "connectorOutput", "is for datasets loaded into staging (file sources)" );
+    }
+    if ( blank( o.getNativeConnection() ) ) {
+      run.add( "connectorOutput.nativeConnection", "is required" );
+    }
+    if ( o.getNativeTable() == null || blank( o.getNativeTable().getName() ) ) {
+      run.add( "connectorOutput.nativeTable.name", "is required: the table the rows are written to" );
+    } else {
+      if ( o.getNativeTable().getNamespace().stream().anyMatch( DatasetValidator::blank ) ) {
+        run.add( "connectorOutput.nativeTable.namespace", "may not have an empty part" );
+      }
+      if ( !o.getNativeTable().getColumns().isEmpty() ) {
+        run.add( "connectorOutput.nativeTable.columns", "aren't chosen here: the dataset's columns are written" );
+      }
+    }
+    if ( o.getMode() == null ) {
+      run.add( "connectorOutput.mode", "is required: APPEND or REPLACE" );
     }
   }
 

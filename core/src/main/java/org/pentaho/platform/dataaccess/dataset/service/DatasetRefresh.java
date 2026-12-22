@@ -25,7 +25,8 @@ import java.util.List;
 public class DatasetRefresh {
 
   /** LOAD reads the dataset's files again; REPLACE loads a new file instead; APPEND adds one after them. */
-  public enum Mode { LOAD, REPLACE, APPEND }
+  /** LOAD, REPLACE and APPEND load the dataset; WRITE wrote its rows to a connector table (CWBA-628). */
+  public enum Mode { LOAD, REPLACE, APPEND, WRITE }
 
   /** Who started it: someone in the console or API, or a schedule. */
   public enum Trigger { USER, SCHEDULE }
