@@ -8,11 +8,12 @@ Helix ships a small set of sample datasets (CWBA-525). The demo and trial downlo
 |---|---|---|
 | `healthcare-encounters-by-region` | Healthcare sample database | Row security: the role **Regional Analyst** sees only the region West |
 | `saas-mrr-by-plan` | SaaS sample database (Flowboard) | Monthly recurring revenue, seats and net new MRR by plan and month |
+| `retail-sales-by-region` (since set version 2) | Retail sample database | Row security: **Regional Analyst** sees only customers in the region West |
 
 ## How they are installed
 - The installer runs in the background after the server has started. It doesn't hold up the start.
 - It installs and publishes the datasets as an **administrator**: the first user, by name, who holds the administrator role. It never uses a fixed user name. That administrator becomes their owner. If no user holds the role yet, it waits and logs a warning, then tries again every 30 seconds.
-- It waits for the sample connections (`Healthcare`, `SaaS`), which the default content makes at the first start. After half an hour without them it stops until the next start.
+- It waits for the sample connections (`Healthcare`, `SaaS`, `Retail`), which the default content makes at the first start. A sample whose connection is missing waits, and the others are installed. After half an hour it stops until the next start. A server set up before the retail sample has no `Retail` connection: import `samples.zip` (or make the connection) to get the retail sample.
 - A dataset whose id is already taken is left as it is.
 
 ## The marker
@@ -23,8 +24,8 @@ The installer is **off** by default, and so on the production server download. I
 
 Switching it off later doesn't remove samples that are already installed. Switching it on for a server that had it off installs the samples at its next start, as long as the sample connections exist.
 
-## Row security in the healthcare sample
-`healthcare-encounters-by-region` has row rules: **Regional Analyst** sees region West; Administrator, Power User, Business Analyst, Report Author and Schedule Power User see all rows. As soon as a dataset has any row rule, a role without one sees **no rows**. The sample user `viewer` (no role) therefore sees the dataset but no data. That is deliberate: it shows the rule. The sample users are made under Administration › Users › **Sample users…**.
+## Row security in the healthcare and retail samples
+`healthcare-encounters-by-region` and `retail-sales-by-region` have the same row rules, on the facility's region and on the customer's region: **Regional Analyst** sees region West; Administrator, Power User, Business Analyst, Report Author and Schedule Power User see all rows. As soon as a dataset has any row rule, a role without one sees **no rows**. The sample user `viewer` (no role) therefore sees the dataset but no data. That is deliberate: it shows the rule. The sample users are made under Administration › Users › **Sample users…**.
 
 ## Log messages
 The messages start with `Sample datasets:` or `Installed the sample dataset`. They come from the loggers `org.pentaho.platform.dataaccess.dataset.service.SampleDatasets` and `…SampleDatasetsStarter`. The server's default `log4j2.xml` shows only errors for `org.pentaho`. To see them, add these two loggers at level `INFO`.
