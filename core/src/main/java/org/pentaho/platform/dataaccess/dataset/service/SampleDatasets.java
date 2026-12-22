@@ -42,15 +42,16 @@ import java.util.function.BooleanSupplier;
  *
  * <p><b>Never over someone's work.</b> A dataset with the same id that is already there is left alone (and listed).
  *
- * <p><b>Off.</b> {@code -Dhelix.samples.install=false} (or the environment variable {@code HELIX_SAMPLES_INSTALL=false})
- * switches it off. Nothing is installed and the marker isn't touched.
+ * <p><b>Off unless asked for.</b> It runs only with {@code -Dhelix.samples.install=true} (or the environment variable
+ * {@code HELIX_SAMPLES_INSTALL=true}), which the demo and trial downloads set. A production server installs nothing and
+ * the marker isn't touched.
  */
 public class SampleDatasets {
 
   private static final Log LOG = LogFactory.getLog( SampleDatasets.class );
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
-  /** The JVM property that switches the installer off with {@code false}; on by default. */
+  /** The JVM property that switches the installer on with {@code true}; off by default (production servers). */
   public static final String PROPERTY = "helix.samples.install";
   /** The same, as an environment variable (for containers). The property wins when both are set. */
   public static final String ENVIRONMENT = "HELIX_SAMPLES_INSTALL";
@@ -58,13 +59,14 @@ public class SampleDatasets {
   static final String RESOURCES = "/org/pentaho/platform/dataaccess/dataset/samples/";
   private static final String NOTE = "Installed with the server";
 
-  /** Whether the installer is on: the property, else the environment variable, else yes. Only "false" turns it off. */
+  /** Whether the installer is on: the property, else the environment variable, else no. Only "true" turns it on. */
   public static boolean enabled() {
-    String v = System.getProperty( PROPERTY );
-    if ( v == null || v.isBlank() ) {
-      v = System.getenv( ENVIRONMENT );
-    }
-    return v == null || v.isBlank() || !"false".equalsIgnoreCase( v.trim() );
+    return enabled( System.getProperty( PROPERTY ), System.getenv( ENVIRONMENT ) );
+  }
+
+  static boolean enabled( String property, String environment ) {
+    String v = property == null || property.isBlank() ? environment : property;
+    return v != null && "true".equalsIgnoreCase( v.trim() );
   }
 
   /** What one pass found. */

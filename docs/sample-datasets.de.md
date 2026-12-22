@@ -1,6 +1,6 @@
 # Beispiel-Datasets
 
-Helix liefert einige Beispiel-Datasets mit (CWBA-525) und installiert sie einmal, beim ersten Start eines neuen Servers, damit eine neue Installation etwas zum Ausprobieren hat. Es sind gewöhnliche Datasets: Ein Administrator kann sie ändern, freigeben oder löschen wie jedes andere.
+Helix liefert einige Beispiel-Datasets mit (CWBA-525). Die Demo- und Testversions-Downloads installieren sie einmal, beim ersten Start eines neuen Servers, damit eine neue Installation etwas zum Ausprobieren hat. Ein Produktionsserver installiert keine, solange Sie sie nicht einschalten. Es sind gewöhnliche Datasets: Ein Administrator kann sie ändern, freigeben oder löschen wie jedes andere.
 
 [English](sample-datasets.md)
 
@@ -18,10 +18,10 @@ Helix liefert einige Beispiel-Datasets mit (CWBA-525) und installiert sie einmal
 ## Die Markierung
 Der Installer vermerkt im Repository unter `/etc/datasets/samples-installed.json`, was er installiert hat: die Version des Beispielsatzes und die ID jedes installierten Beispiels mit der Version, die es gebracht hat. Eine ID bleibt dauerhaft vermerkt. Ein gelöschtes Beispiel wird deshalb weder beim nächsten Start noch von einer späteren Helix-Version wieder angelegt. Eine spätere Version mit neuen Beispielen installiert nur die neuen.
 
-## Abschalten
-Starten Sie den Server mit `-Dhelix.samples.install=false` (zum Beispiel in `JAVA_OPTS_EXTRA`) oder setzen Sie die Umgebungsvariable `HELIX_SAMPLES_INSTALL=false`. Nur der Wert `false` schaltet ihn ab. Standardmäßig ist der Installer eingeschaltet. Späteres Abschalten entfernt bereits installierte Beispiele nicht.
+## Ein- und Ausschalten
+Der Installer ist standardmäßig **aus**, also auch im Download für Produktionsserver. Er läuft nur, wenn der Server mit `-Dhelix.samples.install=true` (zum Beispiel in `JAVA_OPTS_EXTRA`) oder mit der Umgebungsvariable `HELIX_SAMPLES_INSTALL=true` startet. Nur der Wert `true` schaltet ihn ein. Die Eigenschaft hat Vorrang vor der Umgebungsvariable: `-Dhelix.samples.install=false` lässt ihn aus, egal was die Variable sagt. Ein Demo- oder Testversions-Download wird mit `true` gebaut, der normale Server-Download nicht.
 
-Für Produktionsserver schalten Sie ihn ab.
+Späteres Abschalten entfernt bereits installierte Beispiele nicht. Wird er für einen Server eingeschaltet, der ihn aus hatte, installiert dieser die Beispiele beim nächsten Start, sofern die Beispielverbindungen vorhanden sind.
 
 ## Zeilensicherheit im Healthcare-Beispiel
 `healthcare-encounters-by-region` hat Zeilenregeln: **Regional Analyst** sieht die Region West; Administrator, Power User, Business Analyst, Report Author und Schedule Power User sehen alle Zeilen. Sobald ein Dataset irgendeine Zeilenregel hat, sieht eine Rolle ohne Regel **keine Zeilen**. Der Beispielbenutzer `viewer` (ohne Rolle) sieht das Dataset deshalb, aber keine Daten. Das ist Absicht: So wird die Regel sichtbar. Die Beispielbenutzer legen Sie unter Administration › Benutzer › **Beispielbenutzer…** an.
