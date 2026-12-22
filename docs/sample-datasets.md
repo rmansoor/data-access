@@ -1,0 +1,30 @@
+# Sample datasets
+
+Helix ships a small set of sample datasets (CWBA-525) and installs them once, at the first start of a new server, so that a new installation has something to explore. They are ordinary datasets: an administrator can change, share or delete them like any other.
+
+[Deutsch](sample-datasets.de.md)
+
+| Dataset | Data | Shows |
+|---|---|---|
+| `healthcare-encounters-by-region` | Healthcare sample database | Row security: the role **Regional Analyst** sees only the region West |
+| `saas-mrr-by-plan` | SaaS sample database (Flowboard) | Monthly recurring revenue, seats and net new MRR by plan and month |
+
+## How they are installed
+- The installer runs in the background after the server has started. It doesn't hold up the start.
+- It installs and publishes the datasets as an **administrator**: the first user, by name, who holds the administrator role. It never uses a fixed user name. That administrator becomes their owner. If no user holds the role yet, it waits and logs a warning, then tries again every 30 seconds.
+- It waits for the sample connections (`Healthcare`, `SaaS`), which the default content makes at the first start. After half an hour without them it stops until the next start.
+- A dataset whose id is already taken is left as it is.
+
+## The marker
+The installer records what it installed in `/etc/datasets/samples-installed.json` in the repository: the version of the sample set, and the id of every sample it has installed with the set version that brought it. An id stays listed for good. A sample you delete is therefore **not** installed again at the next start, nor by a later Helix version. A later version that adds samples installs only the new ones.
+
+## Switching it off
+Start the server with `-Dhelix.samples.install=false` (for example in `JAVA_OPTS_EXTRA`), or set the environment variable `HELIX_SAMPLES_INSTALL=false`. Only the value `false` switches it off. The installer is on by default. Switching it off later doesn't remove samples that are already installed.
+
+For production servers, switch it off.
+
+## Row security in the healthcare sample
+`healthcare-encounters-by-region` has row rules: **Regional Analyst** sees region West; Administrator, Power User, Business Analyst, Report Author and Schedule Power User see all rows. As soon as a dataset has any row rule, a role without one sees **no rows**. The sample user `viewer` (no role) therefore sees the dataset but no data. That is deliberate: it shows the rule. The sample users are made under Administration › Users › **Sample users…**.
+
+## Log messages
+The messages start with `Sample datasets:` or `Installed the sample dataset`. They come from the loggers `org.pentaho.platform.dataaccess.dataset.service.SampleDatasets` and `…SampleDatasetsStarter`. The server's default `log4j2.xml` shows only errors for `org.pentaho`. To see them, add these two loggers at level `INFO`.
