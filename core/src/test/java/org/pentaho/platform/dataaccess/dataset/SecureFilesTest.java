@@ -38,6 +38,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -272,5 +274,16 @@ public class SecureFilesTest {
     IUnifiedRepository repo = repository( acl( false, ADMIN ), acl( false, ADMIN ), new HashMap<>() );
     assertEquals( "{}", SecureFiles.read( repo, "x.json", null ) );
     verify( repo, org.mockito.Mockito.never() ).updateAcl( any( RepositoryFileAcl.class ) );
+  }
+
+  @Test
+  public void deleteRemovesOnlyThatFileAndSaysWhenThereWasNone() {
+    IUnifiedRepository repo = mock( IUnifiedRepository.class );
+    RepositoryFile f = new RepositoryFile.Builder( "vfs-connections.json" ).id( "f1" ).build();
+    when( repo.getFile( SecureFiles.FOLDER + "/vfs-connections.json" ) ).thenReturn( f );
+    assertTrue( SecureFiles.delete( repo, "vfs-connections.json", "Delete it" ) );
+    verify( repo ).deleteFile( "f1", true, "Delete it" );
+    assertFalse( SecureFiles.delete( repo, "absent.json", "Delete it" ) );
+    verify( repo, never() ).deleteFile( eq( SecureFiles.FOLDER ), anyBoolean(), anyString() );
   }
 }

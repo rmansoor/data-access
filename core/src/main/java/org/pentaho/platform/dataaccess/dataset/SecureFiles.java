@@ -109,6 +109,19 @@ public final class SecureFiles {
     }
   }
 
+  /**
+   * Deletes a file of {@value #FOLDER} (permanently, not to the trash); false when there is none. The folder and the
+   * other files stay.
+   */
+  public static boolean delete( IUnifiedRepository repo, String name, String comment ) {
+    RepositoryFile f = repo.getFile( FOLDER + "/" + name );
+    if ( f == null ) {
+      return false;
+    }
+    repo.deleteFile( f.getId(), true, comment );
+    return true;
+  }
+
   /** A secret as stored: encrypted (marked with PDI's prefix); null and blank as they are. */
   public static String seal( String plain ) {
     if ( plain == null || plain.isEmpty() || plain.startsWith( PREFIX ) ) {
