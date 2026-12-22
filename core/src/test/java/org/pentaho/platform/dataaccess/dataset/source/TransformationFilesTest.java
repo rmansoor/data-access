@@ -17,6 +17,7 @@ import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFilePermission;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileSid;
+import org.pentaho.studio.pdi.TransformationFiles;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;

@@ -93,6 +93,36 @@ jobs:
           </settings>
           EOF
 
+      # CWBA-695: studio-common (the transformation policy shared with Studio Reporting) is in no Maven registry; its
+      # releases are GitHub releases. Install the released jar, checked against its published checksum, and a test jar
+      # of the policy's shared fixtures (PolicyFixtures and its .ktr files) from the same tag. studio-common's own build
+      # needs a Pentaho Server's lib folder, so the fixtures are compiled here with javac and Jackson only.
+      - name: Install studio-common (release) and its fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's:.*<studio-common.version>\(.*\)</studio-common.version>.*:\1:p' pom.xml)
+          [ -n "$v" ]
+          mkdir -p .ci/studio-common && cd .ci/studio-common
+          gh release download "v$v" --repo rmansoor/pentaho-studio-common -p "studio-common-$v.jar" -p "studio-common-$v.jar.sha256"
+          sha256sum -c "studio-common-$v.jar.sha256"
+          git clone -q --depth 1 --branch "v$v" https://github.com/rmansoor/pentaho-studio-common.git src
+          j=2.17.2
+          cp=""
+          for a in jackson-databind jackson-core jackson-annotations; do
+            mvn -B -ntp -q dependency:copy -Dartifact="com.fasterxml.jackson.core:$a:$j" -DoutputDirectory=jackson
+            cp="$cp:jackson/$a-$j.jar"
+          done
+          mkdir fixtures
+          javac --release 17 -d fixtures -cp "${cp#:}" src/java/src/test/java/org/pentaho/studio/pdi/fixtures/PolicyFixtures.java
+          out="$PWD/fixtures"
+          (cd src/java/src/test/resources && cp -R --parents org/pentaho/studio/pdi/fixtures "$out/")
+          jar cf "studio-common-$v-tests.jar" -C fixtures .
+          mvn -B -ntp -q install:install-file -Dfile="studio-common-$v.jar" -DgroupId=org.pentaho.studio \
+            -DartifactId=studio-common -Dversion="$v" -Dpackaging=jar -DgeneratePom=true
+          mvn -B -ntp -q install:install-file -Dfile="studio-common-$v-tests.jar" -DgroupId=org.pentaho.studio \
+            -DartifactId=studio-common -Dversion="$v" -Dclassifier=tests -Dpackaging=jar -DgeneratePom=false
+
       - name: Build and test
         env:
           PACKAGES_READ_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}

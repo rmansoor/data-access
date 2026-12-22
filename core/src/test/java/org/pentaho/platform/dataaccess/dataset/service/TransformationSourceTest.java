@@ -31,6 +31,7 @@ import org.pentaho.platform.dataaccess.dataset.source.StagingConfig;
 import org.pentaho.platform.dataaccess.dataset.source.StagingSettings;
 import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.dataaccess.dataset.source.TransformationRunner;
+import org.pentaho.studio.pdi.fixtures.PolicyFixtures;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -90,7 +91,7 @@ public class TransformationSourceTest {
           throw new IOException( "No transformation you can open is at " + path );
         }
         return b;
-      } ).withTransformationPolicy( policy, new org.pentaho.platform.dataaccess.dataset.source.TransformationFiles() {
+      } ).withTransformationPolicy( policy, new org.pentaho.studio.pdi.TransformationFiles() {
         @Override
         public String stamp( String path ) {
           return stamps.get( path );
@@ -275,12 +276,47 @@ public class TransformationSourceTest {
     String code = new String( ktr( "orders.ktr" ), java.nio.charset.StandardCharsets.UTF_8 ).replace( "<type>Dummy</type>",
       "<type>ExecProcess</type>" );
     repo.put( "/public/etl/orders.ktr", code.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) );
-    assertEquals( List.of( "Out (ExecProcess)" ), org.pentaho.platform.dataaccess.dataset.source.TransformationPolicy.codeSteps(
+    assertEquals( List.of( "Out (ExecProcess)" ), org.pentaho.studio.pdi.TransformationPolicy.codeSteps(
       code.getBytes( java.nio.charset.StandardCharsets.UTF_8 ) ) );
     StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
     refused( () -> service.pull( "orders", s.getVersion(), false ), "its steps Out (ExecProcess) run code" );
     admin = false;
     refused( () -> service.setTransformationSettings( policy.get() ), "Only administrators" );
+  }
+
+  /**
+   * CWBA-695: a dataset run reaches the same verdict as Studio Reporting on the policy's shared .ktr fixtures
+   * (studio-common's test jar): the code steps it names, or a file that can't be read (DTDs, external entities,
+   * malformed XML). A file without code steps isn't refused by the policy.
+   */
+  @Test
+  public void runsReachTheSharedVerdictsOnTheSharedFixtures() {
+    StoredDataset s = service.create( fedBy( "/public/etl/orders.ktr" ) );
+    Map<String, PolicyFixtures.Verdict> verdicts = PolicyFixtures.verdicts();
+    assertTrue( verdicts.size() >= 7 );
+    for ( Map.Entry<String, PolicyFixtures.Verdict> e : verdicts.entrySet() ) {
+      // the approved file's place and version, with the fixture's content
+      repo.put( "/public/etl/orders.ktr", PolicyFixtures.ktr( e.getKey() ) );
+      PolicyFixtures.Verdict v = e.getValue();
+      String message;
+      try {
+        service.pull( "orders", s.getVersion(), false );
+        message = null;
+      } catch ( DatasetApiException refused ) {
+        message = refused.getMessage();
+      }
+      if ( v.unreadable ) {
+        assertNotNull( e.getKey(), message );
+        assertTrue( e.getKey() + ": " + message, message.contains( "The transformation couldn't be read" ) );
+      } else if ( v.codeSteps.isEmpty() ) {
+        assertTrue( e.getKey() + ": " + message, message == null
+          || !message.contains( "run code" ) && !message.contains( "couldn't be read" ) );
+      } else {
+        assertNotNull( e.getKey(), message );
+        assertTrue( e.getKey() + ": " + message, message.contains( "its steps " + String.join( ", ", v.codeSteps )
+          + " run code, which administrators haven't allowed" ) );
+      }
+    }
   }
 
   @Test
