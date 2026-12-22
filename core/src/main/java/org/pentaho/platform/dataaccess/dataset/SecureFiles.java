@@ -42,6 +42,7 @@ public final class SecureFiles {
 
   private static final Log LOG = LogFactory.getLog( SecureFiles.class );
   public static final String FOLDER = DatasetPaths.ROOT + "/secure";
+  private static final String DEFAULT_ADMIN_ROLE = "Administrator";
   private static final String PREFIX = KettleTwoWayPasswordEncoder.PASSWORD_ENCRYPTED_PREFIX;
 
   private SecureFiles() {
@@ -59,9 +60,14 @@ public final class SecureFiles {
       RepositoryFile legacy = legacyPath == null ? null : repo.getFile( legacyPath );
       return legacy == null ? null : text( repo, legacy );
     }
+    String role = adminRole();
+    if ( !role.equals( DEFAULT_ADMIN_ROLE ) ) {
+      correctRole( repo, repo.getFile( FOLDER ), role );
+      correctRole( repo, f, role );
+    }
     if ( !trusted( repo, f ) ) {
       LOG.error( FOLDER + "/" + name + " or its folder no longer has administrator-only permissions: its secrets aren't used. "
-        + "Restore its permissions (only the Administrator role, nothing inherited), or restore the file from a backup." );
+        + "Restore its permissions (only the role " + role + ", nothing inherited), or restore the file from a backup." );
       throw new IllegalStateException( "The settings file " + name + " isn't administrator-only any more" );
     }
     return text( repo, f );
@@ -181,15 +187,28 @@ public final class SecureFiles {
     }
   }
 
-  /** The platform's administrator role. */
-  public static String adminRole() {
-    String r = null;
-    try {
-      r = PentahoSystem.get( String.class, "singleTenantAdminRoleName", null );
-    } catch ( RuntimeException e ) {
-      // no such bean: the default
+  /**
+   * Files locked down for the role "Administrator" on a server whose administrator role has another name: the role was
+   * renamed afterwards, or the lookup before CWBA-422 found no name. One that still has exactly those permissions gets
+   * the server's own role, so its content stays usable; any other permissions are left as they are, for
+   * {@link #trusted} to refuse.
+   */
+  private static void correctRole( IUnifiedRepository repo, RepositoryFile f, String role ) {
+    RepositoryFileAcl acl = f == null ? null : repo.getAcl( f.getId() );
+    if ( acl == null || acl.getAces().isEmpty() || !isAdminOnly( acl, DEFAULT_ADMIN_ROLE ) ) {
+      return;
     }
-    return r == null || r.isBlank() ? "Administrator" : r;
+    repo.updateAcl( adminOnly( acl, role ) );
+    LOG.warn( f.getName() + " in " + DatasetPaths.ROOT + " was locked for the role " + DEFAULT_ADMIN_ROLE
+      + "; it is now locked for this server's administrator role, " + role );
+  }
+
+  /**
+   * The platform's administrator role: {@code singleTenantAdminAuthorityName} in repository.spring.properties. The id
+   * must exist: for an unknown one {@link PentahoSystem} answers with any String that is published.
+   */
+  public static String adminRole() {
+    return bean( "singleTenantAdminAuthorityName", DEFAULT_ADMIN_ROLE );
   }
 
   /** The platform's administrator user, who owns what is written as the system. */

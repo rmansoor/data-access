@@ -62,10 +62,10 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * What datasets and scheduled output still call (CWBA-367, CWBA-376, CWBA-377), now answered by the VFS connections
- * service (CWBA-392): the same behaviour through {@code DatasetService}, with the same messages, on the new store.
+ * Datasets and scheduled output on Helix VFS connections (CWBA-367, CWBA-376, CWBA-377), through the platform's VFS
+ * connections service (CWBA-392, CWBA-393): the same behaviour through {@code DatasetService}, with the same messages.
  */
-public class CloudConnectionsAdapterTest {
+public class VfsConnectionsDatasetsAndOutputTest {
 
   @Rule
   public TemporaryFolder folder = new TemporaryFolder();
@@ -201,29 +201,35 @@ public class CloudConnectionsAdapterTest {
       "SCHEDULED_OUTPUT" ) ) );
     user.set( "pat" );
 
-    // the stores' words for a folder that isn't there: the first run creates it, so the dialog can still offer it
-    for ( String missing : List.of( "There is no folder reports/daily.", "There is nothing at reports/daily." ) ) {
+    // a folder that isn't there, whatever the store's words: the first run creates it, so the dialog can still offer it
+    for ( String missing : List.of( "There is no folder reports/daily.", "There is nothing at reports/daily.", "Gone." ) ) {
       memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
-      DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
+      DatasetApiException e = refused( () -> service.output().outputFolders( v.id, "reports/daily", null ) );
       assertEquals( missing, DatasetApiException.Code.NOT_FOUND, e.getCode() );
       assertEquals( "folder", e.getPath() );
       assertTrue( e.getMessage(), e.getMessage().contains( "reports/daily" ) );
     }
 
-    // a bucket or container that isn't there is not found too, but a run can't create it: still a failure
-    for ( String missing : List.of( "The bucket does not exist.", "The container does not exist." ) ) {
-      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing );
-      DatasetApiException e = refused( () -> service.cloud().outputFolders( v.id, "reports/daily", null ) );
+    // a bucket or container that isn't there is not found too, but a run can't create it: still a failure, even when
+    // the store's words are those of a missing folder
+    for ( String missing : List.of( "The bucket does not exist.", "The container does not exist.", "There is no folder reports/daily." ) ) {
+      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( missing,
+        io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
+      DatasetApiException e = refused( () -> service.output().outputFolders( v.id, "reports/daily", null ) );
       assertEquals( missing, DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
       assertEquals( "folder", e.getPath() );
     }
 
+    // a connection deleted since the check isn't a folder to create either
+    assertFalse( org.pentaho.platform.dataaccess.vfs.VfsMissing.isMissingFolder( org.junit.Assert.assertThrows( org.pentaho.platform.api.vfs.VfsConnectionException.class,
+      () -> service.vfsService().outputFolders( "pat", "deleted", "reports" ) ) ) );
+
     // anything else the store reports stays a failure
     memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
-    assertEquals( DatasetApiException.Code.SOURCE_FAILED, refused( () -> service.cloud().outputFolders( v.id, "", null ) ).getCode() );
+    assertEquals( DatasetApiException.Code.SOURCE_FAILED, refused( () -> service.output().outputFolders( v.id, "", null ) ).getCode() );
 
     memory.listFailure = null;
-    assertEquals( List.of(), service.cloud().outputFolders( v.id, "reports/daily", null ) );
+    assertEquals( List.of(), service.output().outputFolders( v.id, "reports/daily", null ) );
   }
 
   @Test
@@ -292,12 +298,15 @@ public class CloudConnectionsAdapterTest {
       assertEquals( List.of(), service.remoteFolders( "Sales bucket", "sales" ) );
       assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().startsWith( "No file in sales" ) );
     }
-    memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist." );
-    for ( Runnable r : List.<Runnable>of( () -> service.remoteFiles( "Sales bucket", "sales", null ),
-      () -> service.remoteFolders( "Sales bucket", "sales" ), () -> service.pull( "sales", version, false ) ) ) {
-      DatasetApiException e = refused( r );
-      assertEquals( DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
-      assertTrue( e.getMessage(), e.getMessage().startsWith( "The folder couldn't be read" ) );
+    // the library marks a missing bucket or container (NotFound.missing() == CONTAINER), whatever its words
+    for ( String words : List.of( "The bucket does not exist.", "There is no folder sales." ) ) {
+      memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( words, io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
+      for ( Runnable r : List.<Runnable>of( () -> service.remoteFiles( "Sales bucket", "sales", null ),
+        () -> service.remoteFolders( "Sales bucket", "sales" ), () -> service.pull( "sales", version, false ) ) ) {
+        DatasetApiException e = refused( r );
+        assertEquals( words, DatasetApiException.Code.SOURCE_FAILED, e.getCode() );
+        assertTrue( e.getMessage(), e.getMessage().startsWith( "The folder couldn't be read" ) );
+      }
     }
   }
 
@@ -346,14 +355,14 @@ public class CloudConnectionsAdapterTest {
 
     // scheduled output, refused by the check before the run or in the schedule dialog
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     assertEquals( "OUTPUT_NOT_ALLOWED", target.check( v.id, "reports", "pat" ) );
     audited( "output-check", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
     assertEquals( "BAD_PATH", target.check( v.id, "../x", "pat" ) );
     audited( "output-check", "pat", "\"Sales bucket\"", "../x", "INVALID_PATH" );
-    assertEquals( "NO_CONNECTION", target.check( "gone", "reports", "pat" ) );
+    assertEquals( "an id that names nothing is answered as one not shared (CWBA-422)", "NOT_SHARED", target.check( "gone", "reports", "pat" ) );
     audited( "output-check", "pat", "-", "reports", "NOT_FOUND" );
-    refused( () -> service.cloud().outputFolders( v.id, "reports", "pat" ) );
+    refused( () -> service.output().outputFolders( v.id, "reports", "pat" ) );
     audited( "output-folders", "pat", "\"Sales bucket\"", "reports", "FORBIDDEN" );
 
     // the connection is deleted: the dataset's next fetch
@@ -380,7 +389,7 @@ public class CloudConnectionsAdapterTest {
     assertEquals( 403, e.getCode().getStatus() );
     assertTrue( e.getMessage(), e.getMessage().contains( "its owner, suzy, may no longer use" ) );
     user.set( "suzy" );
-    assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().contains( "isn't shared with you" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), refused( () -> service.pull( "sales", version, false ) ).getMessage() );
 
     // the same by taking the role from suzy: her next fetch fails with no change to the connection
     user.set( "admin" );
@@ -399,7 +408,7 @@ public class CloudConnectionsAdapterTest {
     DatasetApiException inUse = refused( () -> service.vfsAdmin().delete( v.id, false ) );
     assertEquals( 409, inUse.getCode().getStatus() );
     service.vfsAdmin().delete( v.id, true );
-    assertTrue( refused( () -> service.pull( "sales", again, false ) ).getMessage().contains( "no cloud or file connection named \"Sales bucket\" any more" ) );
+    assertEquals( "deleted: the same answer as not shared", org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), refused( () -> service.pull( "sales", again, false ) ).getMessage() );
   }
 
   @Test
@@ -407,45 +416,45 @@ public class CloudConnectionsAdapterTest {
     roles.put( "pat", List.of( "Business Analyst" ) );
     roles.put( "suzy", List.of( "Power User" ) );
     VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ" ) ) );
-    CloudConnectionsService cloud = service.cloud();
-    assertEquals( "read only", CloudConnectionsService.OutputCheck.OUTPUT_NOT_ALLOWED, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
+    org.pentaho.platform.dataaccess.dataset.output.VfsOutput cloud = service.output();
+    assertEquals( "read only", org.pentaho.platform.api.vfs.VfsOutputCheck.OUTPUT_NOT_ALLOWED, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
     VfsConnectionAdmin.Request allow = new VfsConnectionAdmin.Request();
     allow.shares = List.of( share( "role", "Business Analyst", "READ", "SCHEDULED_OUTPUT" ) );
     service.vfsAdmin().update( v.id, allow );
-    assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
-    assertEquals( CloudConnectionsService.OutputCheck.OK, cloud.checkOutput( v.id, "", "pat" ) );
-    assertEquals( CloudConnectionsService.OutputCheck.NOT_SHARED, cloud.checkOutput( v.id, "reports", "suzy" ) );
-    assertEquals( CloudConnectionsService.OutputCheck.NO_CONNECTION, cloud.checkOutput( "nope", "reports", "pat" ) );
+    assertEquals( org.pentaho.platform.api.vfs.VfsOutputCheck.OK, cloud.checkOutput( v.id, "reports/daily", "pat" ) );
+    assertEquals( org.pentaho.platform.api.vfs.VfsOutputCheck.OK, cloud.checkOutput( v.id, "", "pat" ) );
+    assertEquals( org.pentaho.platform.api.vfs.VfsOutputCheck.NOT_SHARED, cloud.checkOutput( v.id, "reports", "suzy" ) );
+    assertEquals( "the same as not shared (CWBA-422)", org.pentaho.platform.api.vfs.VfsOutputCheck.NOT_SHARED, cloud.checkOutput( "nope", "reports", "pat" ) );
     for ( String bad : List.of( "../up", "/abs", "a\\b", "a/%2e%2e", "${x}" ) ) {
-      assertEquals( bad, CloudConnectionsService.OutputCheck.BAD_PATH, cloud.checkOutput( v.id, bad, "pat" ) );
+      assertEquals( bad, org.pentaho.platform.api.vfs.VfsOutputCheck.BAD_PATH, cloud.checkOutput( v.id, bad, "pat" ) );
     }
 
     // what the schedule dialog lists: for the caller; another owner only for administrators
     user.set( "pat" );
-    assertEquals( List.of( "Reports bucket" ), service.cloud().outputTargets( null ).stream().map( t -> t.name ).collect( Collectors.toList() ) );
-    assertEquals( "forbidden", refused( () -> service.cloud().outputTargets( "suzy" ) ).getCode().name().toLowerCase() );
+    assertEquals( List.of( "Reports bucket" ), service.output().outputTargets( null ).stream().map( t -> t.name ).collect( Collectors.toList() ) );
+    assertEquals( "forbidden", refused( () -> service.output().outputTargets( "suzy" ) ).getCode().name().toLowerCase() );
     user.set( "suzy" );
-    assertTrue( service.cloud().outputTargets( null ).isEmpty() );
-    assertEquals( "id", refused( () -> service.cloud().outputFolders( v.id, "", null ) ).getPath() );
+    assertTrue( service.output().outputTargets( null ).isEmpty() );
+    assertEquals( "id", refused( () -> service.output().outputFolders( v.id, "", null ) ).getPath() );
     user.set( "admin" );
-    assertEquals( 1, service.cloud().outputTargets( "pat" ).size() );
+    assertEquals( 1, service.output().outputTargets( "pat" ).size() );
 
     // a run writes under the root, never replaces unless asked, and is checked again each time
     Path out = Files.createTempFile( "report", ".pdf" );
     Files.writeString( out, "%PDF-1.7 one" );
-    CloudOutput.Written w = service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false );
+    CloudOutput.Written w = service.output().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false );
     assertEquals( "reports/daily/sales.pdf", w.key );
     assertEquals( "%PDF-1.7 one", new String( memory.objects.get( "data/exports/reports/daily/sales.pdf" ), StandardCharsets.UTF_8 ) );
-    assertThrows( CloudOutput.AlreadyExists.class, () -> service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false ) );
+    assertThrows( CloudOutput.AlreadyExists.class, () -> service.output().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, false ) );
     Files.writeString( out, "%PDF-1.7 two" );
-    service.cloud().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, true );
+    service.output().writeOutput( v.id, "reports/daily/sales.pdf", "pat", "Daily sales", out, true );
     assertEquals( "%PDF-1.7 two", new String( memory.objects.get( "data/exports/reports/daily/sales.pdf" ), StandardCharsets.UTF_8 ) );
-    assertThrows( IOException.class, () -> service.cloud().writeOutput( v.id, "../escape.pdf", "pat", "Daily sales", out, true ) );
+    assertThrows( IOException.class, () -> service.output().writeOutput( v.id, "../escape.pdf", "pat", "Daily sales", out, true ) );
     assertFalse( memory.objects.containsKey( "data/escape.pdf" ) );
 
     // through the platform's hook: the stream uploads on close; an existing object is refused up front
     org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
-      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.cloud() );
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
     assertEquals( "OK", target.check( v.id, "reports/daily", "pat" ) );
     assertEquals( "Reports bucket", target.describe( v.id ) );
     try ( java.io.OutputStream o = target.open( v.id, "reports/daily/stream.csv", "pat", "Daily sales", false ) ) {
@@ -457,11 +466,38 @@ public class CloudConnectionsAdapterTest {
     // revoked: the next run fails with the reason and writes nothing
     roles.put( "pat", List.of() );
     IOException revoked = assertThrows( IOException.class, () -> target.open( v.id, "reports/daily/later.pdf", "pat", "Daily sales", true ).close() );
-    assertTrue( revoked.getMessage(), revoked.getMessage().contains( "isn't shared with pat" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forOutput( "pat" ), revoked.getMessage() );
     assertFalse( memory.objects.containsKey( "data/exports/reports/daily/later.pdf" ) );
-    assertEquals( "application/pdf", CloudConnectionsService.contentType( "x.PDF" ) );
-    assertEquals( "application/octet-stream", CloudConnectionsService.contentType( "x" ) );
+    assertEquals( "application/pdf", org.pentaho.platform.dataaccess.dataset.output.VfsOutput.contentType( "x.PDF" ) );
+    assertEquals( "application/octet-stream", org.pentaho.platform.dataaccess.dataset.output.VfsOutput.contentType( "x" ) );
     Files.deleteIfExists( out );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-516: a CSV from a VFS connection previews and loads as an upload does
+
+  @Test
+  public void aCsvWithQuotedLineBreaksFromAVfsConnectionPreviewsAndLoads() throws Exception {
+    StringBuilder csv = new StringBuilder( "Index,Customer ID,Company Name,Address\r\n" );
+    for ( int i = 1; i <= 1000; i++ ) {
+      csv.append( i ).append( ",c" ).append( i ).append( ",\"Firm " ).append( i ).append( ", Ltd\",\"Street " ).append( i )
+        .append( "\nTown\"\r\n" );
+    }
+    drop( "data/exports/demo/enterprise-customers-1000.csv", csv.toString(), "2026-12-18T23:47:00Z" );
+    service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    DatasetDefinition d = json.read( "{\"schemaVersion\":1,\"id\":\"customers\",\"name\":\"Customers\",\"source\":{\"type\":\"FILE\","
+      + "\"file\":{\"format\":\"CSV\",\"headerRow\":true,\"remote\":{\"connection\":\"Sales bucket\",\"folder\":\"demo\","
+      + "\"pattern\":\"enterprise-customers-1000.*\"}}},\"columns\":[{\"name\":\"Index\",\"sourceName\":\"Index\","
+      + "\"type\":\"INTEGER\"}]}" );
+    StoredDataset s = service.create( d );
+    DatasetService.Pulled p = service.pull( "customers", s.getVersion(), false );
+    assertEquals( "enterprise-customers-1000.csv", p.file.getName() );
+
+    org.pentaho.platform.dataaccess.dataset.source.Sample sample = service.sample( "customers", 100, null );
+    assertEquals( 100, sample.getRows().size() );
+    assertEquals( "Street 1\nTown", sample.getRows().get( 0 ).get( 3 ) );
+    assertEquals( 1000L, service.stage( "customers", p.dataset.getVersion() ).getTable().getRows() );
   }
 
   // ------------------------------------------------------------------------------------------------
@@ -524,7 +560,7 @@ public class CloudConnectionsAdapterTest {
     String version = s.getVersion();
     DatasetApiException e = refused( () -> service.pull( "sales", version, false ) );
     assertEquals( 403, e.getCode().getStatus() );
-    assertTrue( e.getMessage(), e.getMessage().contains( "any more" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), e.getMessage() );
   }
 
   @Test
@@ -583,7 +619,7 @@ public class CloudConnectionsAdapterTest {
 
     DatasetApiException mine = refused( () -> service.pull( "sales", version, false ) );
     assertEquals( 403, mine.getCode().getStatus() );
-    assertTrue( mine.getMessage(), mine.getMessage().contains( "isn't shared with you" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), mine.getMessage() );
     user.set( "admin" );
     DatasetApiException theirs = refused( () -> service.pull( "sales", version, false ) );
     assertEquals( 403, theirs.getCode().getStatus() );
@@ -656,7 +692,7 @@ public class CloudConnectionsAdapterTest {
 
     user.set( "suzy" );
     String version = s.getVersion();
-    assertTrue( refused( () -> service.pull( "sales", version, false ) ).getMessage().contains( "any more" ) );
+    assertEquals( org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( "Sales bucket" ), refused( () -> service.pull( "sales", version, false ) ).getMessage() );
     assertEquals( "a fetch keeps the old id", v.id, remoteOf( datasets.load( "sales" ).get() ).getConnectionId() );
 
     // choosing "Sales bucket" again in the editor sends the same name: the save decides again, as the old id is gone
@@ -717,5 +753,362 @@ public class CloudConnectionsAdapterTest {
     assertEquals( "vfs", imported.getConnectionKind() );
     assertEquals( "found here by its name", v.id, imported.getConnectionId() );
     assertFalse( json.write( datasets.load( "sales" ).get().getDefinition() ).contains( "id-on-another-server" ) );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Renaming a connection that datasets keep by id
+
+  private VfsConnectionAdmin.Request renamed( String name ) {
+    VfsConnectionAdmin.Request r = new VfsConnectionAdmin.Request();
+    r.name = name;
+    return r;
+  }
+
+  private StoredDataset dataset( String id, String connection ) {
+    DatasetDefinition d = remote( connection, "sales" );
+    d.setId( id );
+    d.setName( "Sales " + id );
+    return service.create( d );
+  }
+
+  @Test
+  public void renamingAConnectionWhoseDatasetsKeepItsIdIsAllowedAndTheyKeepWorkingAlsoFromASchedule() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    StoredDataset one = dataset( "one", "Sales bucket" );
+    dataset( "two", "Sales bucket" );
+
+    user.set( "admin" );
+    assertEquals( "Sales archive", service.vfsAdmin().update( v.id, renamed( "Sales archive" ) ).name );
+
+    user.set( "suzy" );
+    assertEquals( "sales-2026-12-02.csv", service.pull( "one", one.getVersion(), false ).file.getName() );
+    DatasetRefresh scheduled = service.reload( "two", DatasetRefresh.Trigger.SCHEDULE );
+    assertEquals( scheduled.getError(), DatasetRefresh.State.SUCCEEDED, scheduled.getState() );
+    assertEquals( "the editor shows the name now", "Sales archive", remoteOf( service.get( "two" ) ).getConnection() );
+
+    // they still count as using it, by id, whatever name they show
+    user.set( "admin" );
+    DatasetApiException del = refused( () -> service.vfsAdmin().delete( v.id, false ) );
+    assertEquals( 409, del.getCode().getStatus() );
+    assertEquals( 2, del.getProblems().size() );
+    assertEquals( 2, service.vfsAdmin().usage( "Sales archive" ).size() );
+  }
+
+  @Test
+  public void oneDatasetWithoutTheIdStillStopsTheRenameAndIsNamed() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    dataset( "kept", "Sales bucket" );
+    StoredDataset old = dataset( "older", "Sales bucket" );
+    DatasetDefinition before = old.getDefinition();
+    before.getSource().getFile().getRemote().setConnectionKind( null );
+    before.getSource().getFile().getRemote().setConnectionId( null );
+    before.getSource().getFile().getRemote().setConnection( "SALES BUCKET" );
+    old = datasets.update( before, old.getVersion() );
+
+    user.set( "admin" );
+    DatasetApiException e = refused( () -> service.vfsAdmin().update( v.id, renamed( "Sales archive" ) ) );
+    assertEquals( 409, e.getCode().getStatus() );
+    assertEquals( "only the one without the id", List.of( "datasets.older" ), e.getProblems().stream().map( p -> p.getPath() )
+      .collect( Collectors.toList() ) );
+    assertTrue( e.getMessage(), e.getMessage().contains( "1 dataset reads from Sales bucket by its name" ) );
+    assertTrue( e.getMessage(), e.getMessage().contains( "saved again" ) );
+    assertEquals( "Sales bucket", service.vfsAdmin().get( v.id ).name );
+
+    // once it is saved (which keeps the id), the rename goes through
+    user.set( "suzy" );
+    service.update( "older", json.read( json.write( old.getDefinition() ) ), old.getVersion() );
+    user.set( "admin" );
+    assertEquals( "Sales archive", service.vfsAdmin().update( v.id, renamed( "Sales archive" ) ).name );
+  }
+
+  @Test
+  public void scheduledOutputToARenamedConnectionStillWorks() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ",
+      "SCHEDULED_OUTPUT" ) ) );
+    user.set( "pat" );
+    dataset( "sales", "Reports bucket" );
+    user.set( "admin" );
+    service.vfsAdmin().update( v.id, renamed( "Reports archive" ) );
+
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
+    assertEquals( "OK", target.check( v.id, "reports/daily", "pat" ) );
+    assertEquals( "Reports archive", target.describe( v.id ) );
+    try ( java.io.OutputStream o = target.open( v.id, "reports/daily/after-rename.csv", "pat", "Daily sales", false ) ) {
+      o.write( "a\n1\n".getBytes( StandardCharsets.UTF_8 ) );
+    }
+    assertEquals( "a\n1\n", new String( memory.objects.get( "data/exports/reports/daily/after-rename.csv" ), StandardCharsets.UTF_8 ) );
+  }
+
+  @Test
+  public void twoConnectionsThatSwapNamesNeverServeEachOthersDatasets() throws Exception {
+    VfsConnectionAdmin.AdminView alpha = service.vfsAdmin().create( mem( "Alpha", share( "role", "Business Analyst", "READ" ) ) );
+    VfsConnectionAdmin.Request b = mem( "Beta", share( "role", "Business Analyst", "READ" ) );
+    b.prefix = "other";
+    VfsConnectionAdmin.AdminView beta = service.vfsAdmin().create( b );
+    drop( "data/other/sales/sales-beta.csv", "region,amount\nBeta,1\n", "2026-12-03T06:00:00Z" );
+    user.set( "suzy" );
+    StoredDataset onAlpha = dataset( "on-alpha", "Alpha" );
+    StoredDataset onBeta = dataset( "on-beta", "Beta" );
+
+    // swap: Alpha -> Gamma, Beta -> Alpha, Gamma -> Beta (names are unique ignoring case, so it takes three steps)
+    user.set( "admin" );
+    service.vfsAdmin().update( alpha.id, renamed( "Gamma" ) );
+    service.vfsAdmin().update( beta.id, renamed( "Alpha" ) );
+    service.vfsAdmin().update( alpha.id, renamed( "Beta" ) );
+
+    user.set( "suzy" );
+    assertEquals( "the first connection's file", "sales-2026-12-02.csv", service.pull( "on-alpha", onAlpha.getVersion(), false ).file.getName() );
+    assertEquals( "the second connection's file", "sales-beta.csv", service.pull( "on-beta", onBeta.getVersion(), false ).file.getName() );
+    assertEquals( alpha.id, remoteOf( datasets.load( "on-alpha" ).get() ).getConnectionId() );
+    assertEquals( "shown by the name it has now", "Beta", remoteOf( service.get( "on-alpha" ) ).getConnection() );
+    assertEquals( "Alpha", remoteOf( service.get( "on-beta" ) ).getConnection() );
+
+    // saving what the editor shows keeps each on its own connection
+    StoredDataset shown = service.get( "on-alpha" );
+    StoredDataset saved = service.update( "on-alpha", json.read( json.write( shown.getDefinition() ) ), shown.getVersion() );
+    assertEquals( alpha.id, remoteOf( saved ).getConnectionId() );
+    // and a dataset made now on "Alpha" is on the second connection
+    assertEquals( beta.id, remoteOf( dataset( "new-alpha", "Alpha" ) ).getConnectionId() );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-515: the connection's root, an empty folder
+
+  @Test
+  public void filesAtTheConnectionsRootAreListedPreviewedLoadedAndReloaded() throws Exception {
+    drop( "data/exports/sales-root.csv", "region,amount\nRoot,7\nTop,8\n", "2026-12-04T06:00:00Z" );
+    service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    DatasetDefinition d = remote( "Sales bucket", "" );
+    assertEquals( List.of(), new org.pentaho.platform.dataaccess.dataset.DatasetValidator().validate( d ) );
+    StoredDataset s = service.create( d );
+    assertEquals( "only the root's files, not those of its folders", List.of( "sales-root.csv" ),
+      service.remoteFiles( "Sales bucket", "", "sales-*.csv" ).stream().map( f -> f.name ).collect( java.util.stream.Collectors.toList() ) );
+
+    DatasetService.Pulled p = service.pull( "sales", s.getVersion(), false );
+    assertEquals( "sales-root.csv", p.file.getName() );
+    assertEquals( 2, service.sample( "sales", 10, null ).getRows().size() );
+    service.stage( "sales", p.dataset.getVersion() );
+    DatasetRefresh r = service.reload( "sales", DatasetRefresh.Trigger.SCHEDULE );
+    assertEquals( r.getError(), DatasetRefresh.State.SUCCEEDED, r.getState() );
+    assertEquals( Long.valueOf( 2 ), r.getRows() );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-422: a connection that doesn't exist and one that isn't shared look the same, in every way
+
+  /** Everything a refusal shows a user: status, code, path, problems and words. */
+  private static String shown( DatasetApiException e ) {
+    return e.getCode().getStatus() + "|" + e.getCode() + "|" + e.getPath() + "|" + e.getProblems() + "|" + e.getMessage();
+  }
+
+  @Test
+  public void datasetsAnswerTheSameForAConnectionThatIsGoneAndOneThatIsntShared() throws Exception {
+    VfsConnectionAdmin.AdminView payroll = service.vfsAdmin().create( mem( "Payroll" ) );   // shared with nobody
+    user.set( "suzy" );
+    String listUnshared = shown( refused( () -> service.remoteFiles( "Payroll", "", null ) ) );
+    String foldersUnshared = shown( refused( () -> service.remoteFolders( "Payroll", "" ) ) );
+    user.set( "admin" );
+    audit.clear();
+    service.vfsAdmin().delete( payroll.id, true );
+    user.set( "suzy" );
+    assertEquals( listUnshared, shown( refused( () -> service.remoteFiles( "Payroll", "", null ) ) ) );
+    assertEquals( foldersUnshared, shown( refused( () -> service.remoteFolders( "Payroll", "" ) ) ) );
+    assertTrue( listUnshared, listUnshared.startsWith( "403|FORBIDDEN|source.file.remote.connection|" ) );
+    assertFalse( listUnshared, listUnshared.contains( "shared with you" ) || listUnshared.contains( "any more" ) );
+
+    // a PDI connection datasets may not use, and a name that is nothing at all: the same answer as well
+    String pdi = shown( refused( () -> service.remoteFiles( "etl", "", null ) ) ).replace( "\"etl\"", "\"X\"" );
+    String nothing = shown( refused( () -> service.remoteFiles( "zzz", "", null ) ) ).replace( "\"zzz\"", "\"X\"" );
+    assertEquals( pdi, nothing );
+    assertEquals( listUnshared.replace( "\"Payroll\"", "\"X\"" ), nothing );
+  }
+
+  @Test
+  public void aDatasetsFetchAnswersTheSameWhenItsConnectionIsGoneOrNoLongerShared() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Sales bucket", share( "role", "Business Analyst", "READ" ) ) );
+    user.set( "suzy" );
+    String version = service.create( remote( "Sales bucket", "sales" ) ).getVersion();
+    user.set( "admin" );
+    VfsConnectionAdmin.Request unshare = new VfsConnectionAdmin.Request();
+    unshare.shares = List.of();
+    service.vfsAdmin().update( v.id, unshare );
+    user.set( "suzy" );
+    audit.clear();
+    String unshared = shown( refused( () -> service.pull( "sales", version, false ) ) );
+    assertTrue( audit.toString(), audit.get( 0 ).endsWith( "result=refused FORBIDDEN" ) );
+    user.set( "admin" );
+    service.vfsAdmin().delete( v.id, true );
+    user.set( "suzy" );
+    audit.clear();
+    assertEquals( unshared, shown( refused( () -> service.pull( "sales", version, false ) ) ) );
+    assertTrue( "the administrators' log keeps the reason: " + audit, audit.get( 0 ).endsWith( "result=refused NOT_FOUND" ) );
+  }
+
+  @Test
+  public void scheduledOutputAnswersTheSameForAnIdThatIsGoneAndOneThatIsntShared() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    VfsConnectionAdmin.AdminView secret = service.vfsAdmin().create( mem( "Board reports" ) );   // shared with nobody
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
+    user.set( "pat" );
+    audit.clear();
+    String[] unshared = { target.check( secret.id, "x", "pat" ), String.valueOf( target.describe( secret.id ) ),
+      shown( refused( () -> service.output().outputFolders( secret.id, "", null ) ) ),
+      service.output().outputMessage( service.output().checkOutput( secret.id, "x", "pat" ), secret.id, "pat" ) };
+    String[] gone = { target.check( "no-such-id", "x", "pat" ), String.valueOf( target.describe( "no-such-id" ) ),
+      shown( refused( () -> service.output().outputFolders( "no-such-id", "", null ) ) ),
+      service.output().outputMessage( service.output().checkOutput( "no-such-id", "x", "pat" ), "no-such-id", "pat" ) };
+    assertEquals( List.of( unshared ), List.of( gone ) );
+    assertEquals( "NOT_SHARED", unshared[ 0 ] );
+    assertEquals( "no name for an id the user may not use: the platform puts it in its messages", "null", unshared[ 1 ] );
+    assertFalse( unshared[ 2 ], unshared[ 2 ].contains( "Board reports" ) );
+    assertTrue( audit.toString(), audit.stream().anyMatch( l -> l.contains( "id=\"no-such-id\"" ) && l.endsWith( "refused NOT_FOUND" ) ) );
+    assertTrue( audit.toString(), audit.stream().anyMatch( l -> l.contains( "name=\"Board reports\"" ) && l.endsWith( "refused FORBIDDEN" ) ) );
+
+    // someone who may use it still gets its name
+    user.set( "admin" );
+    assertEquals( "Board reports", target.describe( secret.id ) );
+  }
+
+  @Test
+  public void theConnectionTestAnswersTheSameToNonAdministrators() throws Exception {
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Payroll" ) );
+    user.set( "suzy" );
+    String there = shown( refused( () -> service.vfsAdmin().test( v.id, null ) ) );
+    String gone = shown( refused( () -> service.vfsAdmin().test( "no-such-id", null ) ) );
+    assertEquals( there, gone );
+    assertTrue( there, there.startsWith( "403|" ) );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-393: what scheduled output answers, word for word, before and after the adapter goes
+
+  private static final Path TEXTS = Path.of( "src/test/resources/org/pentaho/platform/dataaccess/dataset/service/scheduled-output-texts.txt" );
+
+  /** A call's answer as one line: its value, or the refusal's status, code, path, problems and message. */
+  private String answer( java.util.concurrent.Callable<Object> call ) {
+    try {
+      Object o = call.call();
+      if ( o instanceof CloudOutput.Written ) {
+        return "= written " + ( (CloudOutput.Written) o ).key + " " + ( (CloudOutput.Written) o ).size;
+      }
+      return "= " + ( o instanceof String || o instanceof Boolean || o == null ? String.valueOf( o )
+        : DatasetJson.mapper().writeValueAsString( o ) );
+    } catch ( DatasetApiException e ) {
+      return "! " + shown( e );
+    } catch ( Exception e ) {
+      return "! " + e.getClass().getSimpleName() + "|" + e.getMessage();
+    }
+  }
+
+  @Test
+  public void scheduledOutputAnswersWordForWordAsBefore() throws Exception {
+    roles.put( "pat", List.of( "Business Analyst" ) );
+    roles.put( "olga", List.of( "Report Author" ) );
+    VfsConnectionAdmin.AdminView v = service.vfsAdmin().create( mem( "Reports bucket", share( "role", "Business Analyst", "READ",
+      "SCHEDULED_OUTPUT" ), share( "role", "Report Author", "READ" ) ) );
+    VfsConnectionAdmin.AdminView hidden = service.vfsAdmin().create( mem( "Board reports" ) );   // shared with nobody
+    org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget target =
+      new org.pentaho.platform.dataaccess.dataset.output.CloudOutputTarget( () -> service.output() );
+    Path out = Files.createTempFile( "report", ".pdf" );
+    Files.writeString( out, "%PDF-1.7" );
+    List<String> lines = new java.util.ArrayList<>();
+    java.util.function.BiConsumer<String, String> add = ( what, answer ) -> {
+      lines.add( what + " " + answer );
+      for ( String a : audit ) {
+        lines.add( "    audit " + a );
+      }
+      audit.clear();
+    };
+    audit.clear();
+
+    String[] ids = { v.id, hidden.id, "no-such-id" };
+    String[] users = { "pat", "olga", "suzy", "admin" };
+    for ( String caller : users ) {
+      user.set( caller );
+      add.accept( caller + " targets", answer( () -> service.output().outputTargets( null ) ) );
+      add.accept( caller + " targets of pat", answer( () -> service.output().outputTargets( "pat" ) ) );
+      for ( String id : ids ) {
+        add.accept( caller + " describe " + id, answer( () -> target.describe( id ) ) );
+        for ( String folder : new String[] { "", "reports", "../up", null } ) {
+          add.accept( caller + " folders " + id + " " + folder, answer( () -> service.output().outputFolders( id, folder, null ) ) );
+        }
+        add.accept( caller + " folders of pat " + id, answer( () -> service.output().outputFolders( id, "", "pat" ) ) );
+      }
+    }
+    user.set( "pat" );
+    for ( String runAs : users ) {
+      for ( String id : ids ) {
+        for ( String folder : new String[] { "reports", "../up" } ) {
+          add.accept( "check " + runAs + " " + id + " " + folder, answer( () -> target.check( id, folder, runAs ) ) );
+          add.accept( "message " + runAs + " " + id + " " + folder, answer( () -> service.output().outputMessage(
+            service.output().checkOutput( id, folder, runAs ), id, runAs ) ) );
+        }
+        for ( String key : new String[] { "reports/a.pdf", "../up/a.pdf", "/abs.pdf", "reports/" } ) {
+          add.accept( "exists " + runAs + " " + id + " " + key, answer( () -> service.output().outputExists( id, key, runAs ) ) );
+          add.accept( "write " + runAs + " " + id + " " + key, answer( () -> service.output().writeOutput( id, key, runAs, "Daily", out,
+            false ) ) );
+          add.accept( "open " + runAs + " " + id + " " + key, answer( () -> {
+            target.open( id, key, runAs, "Daily", false ).close();
+            return "closed";
+          } ) );
+        }
+      }
+    }
+    // a folder not there yet, a missing bucket, a store that is down; a failed write
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "Gone." );
+    add.accept( "folders, no folder yet", answer( () -> service.output().outputFolders( v.id, "reports/daily", null ) ) );
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.NotFound( "The bucket does not exist.",
+      io.github.rmansoor.vfs.VfsException.NotFound.Missing.CONTAINER );
+    add.accept( "folders, no bucket", answer( () -> service.output().outputFolders( v.id, "reports/daily", null ) ) );
+    memory.listFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
+    add.accept( "folders, store down", answer( () -> service.output().outputFolders( v.id, "", null ) ) );
+    memory.listFailure = null;
+    memory.writeFailure = new io.github.rmansoor.vfs.VfsException.Unavailable( "The store is down." );
+    add.accept( "write, store down", answer( () -> service.output().writeOutput( v.id, "reports/b.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "open, store down", answer( () -> {
+      target.open( v.id, "reports/c.pdf", "pat", "Daily", true ).close();
+      return "closed";
+    } ) );
+    memory.writeFailure = null;
+    // already there; overwriting
+    add.accept( "write again", answer( () -> service.output().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, false ) ) );
+    add.accept( "open again", answer( () -> target.open( v.id, "reports/a.pdf", "pat", "Daily", false ) ) );
+    add.accept( "overwrite", answer( () -> service.output().writeOutput( v.id, "reports/a.pdf", "pat", "Daily", out, true ) ) );
+    // the share is taken away: the next run
+    roles.put( "pat", List.of() );
+    add.accept( "revoked write", answer( () -> service.output().writeOutput( v.id, "reports/d.pdf", "pat", "Daily", out, true ) ) );
+    add.accept( "revoked open", answer( () -> {
+      target.open( v.id, "reports/d.pdf", "pat", "Daily", true ).close();
+      return "closed";
+    } ) );
+    for ( String n : new String[] { "a.PDF", "b.csv", "c.html", "d.htm", "e.txt", "f.xml", "g.json", "h.xlsx", "i.xls", "j.rtf", "k.zip",
+      "l.png", "m", "n.docx" } ) {
+      Files.writeString( out, n );
+      roles.put( "pat", List.of( "Business Analyst" ) );
+      service.output().writeOutput( v.id, "types/" + n, "pat", "Daily", out, true );
+      lines.add( "content type " + n + " " + memory.contentTypes.get( "data/exports/types/" + n ) );
+      audit.clear();
+    }
+    Files.deleteIfExists( out );
+
+    String got = String.join( "\n", lines ).replace( v.id, "<reports>" ).replace( hidden.id, "<board>" ) + "\n";
+    // condition (b): no audit line carries a connection's settings or secrets, only its id, name, path and the reason
+    for ( String l : lines ) {
+      if ( l.trim().startsWith( "audit" ) ) {
+        for ( String never : List.of( "AKIAEXAMPLE", MemoryProvider.GOOD_SECRET, "us-east-1", "secretKey", "accessKey", "region" ) ) {
+          assertFalse( l, l.contains( never ) );
+        }
+      }
+    }
+    if ( Boolean.getBoolean( "texts.update" ) ) {
+      Files.writeString( TEXTS, got );
+    }
+    assertEquals( Files.readString( TEXTS ), got );
   }
 }

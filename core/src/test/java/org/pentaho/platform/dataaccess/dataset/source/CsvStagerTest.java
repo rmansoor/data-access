@@ -308,6 +308,22 @@ public class CsvStagerTest {
     assertTrue( tables().isEmpty() );
   }
 
+  @Test
+  public void loadsQuotedLineBreaksOfACrlfFileAsOneRowEach() throws Exception {
+    StringBuilder csv = new StringBuilder( CsvSourceAdapterTest.CUSTOMERS_CRLF );
+    for ( int i = 3; i <= 1000; i++ ) { // a thousand customers, as in the report
+      csv.append( i ).append( ",id" ).append( i ).append( ",\"Firm ").append( i ).append( ", Ltd\",\"Line one\nline two\",\"Street\nTown\"," )
+        .append( i ).append( "\r\n" );
+    }
+    StagedTable t = stager().stage( "customers", file( "customers.csv", csv.toString() ) );
+    assertEquals( 1000, t.getRows() );
+    try ( Statement st = db.createStatement();
+          ResultSet rs = st.executeQuery( "SELECT ADDRESS FROM \"" + t.getTable() + "\" WHERE CUSTOMER_ID = 'tGQx'" ) ) {
+      rs.next();
+      assertEquals( "80 Lane\nUnit 4\nPort Kiara", rs.getString( 1 ) );
+    }
+  }
+
   private static DatasetApiException expect( Code code, Runnable call ) {
     try {
       call.run();

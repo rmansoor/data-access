@@ -14,7 +14,6 @@ package org.pentaho.platform.dataaccess.dataset.output;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.platform.api.engine.IPentahoObjectRegistration;
-import org.pentaho.platform.dataaccess.dataset.service.CloudConnectionsService;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 
@@ -45,8 +44,8 @@ public class CloudOutputRegistrar {
     }
     try {
       Class<?> spi = Class.forName( SPI, true, getClass().getClassLoader() );
-      Supplier<CloudConnectionsService> cloud = () -> service.get().cloud();
-      registration = PentahoSystem.registerObject( proxy( spi, new CloudOutputTarget( cloud ) ) );
+      Supplier<VfsOutput> output = () -> service.get().output();
+      registration = PentahoSystem.registerObject( proxy( spi, new CloudOutputTarget( output ) ) );
       LOG.info( "Scheduled output to cloud connections is on (CWBA-377)" );
     } catch ( ReflectiveOperationException | RuntimeException | LinkageError e ) {
       LOG.error( "Scheduled output to cloud connections couldn't be turned on", e );

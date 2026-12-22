@@ -1185,7 +1185,7 @@
           "200": {"description": "Subfolder names", "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}}},
           "400": {"$ref": "#/components/responses/InvalidRequest"},
           "403": {"$ref": "#/components/responses/Forbidden"},
-          "404": {"description": "`not-found`: no such output target (`path` \"id\"), or the folder isn't there yet (`path` \"folder\")", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
+          "404": {"description": "`not-found`: the folder isn't there yet (`path` \"folder\"). A target that doesn't exist answers 403 `forbidden` at `path` \"id\", the same as one that isn't open to the owner (CWBA-422)", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}},
           "422": {"description": "`source-failed`: the bucket or container isn't there, or the store refused or failed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
         }
       }

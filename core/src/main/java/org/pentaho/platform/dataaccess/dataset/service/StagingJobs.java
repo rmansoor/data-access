@@ -201,6 +201,7 @@ public class StagingJobs {
       } catch ( CsvStager.Cancelled e ) {
         job.state = State.CANCELLED;
       } catch ( DatasetApiException e ) {
+        SourceFailures.refused( "load", datasetId, e );
         job.error = new Error( e.getCode().wire(), e.getMessage(), e.getPath() );
         job.state = State.FAILED;
       } catch ( RuntimeException e ) {

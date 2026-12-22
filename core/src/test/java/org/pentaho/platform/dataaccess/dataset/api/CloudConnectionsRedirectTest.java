@@ -12,6 +12,7 @@
 
 package org.pentaho.platform.dataaccess.dataset.api;
 
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HEAD;
@@ -44,14 +45,18 @@ public class CloudConnectionsRedirectTest {
   private static final String NEW = "/data-access/api/v2/settings/vfs-connections";
 
   /** Calls the method that serves {@code verb} on {@code path} the way JAX-RS would: the wildcard method gets what follows the base. */
-  private static Response call( Class<? extends java.lang.annotation.Annotation> verb, String rest, String query ) throws Exception {
+  private final HttpServletResponse servlet = mock( HttpServletResponse.class );
+
+  private Response call( Class<? extends java.lang.annotation.Annotation> verb, String rest, String query ) throws Exception {
     CloudConnectionsRedirect r = new CloudConnectionsRedirect();
     UriInfo uri = mock( UriInfo.class );
     when( uri.getRequestUri() ).thenReturn( URI.create( "https://helix.example.com" + OLD + ( rest.isEmpty() ? "" : "/" + rest )
       + ( query == null ? "" : "?" + query ) ) );
-    java.lang.reflect.Field f = CloudConnectionsRedirect.class.getDeclaredField( "uri" );
-    f.setAccessible( true );
-    f.set( r, uri );
+    for ( Object[] field : new Object[][] { { "uri", uri }, { "servletResponse", servlet } } ) {
+      java.lang.reflect.Field f = CloudConnectionsRedirect.class.getDeclaredField( (String) field[ 0 ] );
+      f.setAccessible( true );
+      f.set( r, field[ 1 ] );
+    }
     for ( Method m : CloudConnectionsRedirect.class.getDeclaredMethods() ) {
       boolean wildcard = m.isAnnotationPresent( Path.class );
       if ( m.isAnnotationPresent( verb ) && wildcard == !rest.isEmpty() ) {
@@ -72,8 +77,9 @@ public class CloudConnectionsRedirectTest {
       Response r = call( (Class<? extends java.lang.annotation.Annotation>) c[ 0 ], (String) c[ 1 ], (String) c[ 2 ] );
       String what = c[ 0 ] + " " + c[ 1 ];
       assertEquals( what, 308, r.getStatus() );
-      assertEquals( what, "https://helix.example.com" + NEW + ( ( (String) c[ 1 ] ).isEmpty() ? "" : "/" + c[ 1 ] )
-        + ( c[ 2 ] == null ? "" : "?" + c[ 2 ] ), r.getLocation().toString() );
+      org.mockito.Mockito.verify( servlet ).setHeader( "Location", NEW + ( ( (String) c[ 1 ] ).isEmpty() ? "" : "/" + c[ 1 ] )
+        + ( c[ 2 ] == null ? "" : "?" + c[ 2 ] ) );
+      org.mockito.Mockito.clearInvocations( servlet );
     }
   }
 
@@ -81,16 +87,27 @@ public class CloudConnectionsRedirectTest {
   public void aRedirectCarriesNothingButTheAddress() throws Exception {
     Response r = call( POST.class, "", null );
     assertNull( r.getEntity() );
-    assertEquals( Set.of( "Location" ), new HashSet<>( r.getHeaders().keySet() ) );
+    assertEquals( Set.of(), new HashSet<>( r.getHeaders().keySet() ) );
+    org.mockito.Mockito.verify( servlet ).setHeader( "Location", NEW );
+    org.mockito.Mockito.verifyNoMoreInteractions( servlet );
   }
 
   @Test
-  public void theTargetKeepsTheHostTheRestOfThePathAndTheQuery() {
-    assertEquals( URI.create( "https://helix.example.com:8443/pentaho/plugin/data-access/api/v2/settings/vfs-connections/a/usage?x=1&y=%20" ),
+  public void theTargetIsRelativeAndKeepsTheRestOfThePathAndTheQuery() {
+    assertEquals( URI.create( "/pentaho/plugin/data-access/api/v2/settings/vfs-connections/a/usage?x=1&y=%20" ),
       CloudConnectionsRedirect.target( URI.create(
         "https://helix.example.com:8443/pentaho/plugin/data-access/api/v2/settings/cloud-connections/a/usage?x=1&y=%20" ) ) );
     assertEquals( URI.create( "/plugin/data-access/api/v2/settings/vfs-connections" ),
       CloudConnectionsRedirect.target( URI.create( "/plugin/data-access/api/v2/settings/cloud-connections" ) ) );
+  }
+
+  @Test
+  public void aPathThatStartsWithTwoSlashesNamesNoOtherHost() {
+    for ( String slashes : new String[] { "//", "///" } ) {
+      URI target = CloudConnectionsRedirect.target( URI.create( "https://helix.example.com" + slashes + "evil.example" + OLD ) );
+      assertEquals( "/evil.example" + NEW, target.toString() );
+      assertNull( target.getRawAuthority() );
+    }
   }
 
   @Test

@@ -869,10 +869,14 @@ public class DatasetService {
     VfsDatasetFiles.requireSafeFolder( folder );
     org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.Allowed a = org.pentaho.platform.dataaccess.dataset.source
       .FileConnectionAccess.find( sources.fileAccess().get(), connection )
-      .orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", pdiConnectionNames().contains( connection )
-        ? "Datasets may not use the file connection \"" + connection + "\": an administrator chooses which ones they may (Settings, file connections)"
-        : "There is no cloud or file connection named \"" + connection + "\" any more; an administrator may have deleted or renamed it",
-        null, null ) );
+      .orElseThrow( () -> {
+        // the same answer as for a VFS connection that isn't shared (CWBA-422): a name nobody may use names nothing
+        LOG.info( "The file connection \"" + org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.forLog( connection ) + "\" was refused for "
+          + currentUser.get() + ": " + ( pdiConnectionNames().contains( connection ) ? "datasets aren't allowed to use this PDI connection"
+          : "there is no such connection" ) );
+        return new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", org.pentaho.platform.dataaccess.vfs.ConnectionRefusal
+          .named( connection ), null, null );
+      } );
     if ( !org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.within( a.getRoot(), folder ) ) {
       throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.folder", "Datasets may read only "
         + ( a.getRoot() == null || a.getRoot().isBlank() ? "folders of" : "folders under " + a.getRoot() + " in" ) + " \"" + connection
@@ -979,7 +983,7 @@ public class DatasetService {
     }
     requireFileAccess( connection, folder );
     try {
-      return sources.remote().list( connection, folder, pattern );
+      return sources.remote().list( connection, folder == null ? "" : folder, pattern );
     } catch ( java.io.IOException | RuntimeException e ) {
       throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "The folder couldn't be read: " + e.getMessage(), null, e );
     }
@@ -1000,7 +1004,7 @@ public class DatasetService {
     }
   }
 
-  private CloudConnectionsService cloud;
+  private org.pentaho.platform.dataaccess.dataset.output.VfsOutput output;
   private VfsDatasetFiles vfsFiles;
   private org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin;
 
@@ -1023,15 +1027,15 @@ public class DatasetService {
     return vfsFiles;
   }
 
-  /**
-   * What scheduled output calls (CWBA-377): an adapter over the VFS connections service (CWBA-392). Datasets no longer
-   * use it (CWBA-393: {@link #vfsFiles()}); it goes when scheduled output calls {@code IVfsConnectionService} itself.
-   */
-  public CloudConnectionsService cloud() {
-    if ( cloud == null ) {
-      cloud = new CloudConnectionsService( currentUser, sources.vfsConnections(), sources.vfsService(), permissions::canAdminister );
+  /** Scheduled output to Helix VFS connections (CWBA-377), through the platform's service (CWBA-393). */
+  public org.pentaho.platform.dataaccess.dataset.output.VfsOutput output() {
+    if ( output == null ) {
+      output = new org.pentaho.platform.dataaccess.dataset.output.VfsOutput( currentUser, sources::vfsService,
+        id -> sources.vfsConnections().byId( id ).map( c -> new org.pentaho.platform.dataaccess.dataset.output.VfsOutput.Place( c.getName(),
+          c.getContainer(), c.getPrefix() ) ), permissions::canAdminister,
+        ( user, id, name, op, path, kind ) -> sources.vfsService().refused( user, id, name, op, path, kind ) );
     }
-    return cloud;
+    return output;
   }
 
   /** The platform's VFS connections service: the object other plugins get from PentahoSystem. */
@@ -1203,9 +1207,9 @@ public class DatasetService {
         }
         List<org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found> found = vfs
           ? vfsFiles().list( r, owner, d.getName() )
-          : sources.remote().list( r.getConnection(), r.getFolder(), r.getPattern() );
+          : sources.remote().list( r.getConnection(), r.getFolder() == null ? "" : r.getFolder(), r.getPattern() );
         if ( found.isEmpty() ) {
-          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "No file in " + r.getFolder() + ( r.getPattern() == null
+          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote", "No file in " + ( r.getFolder() == null || r.getFolder().isEmpty() ? "the connection's root" : r.getFolder() ) + ( r.getPattern() == null
             ? "" : " matches " + r.getPattern() ), null, null );
         }
         org.pentaho.platform.dataaccess.dataset.source.RemoteFiles.Found newest = found.get( 0 );
@@ -1221,7 +1225,7 @@ public class DatasetService {
             + files.getMaxBytes() / ( 1024 * 1024 ) + " MB, the most this server accepts", null, null );
         }
         try ( java.io.InputStream in = vfs ? vfsFiles().open( r, newest.name, owner, d.getName() )
-          : sources.remote().open( r.getConnection(), r.getFolder(), newest.name ) ) {
+          : sources.remote().open( r.getConnection(), r.getFolder() == null ? "" : r.getFolder(), newest.name ) ) {
           stored = files.store( id, name, in );
         }
       } else {
@@ -2520,6 +2524,7 @@ public class DatasetService {
         pulled = pull( id, current.getVersion(), f.getRemote().isOnlyNew() );
       } catch ( RuntimeException e ) {
         // A source that couldn't be fetched (a transformation that failed) is a failed refresh: the dataset warns of it.
+        SourceFailures.failed( "reload", id, e );
         DatasetRefresh failed = new DatasetRefresh();
         failed.setId( java.util.UUID.randomUUID().toString() );
         failed.setMode( DatasetRefresh.Mode.LOAD );

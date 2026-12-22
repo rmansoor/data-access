@@ -223,7 +223,7 @@ public interface RemoteFiles {
 
     @Override
     public InputStream open( String connection, String folder, String name ) throws IOException {
-      return resolve( connection, folder + "/" + name ).getContent().getInputStream();
+      return resolve( connection, folder == null || folder.isEmpty() ? name : folder + "/" + name ).getContent().getInputStream();
     }
 
     @Override
@@ -246,7 +246,7 @@ public interface RemoteFiles {
       if ( connection.contains( "/" ) || connection.contains( ":" ) ) {
         throw new IOException( "\"" + connection + "\" isn't a connection name" );
       }
-      String clean = path.replace( '\\', '/' ).replaceAll( "^/+", "" );
+      String clean = path == null ? "" : path.replace( '\\', '/' ).replaceAll( "^/+", "" );
       if ( RemoteFiles.climbs( clean ) ) {
         throw new IOException( "\"" + path + "\" leaves the connection's folders" );
       }

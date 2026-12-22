@@ -46,8 +46,8 @@ import java.util.stream.Collectors;
  * name is what people see. A connection renamed since is still found, and another connection that took the name is not
  * used in its place. Sources saved before CWBA-393 have no id and are found by name.
  *
- * <p><b>What a user learns.</b> The messages are the ones datasets always gave: "isn't shared with you", or "no
- * connection named … any more". That tells a user whether a name exists; giving one answer for both is CWBA-422.
+ * <p><b>What a user learns.</b> Nothing about connections they may not use: one that doesn't exist and one that isn't
+ * shared with them get the same answer (CWBA-422). The real reason is logged for administrators.
  */
 public class VfsDatasetFiles {
 
@@ -117,15 +117,12 @@ public class VfsDatasetFiles {
     if ( found.isPresent() ) {
       return found.get();
     }
-    // The answers datasets always gave (CWBA-367). Telling "deleted" from "not shared" lets a user learn that a name
-    // exists; one answer for both is CWBA-422.
-    boolean there = exists.test( r );
+    // One answer whether it doesn't exist or isn't shared (CWBA-422). The audit line keeps the real reason for
+    // administrators: FORBIDDEN when it exists, NOT_FOUND when it doesn't.
     refusals.refused( caller, r.getConnectionId(), r.getConnection(), op, r.getFolder(),
-      there ? VfsConnectionException.Kind.FORBIDDEN : VfsConnectionException.Kind.NOT_FOUND );
-    throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection", there
-      ? "The VFS connection \"" + r.getConnection() + "\" isn't shared with you; an administrator shares it (Administration › VFS connections)"
-      : "There is no cloud or file connection named \"" + r.getConnection() + "\" any more; an administrator may have deleted or renamed it",
-      null, null );
+      exists.test( r ) ? VfsConnectionException.Kind.FORBIDDEN : VfsConnectionException.Kind.NOT_FOUND );
+    throw new DatasetApiException( Code.FORBIDDEN, "source.file.remote.connection",
+      org.pentaho.platform.dataaccess.vfs.ConnectionRefusal.named( r.getConnection() ), null, null );
   }
 
   /** The owner may still read it: else the dataset stops, with a reason an administrator can act on. */
@@ -168,7 +165,7 @@ public class VfsDatasetFiles {
     try {
       return svc().list( who, c.id(), folder, null, 0, token );
     } catch ( VfsConnectionException e ) {
-      if ( CloudConnectionsService.isMissingFolder( e ) ) {
+      if ( org.pentaho.platform.dataaccess.vfs.VfsMissing.isMissingFolder( e ) ) {
         return new VfsListing( List.of(), null );
       }
       throw e;
