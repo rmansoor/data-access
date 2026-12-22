@@ -21,6 +21,34 @@
   </properties>
 
   <dependencies>
+    <!-- CWBA-695: the transformation policy (code steps, folder check, who may write a file, administrator-only
+         checks) that Studio Reporting also uses. Shipped in the plugin's lib by the assembly; its own dependencies
+         (the platform API, Jackson) come from the server. -->
+    <dependency>
+      <groupId>org.pentaho.studio</groupId>
+      <artifactId>studio-common</artifactId>
+      <version>${studio-common.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- the policy's shared .ktr fixtures and their verdicts, also checked by Studio Reporting -->
+    <dependency>
+      <groupId>org.pentaho.studio</groupId>
+      <artifactId>studio-common</artifactId>
+      <version>${studio-common.version}</version>
+      <classifier>tests</classifier>
+      <scope>test</scope>
+      <exclusions>
+        <exclusion>
+          <groupId>*</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <!-- Excel workbooks (.xlsx) as dataset files; the server ships POI, so it is provided. -->
     <dependency>
       <groupId>org.apache.poi</groupId>
