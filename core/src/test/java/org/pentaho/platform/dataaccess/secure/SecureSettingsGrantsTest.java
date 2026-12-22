@@ -33,6 +33,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 /** The grants of CWBA-573: who gets a handle, which file it reaches, and which values it can open. */
 public class SecureSettingsGrantsTest {
@@ -95,8 +96,38 @@ public class SecureSettingsGrantsTest {
     }
     assertEquals( 0, migrations.get() );
     assertEquals( "helix-cloud-storage", handle().pluginId() );
-    handle();
-    assertEquals( "the former file is moved over once, before the first handle", 1, migrations.get() );
+    assertEquals( "handing out a handle reads nothing", 0, migrations.get() );
+  }
+
+  @Test
+  public void theFormerFileIsMovedOverOnceBeforeTheFirstUse() throws Exception {
+    ISecureSettings h = handle();
+    h.read();
+    handle().read();
+    h.open( "c1", "secretKey" );
+    assertEquals( "the former file is moved over once, before the first use", 1, migrations.get() );
+  }
+
+  /** CWBA-573: on a fresh server the repository refuses the system while plugins load; that may not cost the plugin its handle. */
+  @Test
+  public void aHandleIsGivenOutWhileTheUpgradeCantRunYetAndItsUseTriesAgain() throws Exception {
+    AtomicInteger tries = new AtomicInteger();
+    SecureSettingsGrants starting = new SecureSettingsGrants( files, secrets, () -> {
+      if ( tries.incrementAndGet() == 1 ) {
+        throw new IllegalStateException( "refused: the server is starting" );
+      }
+    } );
+    ISecureSettings h = starting.forPlugin( SecureSettingsGrants.CLOUD_STORAGE ).orElseThrow();
+    assertEquals( 0, tries.get() );
+    try {
+      h.read();
+      fail( "a use before the upgrade has run fails" );
+    } catch ( IllegalStateException expected ) {
+      assertEquals( 1, tries.get() );
+    }
+    assertEquals( Optional.empty(), h.read() );
+    h.read();
+    assertEquals( 2, tries.get() );
   }
 
   @Test
