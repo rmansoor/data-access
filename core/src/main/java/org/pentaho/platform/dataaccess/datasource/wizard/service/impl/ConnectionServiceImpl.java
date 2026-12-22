@@ -13,6 +13,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import java.lang.reflect.Constructor;
 import java.util.List;
 import java.util.Properties;
@@ -233,11 +234,34 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
     return ConnectionServiceHelper.getConnectionPassword( name, password );
   }
 
+  /**
+   * The password {@code connection} is saved or tried with: the one sent, or, when none was typed, the saved one, but
+   * only while the connection goes to the same place as the same user ({@link SavedPasswords}).
+   */
+  protected String passwordFor( IDatabaseConnection connection ) throws ConnectionServiceException {
+    String password = getConnectionPassword( connection.getName(), connection.getPassword() );
+    if ( java.util.Objects.equals( password, connection.getPassword() ) ) {
+      return password; // typed, or none saved
+    }
+    IDatabaseConnection saved;
+    try {
+      saved = datasourceMgmtSvc.getDatasourceByName( connection.getName() );
+    } catch ( Exception e ) {
+      throw new ConnectionServiceException( e.getMessage(), e );
+    }
+    try {
+      SavedPasswords.keep( connection, saved );
+    } catch ( SavedPasswords.Refused refused ) {
+      throw new ConnectionServiceException( 422, refused.getMessage() );
+    }
+    return password;
+  }
+
   public boolean updateConnection( IDatabaseConnection connection ) throws ConnectionServiceException {
     ensureDataAccessPermission();
+    // outside the try below, so a refusal keeps its status
+    connection.setPassword( passwordFor( connection ) );
     try {
-      connection.setPassword( getConnectionPassword( connection.getName(), connection
-        .getPassword() ) );
       datasourceMgmtSvc.updateDatasourceByName( connection.getName(), connection );
       clearDatasource( connection.getName() );
       return true;
@@ -337,7 +361,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
           } else {
             pentahoConnection = PentahoConnectionFactory.getConnection( IPentahoConnection.SQL_DATASOURCE, driverClass,
             dialect.getURLWithExtraOptions( connection ), connection.getUsername(),
-            getConnectionPassword( connection.getName(), connection.getPassword() ), null, this );
+            passwordFor( connection ), null, this );
           }
         }
       } catch ( DatabaseDialectException e ) {

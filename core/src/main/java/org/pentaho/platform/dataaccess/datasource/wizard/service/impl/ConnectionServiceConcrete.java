@@ -14,6 +14,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -107,7 +108,11 @@ public class ConnectionServiceConcrete {
       // The connection might not be in the database because this may be a new
       // hive connection that doesn't require a password
       if ( savedConn != null ) {
-        conn.setPassword( savedConn.getPassword() );
+        try {
+          conn.setPassword( SavedPasswords.keep( conn, savedConn ) );
+        } catch ( SavedPasswords.Refused refused ) {
+          throw new ConnectionServiceException( 422, refused.getMessage() );
+        }
       }
     }
   }

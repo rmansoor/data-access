@@ -14,6 +14,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -314,7 +315,11 @@ public class JDBCDatasourceResource {
         IDatabaseConnection old = service.getConnectionByName( connectionName );
 
         if ( StringUtils.isBlank( connection.getPassword() ) ) {
-          connection.setPassword( old.getPassword() );
+          try {
+            connection.setPassword( SavedPasswords.keep( connection, old ) );
+          } catch ( SavedPasswords.Refused refused ) {
+            return Response.status( 422 ).entity( refused.getMessage() ).type( "text/plain" ).build();
+          }
         }
         connection.setId( old.getId() );
 
