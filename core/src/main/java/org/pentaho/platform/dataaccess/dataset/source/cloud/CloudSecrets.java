@@ -11,6 +11,9 @@
  ******************************************************************************/
 package org.pentaho.platform.dataaccess.dataset.source.cloud;
 
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
@@ -19,6 +22,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
@@ -38,6 +42,14 @@ import java.util.function.Supplier;
  *
  * <p>The key is made on first use, readable only by the server's account where the file system allows. Losing it means
  * re-entering the secrets: the stored values can't be read without it.
+ *
+ * <p><b>Where the key is (CWBA-755).</b> In {@code system/helix-data/secrets.key}, outside the data-access plugin's folder,
+ * which an upgrade may replace. Servers from before kept it in {@code system/data-access/secrets.key}: that key is read when
+ * there is none in the new place, and copied there (owner-only, never replacing a file, never deleting the old one), at
+ * start by {@code SecretKeyMove} and again on first use. A new key is made only when neither place has one, so stored
+ * secrets are never orphaned. When both places hold keys that differ, nothing is sealed or opened: the log names both
+ * files, and an administrator keeps the one whose saved connections open (try each in the new place, then remove the
+ * other).
  */
 public final class CloudSecrets {
 
@@ -49,12 +61,23 @@ public final class CloudSecrets {
   private static final int IV_BYTES = 12;
   private static final int TAG_BITS = 128;
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final Log LOG = LogFactory.getLog( CloudSecrets.class );
 
   private final Supplier<Path> keyFile;
+  private final Supplier<Path> oldKeyFile;
   private volatile SecretKey key;
 
   public CloudSecrets( Supplier<Path> keyFile ) {
+    this( keyFile, () -> null );
+  }
+
+  /**
+   * @param keyFile where the key is kept, and made when there is none
+   * @param oldKeyFile where it was kept before (CWBA-755), or a supplier of null: read and copied, never written or deleted
+   */
+  public CloudSecrets( Supplier<Path> keyFile, Supplier<Path> oldKeyFile ) {
     this.keyFile = keyFile;
+    this.oldKeyFile = oldKeyFile;
   }
 
   /** Thrown when a value can't be decrypted: no key, another server's key, or a value that was changed. */
@@ -126,16 +149,18 @@ public final class CloudSecrets {
         return key;
       }
       Path file = keyFile.get();
+      Path old = other( file, oldKeyFile.get() );
       try {
-        if ( !Files.exists( file ) ) {
+        byte[] raw = settle( file, old );
+        if ( raw == null ) {
           if ( !create ) {
             throw new Unreadable( "This server has no key for stored secrets (" + file.getFileName() + "); enter them again", null );
           }
           create( file );
-        }
-        byte[] raw = Base64.getDecoder().decode( Files.readString( file, StandardCharsets.US_ASCII ).trim() );
-        if ( raw.length != KEY_BYTES ) {
-          throw new Unreadable( "The key for stored secrets (" + file.getFileName() + ") isn't a 256-bit key", null );
+          raw = settle( file, old );
+          if ( raw == null ) {
+            throw new Unreadable( "The key for stored secrets couldn't be made", null );
+          }
         }
         key = new SecretKeySpec( raw, "AES" );
         return key;
@@ -143,6 +168,111 @@ public final class CloudSecrets {
         throw new Unreadable( "The key for stored secrets couldn't be read", e );
       }
     }
+  }
+
+  /** {@code old}, unless it is null or the same file as {@code file}. */
+  private static Path other( Path file, Path old ) {
+    if ( old == null || old.toAbsolutePath().normalize().equals( file.toAbsolutePath().normalize() ) ) {
+      return null;
+    }
+    return old;
+  }
+
+  /**
+   * The key to use, copying the old one to the new place when only the old place has one; null when neither has one.
+   *
+   * @throws Unreadable when both places hold keys that differ, or a key isn't a 256-bit key
+   */
+  private static byte[] settle( Path file, Path old ) throws IOException {
+    boolean here = Files.exists( file, LinkOption.NOFOLLOW_LINKS );
+    boolean there = old != null && Files.isRegularFile( old, LinkOption.NOFOLLOW_LINKS );
+    if ( here && there ) {
+      byte[] mine = read( file );
+      if ( !Arrays.equals( mine, read( old ) ) ) {
+        // Paths only: never the keys, nor anything derived from them.
+        LOG.error( "Stored secrets are locked: the key for them is in two places and the two keys differ: " + file + " and "
+          + old + ". The right key is the one with which the saved connections open. Keep that one as " + file
+          + ", remove " + old + ", and the secrets open again." );
+        throw new Unreadable( "The server has two different keys for stored secrets; an administrator must keep one (see the server log)", null );
+      }
+      return mine;
+    }
+    if ( here ) {
+      return read( file );
+    }
+    if ( there ) {
+      byte[] raw = read( old );
+      if ( copy( old, file ) ) {
+        return settle( file, old ); // what is in the new place now, mine or one made at the same moment
+      }
+      return raw;
+    }
+    return null;
+  }
+
+  /**
+   * Copies the key from where servers before CWBA-755 kept it, when there is none in the new place; never replaces a file
+   * and never deletes the old one. Used at start, so a key that isn't used between two upgrades isn't lost.
+   *
+   * @return whether the key was copied
+   */
+  public static boolean copyOldKey( Path old, Path file ) {
+    old = other( file, old );
+    if ( old == null || !Files.isRegularFile( old, LinkOption.NOFOLLOW_LINKS ) || Files.exists( file, LinkOption.NOFOLLOW_LINKS ) ) {
+      if ( old != null && Files.isRegularFile( old, LinkOption.NOFOLLOW_LINKS ) && Files.isRegularFile( file, LinkOption.NOFOLLOW_LINKS ) ) {
+        try {
+          settle( file, old ); // logs when they differ
+        } catch ( IOException | RuntimeException e ) {
+          LOG.debug( "The keys for stored secrets couldn't be compared", e );
+        }
+      }
+      return false;
+    }
+    try {
+      read( old );
+      return copy( old, file );
+    } catch ( IOException | RuntimeException e ) {
+      LOG.warn( "The key for stored secrets in " + old + " couldn't be copied to " + file + "; it is still read from there", e );
+      return false;
+    }
+  }
+
+  /** Copies the key, owner-only, through a temporary file; false when it couldn't (logged) or another copy got there first. */
+  private static boolean copy( Path old, Path file ) {
+    Path tmp = null;
+    try {
+      Path folder = file.toAbsolutePath().getParent();
+      Files.createDirectories( folder );
+      tmp = Files.createTempFile( folder, ".key", ".tmp" );
+      ownerOnly( tmp );
+      Files.write( tmp, Files.readAllBytes( old ), StandardOpenOption.TRUNCATE_EXISTING );
+      Files.move( tmp, file );
+      tmp = null;
+      LOG.info( "The key for stored secrets was copied from " + old + " to " + file + "; the old file is kept" );
+      return true;
+    } catch ( FileAlreadyExistsException made ) {
+      return true; // settle() then compares what is there
+    } catch ( IOException e ) {
+      LOG.warn( "The key for stored secrets couldn't be copied from " + old + " to " + file + "; it is read from " + old
+        + " until it can be", e );
+      return false;
+    } finally {
+      if ( tmp != null ) {
+        try {
+          Files.deleteIfExists( tmp );
+        } catch ( IOException e ) {
+          LOG.debug( "A partial key copy was left: " + tmp, e );
+        }
+      }
+    }
+  }
+
+  private static byte[] read( Path file ) throws IOException {
+    byte[] raw = Base64.getDecoder().decode( Files.readString( file, StandardCharsets.US_ASCII ).trim() );
+    if ( raw.length != KEY_BYTES ) {
+      throw new Unreadable( "The key for stored secrets (" + file.getFileName() + ") isn't a 256-bit key", null );
+    }
+    return raw;
   }
 
   private static void create( Path file ) throws IOException {

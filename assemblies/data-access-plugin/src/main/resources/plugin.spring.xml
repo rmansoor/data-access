@@ -78,6 +78,10 @@
        -Dhelix.samples.install=true (or HELIX_SAMPLES_INSTALL=true), which the demo and trial downloads set. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.service.SampleDatasetsStarter" lazy-init="false" init-method="start"
         destroy-method="stop"/>
+  <!-- CWBA-755: copies the key for stored secrets from system/data-access/secrets.key (inside this plugin's folder) to
+       system/helix-data/secrets.key when there is none there; never deletes or replaces a key. -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.source.SecretKeyMove" lazy-init="false" init-method="start"/>
+
   <!-- CWBA-413: an upgraded server keeps loading uploaded files beside the datasets loaded before, until they are moved,
        and the log says when uploaded data is in one of the server's own databases. lazy-init="false": nothing asks for it. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.service.StagingPin" lazy-init="false" init-method="start"

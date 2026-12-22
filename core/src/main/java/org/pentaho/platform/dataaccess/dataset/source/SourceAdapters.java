@@ -97,7 +97,8 @@ public final class SourceAdapters {
     adapters.nativeStore = new org.pentaho.platform.dataaccess.connector.NativeConnectionStore.InRepository();
     adapters.nativeConnectors = org.pentaho.platform.dataaccess.connector.NativeConnectors.platform();
     adapters.mayManageConnections = SourceAdapters::platformMayManageConnections;
-    adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile );
+    adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile,
+      SourceAdapters::oldSecretKeyFile );
     adapters.rolesOf = SourceAdapters::platformRolesOf;
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
@@ -106,12 +107,26 @@ public final class SourceAdapters {
 
   /**
    * Where the key for cloud connections' secrets is kept (CWBA-367): {@code pentaho.datasets.secretKeyFile} if set, else
-   * {@code system/data-access/secrets.key} in the solution folder, which is on the server's disk, not in the repository.
+   * {@code system/helix-data/secrets.key} in the solution folder, which is on the server's disk, not in the repository,
+   * and outside the plugin's own folder, which an upgrade may replace (CWBA-755).
    */
-  private static java.nio.file.Path secretKeyFile() {
+  static java.nio.file.Path secretKeyFile() {
     String set = System.getProperty( org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets.KEY_FILE_PROPERTY );
     if ( set != null && !set.isBlank() ) {
       return java.nio.file.Paths.get( set.trim() );
+    }
+    return java.nio.file.Paths.get( org.pentaho.platform.engine.core.system.PentahoSystem.getApplicationContext()
+      .getSolutionPath( "system/helix-data/secrets.key" ) );
+  }
+
+  /**
+   * {@code system/data-access/secrets.key}: where the key was kept before CWBA-755; read and copied, never written. None
+   * when {@code pentaho.datasets.secretKeyFile} is set: that file alone is the key.
+   */
+  static java.nio.file.Path oldSecretKeyFile() {
+    String set = System.getProperty( org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets.KEY_FILE_PROPERTY );
+    if ( set != null && !set.isBlank() ) {
+      return null;
     }
     return java.nio.file.Paths.get( org.pentaho.platform.engine.core.system.PentahoSystem.getApplicationContext()
       .getSolutionPath( "system/data-access/secrets.key" ) );
