@@ -1066,6 +1066,31 @@ public class DatasetService {
     return sources.vfsProviders();
   }
 
+  private org.pentaho.platform.dataaccess.connector.NativeConnectionService nativeConnections;
+
+  /** Who is calling. */
+  public String currentUser() {
+    return currentUser.get();
+  }
+
+  /** Native connector connections (CWBA-717): made by data source managers, used by the people they are shared with. */
+  public synchronized org.pentaho.platform.dataaccess.connector.NativeConnectionService nativeConnections() {
+    if ( nativeConnections == null ) {
+      nativeConnections = new org.pentaho.platform.dataaccess.connector.NativeConnectionService( sources.nativeConnectionStore(),
+        sources.cloudSecrets(), sources.nativeConnectors(), sources.mayManageConnections(), currentUser, sources.rolesOf(),
+        nativeAdminRole(), sources.nativeAudit(), java.time.Clock.systemUTC() );
+    }
+    return nativeConnections;
+  }
+
+  private static String nativeAdminRole() {
+    try {
+      return org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole();
+    } catch ( RuntimeException | LinkageError e ) {
+      return null; // no platform (tests): only shares grant access
+    }
+  }
+
   /** Administrators' VFS connections (CWBA-367, renamed by CWBA-392): make, test, share and delete them in the console. */
   public org.pentaho.platform.dataaccess.vfs.VfsConnectionAdmin vfsAdmin() {
     if ( vfsAdmin == null ) {

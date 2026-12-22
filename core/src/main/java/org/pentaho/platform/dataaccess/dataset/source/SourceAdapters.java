@@ -92,6 +92,9 @@ public final class SourceAdapters {
     adapters.transformationFiles = new TransformationFiles.InRepository();
     adapters.fileAccess = new FileConnectionAccess.InRepository();
     adapters.vfsStore = new org.pentaho.platform.dataaccess.vfs.VfsConnectionStore.InRepository();
+    adapters.nativeStore = new org.pentaho.platform.dataaccess.connector.NativeConnectionStore.InRepository();
+    adapters.nativeConnectors = org.pentaho.platform.dataaccess.connector.NativeConnectors.platform();
+    adapters.mayManageConnections = SourceAdapters::platformMayManageConnections;
     adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile );
     adapters.rolesOf = SourceAdapters::platformRolesOf;
     adapters.allRoles = () -> platformList( true );
@@ -383,6 +386,65 @@ public final class SourceAdapters {
     this.vfsAudit = audit;
     this.vfsService = null;
     return this;
+  }
+
+  // ---- CWBA-717: native connector connections ----
+
+  private org.pentaho.platform.dataaccess.connector.NativeConnectionStore nativeStore =
+    new org.pentaho.platform.dataaccess.connector.NativeConnectionStore.InMemory();
+  private org.pentaho.platform.dataaccess.connector.NativeConnectors nativeConnectors =
+    new org.pentaho.platform.dataaccess.connector.NativeConnectors() {
+      @Override
+      public java.util.Optional<Found> find( String connectorId ) {
+        return java.util.Optional.empty();
+      }
+
+      @Override
+      public java.util.List<org.pentaho.helix.plugins.connector.ConnectorDescriptor> all() {
+        return java.util.List.of();
+      }
+    };
+  private java.util.function.BooleanSupplier mayManageConnections = () -> false;
+  private java.util.function.Consumer<String> nativeAudit =
+    org.apache.commons.logging.LogFactory.getLog( "org.pentaho.platform.connectors.audit" )::info;
+
+  /** Native connector connections, their secrets sealed (none unless set; the server's file on a server). */
+  public org.pentaho.platform.dataaccess.connector.NativeConnectionStore nativeConnectionStore() {
+    return nativeStore;
+  }
+
+  /** The native connectors installed on the server (none unless set). */
+  public org.pentaho.platform.dataaccess.connector.NativeConnectors nativeConnectors() {
+    return nativeConnectors;
+  }
+
+  /** Whether the caller may manage connections: Manage Data Sources and Create Content (decided 2026-12-15). */
+  public java.util.function.BooleanSupplier mayManageConnections() {
+    return mayManageConnections;
+  }
+
+  public java.util.function.Consumer<String> nativeAudit() {
+    return nativeAudit;
+  }
+
+  /** For tests: the native connections, connectors, permission and audit lines. */
+  public SourceAdapters withNative( org.pentaho.platform.dataaccess.connector.NativeConnectionStore store,
+                                    org.pentaho.platform.dataaccess.connector.NativeConnectors connectors,
+                                    java.util.function.BooleanSupplier mayManage,
+                                    java.util.function.Consumer<String> audit ) {
+    this.nativeStore = store;
+    this.nativeConnectors = connectors;
+    this.mayManageConnections = mayManage;
+    this.nativeAudit = audit;
+    return this;
+  }
+
+  /**
+   * Who may manage native connector connections: Manage Data Sources and Create Content, the rule for data sources and
+   * datasets (the user's, 2026-12-15). The console shows the form to the same users (bootstrap hasDataAccess and canCreate).
+   */
+  static boolean platformMayManageConnections() {
+    return new org.pentaho.platform.dataaccess.dataset.service.PlatformDatasetPermissions().canManage();
   }
 
   /** Which VFS connections datasets may use, and under which folders (chosen by administrators). */
