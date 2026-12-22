@@ -1,0 +1,73 @@
+/*! ******************************************************************************
+ *
+ * Pentaho
+ *
+ * Copyright (C) 2026 by Hitachi Vantara, LLC : http://www.pentaho.com
+ *
+ * Use of this software is governed by the Business Source License included
+ * in the LICENSE.TXT file.
+ *
+ * Change Date: 2029-07-20
+ ******************************************************************************/
+
+package org.pentaho.platform.dataaccess.vfs;
+
+import org.junit.Test;
+import org.pentaho.platform.dataaccess.vfs.VfsConnectionStore.InRepository.Migration;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+
+/** CWBA-573: the upgrade data-access runs when it starts waits for the repository, runs once, and never fails the start. */
+public class CloudStorageSupportTest {
+
+  @Test
+  public void waitsForTheRepositoryThenUpgradesOnce() {
+    AtomicInteger checks = new AtomicInteger();
+    AtomicInteger runs = new AtomicInteger();
+    List<Long> slept = new ArrayList<>();
+    Migration done = CloudStorageSupport.upgrade( () -> checks.incrementAndGet() > 3, () -> {
+      runs.incrementAndGet();
+      return Migration.MOVED;
+    }, slept::add );
+    assertEquals( Migration.MOVED, done );
+    assertEquals( 1, runs.get() );
+    assertEquals( List.of( CloudStorageSupport.WAIT, CloudStorageSupport.WAIT, CloudStorageSupport.WAIT ), slept );
+  }
+
+  @Test
+  public void aFailedUpgradeIsLoggedAndLeftToTheFirstUse() {
+    assertNull( CloudStorageSupport.upgrade( () -> true, () -> {
+      throw new IllegalStateException( "The VFS connections could not be read" );
+    }, ms -> { } ) );
+  }
+
+  @Test
+  public void givesUpWaitingWithoutUpgrading() {
+    AtomicInteger runs = new AtomicInteger();
+    AtomicInteger sleeps = new AtomicInteger();
+    assertNull( CloudStorageSupport.upgrade( () -> false, () -> {
+      runs.incrementAndGet();
+      return Migration.MOVED;
+    }, ms -> sleeps.incrementAndGet() ) );
+    assertEquals( 0, runs.get() );
+    assertEquals( CloudStorageSupport.GIVE_UP, sleeps.get() );
+  }
+
+  @Test
+  public void endsWhenInterrupted() {
+    AtomicInteger runs = new AtomicInteger();
+    assertNull( CloudStorageSupport.upgrade( () -> false, () -> {
+      runs.incrementAndGet();
+      return Migration.MOVED;
+    }, ms -> {
+      throw new InterruptedException();
+    } ) );
+    assertEquals( 0, runs.get() );
+    Thread.interrupted(); // clear the flag the upgrade set again
+  }
+}

@@ -25,12 +25,12 @@ public final class ConnectionRefusal {
 
   /** A name for a log line: control characters and quotes replaced, so a name can't forge another line. */
   public static String forLog( String name ) {
-    return VfsConnectionServiceImpl.clean( name );
+    return VfsAudit.clean( name );
   }
 
   /** For a connection named by the caller (or by a dataset). */
   public static String named( String name ) {
-    return "There is no connection named \"" + VfsConnectionServiceImpl.clean( name ) + "\" that you may use" + ADMIN;
+    return "There is no connection named \"" + VfsAudit.clean( name ) + "\" that you may use" + ADMIN;
   }
 
   /** For a connection given by its id. */
@@ -40,6 +40,6 @@ public final class ConnectionRefusal {
 
   /** For scheduled output, checked for the schedule's owner. */
   public static String forOutput( String user ) {
-    return "There is no VFS connection with this id that " + VfsConnectionServiceImpl.clean( user ) + " may use" + ADMIN;
+    return "There is no VFS connection with this id that " + VfsAudit.clean( user ) + " may use" + ADMIN;
   }
 }

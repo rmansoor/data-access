@@ -97,8 +97,6 @@ public final class SourceAdapters {
     adapters.mayManageConnections = SourceAdapters::platformMayManageConnections;
     adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile );
     adapters.rolesOf = SourceAdapters::platformRolesOf;
-    adapters.allRoles = () -> platformList( true );
-    adapters.allUsers = () -> platformList( false );
     adapters.schedules = new org.pentaho.platform.dataaccess.dataset.service.DatasetSchedules.InScheduler();
     adapters.wizard = new org.pentaho.platform.dataaccess.dataset.migration.PlatformWizardSources();
     return adapters;
@@ -125,17 +123,6 @@ public final class SourceAdapters {
       return java.util.List.of();
     }
     java.util.List<String> got = roles.getRolesForUser( null, user );
-    return got == null ? java.util.List.of() : got;
-  }
-
-  /** CWBA-376: the platform's roles or users, for choosing whom a cloud connection is shared with. */
-  private static java.util.List<String> platformList( boolean roles ) {
-    org.pentaho.platform.api.engine.IUserRoleListService list =
-      org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.engine.IUserRoleListService.class );
-    if ( list == null ) {
-      return java.util.List.of();
-    }
-    java.util.List<String> got = roles ? list.getAllRoles() : list.getAllUsers();
     return got == null ? java.util.List.of() : got;
   }
 
@@ -293,30 +280,14 @@ public final class SourceAdapters {
     new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( () -> {
       throw new IllegalStateException( "This server can't keep secrets: no key is configured" );
     } );
-  private java.util.function.Supplier<java.util.List<io.github.rmansoor.vfs.VfsProvider>> vfsProviders = SourceAdapters::installedProviders;
-  private org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl vfsService;
+  /** CWBA-573: the platform's VFS connections service, from the helix-cloud-storage plugin; null when there is none. */
+  private java.util.function.Supplier<org.pentaho.platform.api.vfs.IVfsConnectionService> vfsService = SourceAdapters::platformVfsService;
   private java.util.function.Function<String, java.util.List<String>> rolesOf = user -> java.util.List.of();
-  /** CWBA-376: every role and user the platform lists (none unless set). */
-  private java.util.function.Supplier<java.util.List<String>> allRoles = java.util.List::of;
-  private java.util.function.Supplier<java.util.List<String>> allUsers = java.util.List::of;
 
-  public java.util.function.Supplier<java.util.List<String>> allRoles() {
-    return allRoles;
-  }
-
-  public java.util.function.Supplier<java.util.List<String>> allUsers() {
-    return allUsers;
-  }
-
-  /** The platform's roles and users, for sharing cloud connections (tests set their own). */
-  public SourceAdapters withPrincipals( java.util.function.Supplier<java.util.List<String>> roles,
-                                        java.util.function.Supplier<java.util.List<String>> users ) {
-    this.allRoles = roles;
-    this.allUsers = users;
-    return this;
-  }
-
-  /** The VFS connections administrators made in the console (CWBA-367, renamed by CWBA-392), their secrets encrypted. */
+  /**
+   * The VFS connections administrators made (CWBA-367, renamed by CWBA-392), their secrets encrypted: read here to find
+   * a dataset's connection whoever may use it; the helix-cloud-storage plugin changes them (CWBA-573).
+   */
   public org.pentaho.platform.dataaccess.vfs.VfsConnectionStore vfsConnections() {
     return vfsStore;
   }
@@ -326,39 +297,20 @@ public final class SourceAdapters {
     return cloudSecrets;
   }
 
-  /** Every storage provider on this server (S3, Azure, Google Cloud Storage, ...), found once. */
-  public java.util.List<io.github.rmansoor.vfs.VfsProvider> vfsProviders() {
-    return vfsProviders.get();
-  }
-
-  private static volatile java.util.List<io.github.rmansoor.vfs.VfsProvider> installed;
-
   /**
-   * The providers in this plugin's class loader (the vfs-* jars in its lib), found once for the whole server: the
-   * service they belong to is the only one that opens them, so every plugin shares them through it.
+   * The platform's VFS connections service (CWBA-573: the helix-cloud-storage plugin publishes it), as PentahoSystem has
+   * it now: null when that plugin isn't installed or not started, so callers answer "no such connection" then.
    */
-  static java.util.List<io.github.rmansoor.vfs.VfsProvider> installedProviders() {
-    java.util.List<io.github.rmansoor.vfs.VfsProvider> found = installed;
-    if ( found == null ) {
-      synchronized ( SourceAdapters.class ) {
-        found = installed;
-        if ( found == null ) {
-          found = io.github.rmansoor.vfs.VfsProviders.load( SourceAdapters.class.getClassLoader() );
-          installed = found;
-        }
-      }
-    }
-    return found;
+  public org.pentaho.platform.api.vfs.IVfsConnectionService vfsService() {
+    return vfsService.get();
   }
 
-  /** The platform's VFS connections service: the one object every plugin reaches through PentahoSystem. */
-  public synchronized org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl vfsService() {
-    if ( vfsService == null ) {
-      vfsService = new org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl( vfsStore, cloudSecrets, rolesOf,
-        org.pentaho.platform.dataaccess.dataset.SecureFiles.adminRole(),
-        type -> vfsProviders().stream().filter( p -> p.type().equals( type ) ).findFirst(), vfsAudit );
+  static org.pentaho.platform.api.vfs.IVfsConnectionService platformVfsService() {
+    try {
+      return org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.vfs.IVfsConnectionService.class );
+    } catch ( RuntimeException | LinkageError e ) {
+      return null; // no platform (tests, tools)
     }
-    return vfsService;
   }
 
   /** A user's roles, for checking a dataset owner's access; none known unless set. */
@@ -366,26 +318,34 @@ public final class SourceAdapters {
     return rolesOf;
   }
 
-  /** The VFS connections, their encryption, providers and the platform's roles (tests set their own). */
+  /** The VFS connections, their encryption and the platform's roles (tests set their own). */
   public SourceAdapters withVfs( org.pentaho.platform.dataaccess.vfs.VfsConnectionStore store,
                                  org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets secrets,
-                                 java.util.function.Supplier<java.util.List<io.github.rmansoor.vfs.VfsProvider>> providers,
                                  java.util.function.Function<String, java.util.List<String>> rolesOf ) {
     this.vfsStore = store;
     this.cloudSecrets = secrets;
-    this.vfsProviders = providers;
     this.rolesOf = rolesOf;
-    this.vfsService = null;
     return this;
   }
 
-  private java.util.function.Consumer<String> vfsAudit = org.pentaho.platform.dataaccess.vfs.VfsConnectionServiceImpl.AUDIT_LINES;
+  /** The VFS connections service datasets read through (tests give their own; it may answer null: none). */
+  public SourceAdapters withVfsService( java.util.function.Supplier<org.pentaho.platform.api.vfs.IVfsConnectionService> service ) {
+    this.vfsService = service;
+    return this;
+  }
 
-  /** Where the VFS connections' audit lines go, for tests; set before the service is used. */
+  private java.util.function.Consumer<String> vfsAudit = org.pentaho.platform.dataaccess.vfs.VfsAudit.AUDIT_LINES;
+
+  /** Where the audit lines of the uses data-access refuses go, for tests. */
   public SourceAdapters withVfsAudit( java.util.function.Consumer<String> audit ) {
     this.vfsAudit = audit;
-    this.vfsService = null;
     return this;
+  }
+
+  /** Writes the audit line of a use of a VFS connection that data-access refused ({@link org.pentaho.platform.dataaccess.vfs.VfsAudit}). */
+  public void vfsRefused( String user, String id, String name, String op, String path,
+                          org.pentaho.platform.api.vfs.VfsConnectionException.Kind kind ) {
+    org.pentaho.platform.dataaccess.vfs.VfsAudit.refused( vfsStore, vfsAudit, user, id, name, op, path, kind );
   }
 
   // ---- CWBA-717: native connector connections ----

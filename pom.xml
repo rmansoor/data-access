@@ -25,13 +25,7 @@
     <module>assemblies</module>
   </modules>
   <properties>
-    <!-- Cloud connections' SDKs (CWBA-376) -->
-    <aws-sdk.version>2.42.13</aws-sdk.version>
-    <azure-storage-blob.version>12.33.0</azure-storage-blob.version>
-    <azure-core-http-okhttp.version>1.13.4</azure-core-http-okhttp.version>
-    <azure-identity.version>1.18.2</azure-identity.version>
-    <google-cloud-storage.version>2.62.0</google-cloud-storage.version>
-    <!-- CWBA-392: the VFS connections library (rmansoor/vfs): its core and the three cloud providers. -->
+    <!-- CWBA-392: the VFS connections library (rmansoor/vfs): only its core since CWBA-573. -->
     <vfs.version>0.1.0-SNAPSHOT</vfs.version>
     <helix-plugin-core.version>0.1.0-SNAPSHOT</helix-plugin-core.version>
     <!-- CWBA-695: the transformation policy shared with Studio Reporting (org.pentaho.studio.pdi); a release only. -->

@@ -34,6 +34,11 @@ import java.util.function.Supplier;
 /**
  * Where VFS connections (CWBA-392) are kept, their secrets already encrypted. On the server this is
  * {@link InRepository}, which also moves the connections of the former store (CWBA-367) over the first time it is read.
+ *
+ * <p>Since CWBA-573 the connections are managed and used through the helix-cloud-storage plugin, which reads and writes
+ * the same file through the handle data-access grants it. data-access only reads it here: datasets find their
+ * connection by id or by name whoever may use it ({@link #byId}, {@link #named}), to decide a source's kind and for the
+ * audit lines; and it runs the upgrade from the former file when it starts ({@link InRepository#migrate}).
  */
 public interface VfsConnectionStore {
 
@@ -200,23 +205,63 @@ public interface VfsConnectionStore {
           if ( json != null ) {
             return MAPPER.readValue( json, File.class ).connections;
           }
-          List<CloudConnection> old;
-          try {
-            old = former.get();
-          } catch ( CloudConnections.Untrusted e ) {
-            throw new Untrusted( e.getMessage(), e );   // a save now would end the upgrade without them
-          }
-          if ( old.isEmpty() ) {
-            return new ArrayList<>();
-          }
-          List<VfsConnectionRecord> moved = VfsMigration.fromCloud( old, adminRole.get() );
-          write( moved );
-          LOG.info( "Moved " + moved.size() + " cloud connection(s) to VFS connections (" + NAME + "); the former file is kept" );
-          return moved;
+          return moveFormer();
         }
       } catch ( IOException e ) {
         throw new IllegalStateException( "The VFS connections could not be read", e );
       }
+    }
+
+    /** What {@link #migrate} did. */
+    public enum Migration {
+      /** {@code vfs-connections.json} is there already: nothing was read from the former file, nothing written. */
+      ALREADY_THERE,
+      /** There is no former file, or it lists no connection: nothing written. */
+      NOTHING_TO_MOVE,
+      /** The former connections were written to {@code vfs-connections.json}. */
+      MOVED,
+      /** One of the two files is there but isn't administrator-only any more: nothing read from it, nothing written. */
+      UNTRUSTED
+    }
+
+    /**
+     * The one-time upgrade on its own (CWBA-573: run when data-access starts, so the cloud storage plugin finds the
+     * connections in {@value #NAME}; it doesn't read the former file). When {@value #NAME} is missing and the former
+     * file (CWBA-367) lists connections, they are written to it as {@link VfsMigration#fromCloud} makes them: ids kept,
+     * secrets byte for byte. The former file and the key are never changed or deleted. Running it again changes
+     * nothing, since {@value #NAME} is there then.
+     */
+    public Migration migrate() {
+      try {
+        synchronized ( MIGRATING ) {
+          if ( document.read() != null ) {
+            return Migration.ALREADY_THERE;
+          }
+          return moveFormer().isEmpty() ? Migration.NOTHING_TO_MOVE : Migration.MOVED;
+        }
+      } catch ( Untrusted untrusted ) {
+        LOG.error( "The former cloud connections were not moved to " + NAME + ", and nothing was changed: " + untrusted.getMessage() );
+        return Migration.UNTRUSTED;
+      } catch ( IOException e ) {
+        throw new IllegalStateException( "The VFS connections could not be read", e );
+      }
+    }
+
+    /** Called holding {@code MIGRATING}, when the document isn't there: writes the former connections to it, if any. */
+    private List<VfsConnectionRecord> moveFormer() throws IOException {
+      List<CloudConnection> old;
+      try {
+        old = former.get();
+      } catch ( CloudConnections.Untrusted e ) {
+        throw new Untrusted( e.getMessage(), e );   // a save now would end the upgrade without them
+      }
+      if ( old.isEmpty() ) {
+        return new ArrayList<>();
+      }
+      List<VfsConnectionRecord> moved = VfsMigration.fromCloud( old, adminRole.get() );
+      write( moved );
+      LOG.info( "Moved " + moved.size() + " cloud connection(s) to VFS connections (" + NAME + "); the former file is kept" );
+      return moved;
     }
 
     @Override
