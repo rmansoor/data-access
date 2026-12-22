@@ -141,6 +141,19 @@
         },
         "stagingTable": { "type": "string" },
         "keptTable": { "type": "string", "readOnly": true, "description": "A Data Source Wizard table an administrator kept at upgrade; set by the server only" },
+        "movedFrom": {
+          "type": "object",
+          "readOnly": true,
+          "description": "Where the staged table was before an administrator moved it to another database (CWBA-413), kept until the move is undone or finished; set by the server only",
+          "properties": {
+            "connection": { "type": "string" },
+            "table": { "type": "string" },
+            "movedToConnection": { "type": "string" },
+            "movedTo": { "type": "string" },
+            "at": { "type": "string" },
+            "by": { "type": "string" }
+          }
+        },
         "stagedColumns": {
           "type": "array",
           "items": {
