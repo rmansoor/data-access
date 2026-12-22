@@ -1104,13 +1104,31 @@
         "tags": ["Datasets"],
         "operationId": "setAssistantSettings",
         "summary": "Change the modeling assistant's settings",
-        "description": "Administrators only. `apiKey` left out keeps the saved key; an empty one removes it. ON_PREM needs an http(s) `endpoint` serving OpenAI-compatible chat completions.",
+        "description": "Administrators only. `apiKey` left out keeps the saved key; an empty one removes it. OPENAI and GEMINI need a key and a `model`; AZURE_OPENAI needs an https `endpoint`, a `deployment`, an `apiVersion` and a key; ON_PREM (shown as \"Other OpenAI-compatible endpoint\") needs an http(s) `endpoint` serving OpenAI-compatible chat completions. A key left out is kept only when the provider is unchanged.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
         },
         "responses": {
           "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/assistant/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testAssistantSettings",
+        "summary": "Test the modeling assistant's language model",
+        "description": "Administrators only. Makes one small call with the settings as sent (a key left out: the saved one, for the same provider) on a made-up one-column dataset. Nothing is saved. A failure is an answer, not an error: `ok` false with the provider's message, the key removed.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
+        },
+        "responses": {
+          "200": { "description": "The result", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantTest" } } } },
           "400": { "$ref": "#/components/responses/InvalidRequest" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "422": { "$ref": "#/components/responses/ValidationFailed" }
@@ -1978,11 +1996,21 @@
         "required": ["enabled", "provider", "apiKeySet", "sendsData"],
         "properties": {
           "enabled": { "type": "boolean" },
-          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"], "description": "NONE: rules on the server only. CLAUDE: Anthropic's API. ON_PREM: an OpenAI-compatible endpoint the customer runs." },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "ON_PREM"], "description": "NONE: rules on the server only. CLAUDE: Anthropic's API. OPENAI: OpenAI's API. AZURE_OPENAI: an Azure OpenAI deployment. GEMINI: Google's Gemini API. ON_PREM: any other OpenAI-compatible endpoint (Mistral, Groq, OpenRouter, Ollama, vLLM)." },
           "model": { "type": "string" },
           "endpoint": { "type": "string" },
+          "deployment": { "type": "string", "description": "AZURE_OPENAI only." },
+          "apiVersion": { "type": "string", "description": "AZURE_OPENAI only." },
           "apiKeySet": { "type": "boolean" },
-          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (Claude)." }
+          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (Claude, OpenAI, Azure OpenAI, Gemini)." }
+        }
+      },
+      "AssistantTest": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": { "type": "string", "description": "When it failed: the provider's own words, without the key." }
         }
       },
       "AssistantSettingsChange": {
@@ -1990,9 +2018,11 @@
         "required": ["enabled", "provider"],
         "properties": {
           "enabled": { "type": "boolean" },
-          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"] },
-          "model": { "type": "string", "description": "For CLAUDE, default claude-opus-5-5." },
-          "endpoint": { "type": "string", "description": "For ON_PREM, such as http://llm.internal:11434/v1." },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "ON_PREM"] },
+          "model": { "type": "string", "description": "For CLAUDE (default claude-opus-5-5), OPENAI, GEMINI and ON_PREM." },
+          "endpoint": { "type": "string", "description": "For ON_PREM, such as http://llm.internal:11434/v1; for AZURE_OPENAI, https://NAME.openai.azure.com." },
+          "deployment": { "type": "string", "description": "For AZURE_OPENAI: the deployment name." },
+          "apiVersion": { "type": "string", "description": "For AZURE_OPENAI, such as 2024-10-21." },
           "apiKey": { "type": "string", "description": "Left out keeps the saved key; empty removes it." }
         }
       },
@@ -2000,7 +2030,7 @@
         "type": "object",
         "required": ["provider", "sentData", "suggestions", "warnings"],
         "properties": {
-          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "ON_PREM"], "description": "The model that described the dataset; NONE for the rules alone." },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "ON_PREM"], "description": "The model that described the dataset; NONE for the rules alone." },
           "sentData": { "type": "boolean", "description": "Whether anything about the dataset left the server." },
           "explanation": { "type": "string" },
           "suggestions": {
