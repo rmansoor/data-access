@@ -21,14 +21,39 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * Which datasets read from a VFS connection (CWBA-573): published to other plugins as {@link IVfsConnectionUsage}, and
- * what {@link VfsConnectionAdmin} checks before a delete or a rename (CWBA-393, CWBA-489).
+ * Which datasets read from a VFS connection, and the names VFS connections can't take (CWBA-573): published to the
+ * helix-cloud-storage plugin as {@link IVfsConnectionUsage}, which checks them before a delete, a rename or a new name
+ * (CWBA-393, CWBA-489).
  */
 public final class VfsConnectionUsageImpl implements IVfsConnectionUsage {
   private final Supplier<List<StoredDataset>> datasets;
+  private final Supplier<List<String>> pdiConnectionNames;
 
   public VfsConnectionUsageImpl( Supplier<List<StoredDataset>> datasets ) {
+    this( datasets, List::of );
+  }
+
+  /** @param pdiConnectionNames the server's PDI file connections, by name (empty when they can't be listed) */
+  public VfsConnectionUsageImpl( Supplier<List<StoredDataset>> datasets, Supplier<List<String>> pdiConnectionNames ) {
     this.datasets = datasets;
+    this.pdiConnectionNames = pdiConnectionNames;
+  }
+
+  /**
+   * The names of the server's PDI (Kettle) file connections, as they are, case kept: datasets name a connection by name
+   * alone, so a VFS connection with one of these names would stand for two connections. The plugin compares them
+   * ignoring case ("Sales" takes "sales" too).
+   *
+   * <p>Only new names are refused that way. A VFS connection that already has the name of a PDI connection is kept as
+   * it is: nothing in data-access deletes or renames it (the plugin keeps it and warns), and datasets keep finding it by
+   * its id ({@code DatasetService} decides a source's kind by the VFS connections first).
+   *
+   * <p>No {@code @Override}: the method is new in the platform's interface (a default answering none), so this builds on
+   * a platform without it too.
+   */
+  public List<String> reservedNames() {
+    List<String> names = pdiConnectionNames.get();
+    return names == null ? List.of() : names.stream().filter( java.util.Objects::nonNull ).toList();
   }
 
   /**

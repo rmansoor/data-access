@@ -18,25 +18,20 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
-import org.pentaho.platform.api.vfs.VfsAccess;
-import org.pentaho.platform.api.vfs.VfsConnectionException;
-import org.pentaho.platform.api.vfs.VfsOutputCheck;
+import org.pentaho.platform.dataaccess.vfs.VfsConnectionStore.InRepository.Migration;
 import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnection;
 import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudConnections;
-import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -46,7 +41,8 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * CWBA-392: the upgrade from today's store. {@code cwba-367-cloud-connections.json} is the file the cloud connections
+ * CWBA-392: the upgrade from the former store; since CWBA-573 also run on its own when data-access starts
+ * ({@link VfsConnectionStore.InRepository#migrate}), for the cloud storage plugin, which doesn't read the former file. {@code cwba-367-cloud-connections.json} is the file the cloud connections
  * (CWBA-367) write today, made by that code with a key of its own ({@code cwba-367-secrets.key}). The upgrade keeps ids,
  * sharing and secrets, and the connections keep working with the same key.
  */
@@ -63,14 +59,12 @@ public class VfsUpgradeTest {
 
   private final ObjectMapper mapper = new ObjectMapper();
   private final AtomicReference<String> document = new AtomicReference<>();
+  /** The bytes of each write, as written. */
+  private final List<byte[]> written = new java.util.ArrayList<>();
   private final AtomicInteger writes = new AtomicInteger();
-  private final Map<String, List<String>> roles = new HashMap<>();
   private CloudConnections.InMemory former;
   private String formerJson;
   private VfsConnectionStore.InRepository store;
-  private final MemoryProvider s3 = new MemoryProvider( "s3", false );
-  private final MemoryProvider azure = new MemoryProvider( "azure", false );
-  private VfsConnectionServiceImpl service;
 
   private String resource( String name ) throws IOException {
     try ( InputStream in = getClass().getResourceAsStream( name ) ) {
@@ -94,18 +88,10 @@ public class VfsUpgradeTest {
       @Override
       public void write( byte[] json ) {
         writes.incrementAndGet();
+        written.add( json.clone() );
         document.set( new String( json, StandardCharsets.UTF_8 ) );
       }
     }, former, () -> "Administrator" );
-    Path key = folder.getRoot().toPath().resolve( "secrets.key" ); // the key today's server has
-    Files.writeString( key, resource( "cwba-367-secrets.key" ) );
-    roles.put( "admin", List.of( "Administrator" ) );
-    roles.put( "suzy", List.of( "Business Analyst" ) );
-    roles.put( "tiffany", List.of( "Power User" ) );
-    roles.put( "olga", List.of( "Report Author" ) );
-    roles.put( "kim", List.of( "Authenticated" ) );
-    service = new VfsConnectionServiceImpl( store, new CloudSecrets( () -> key ), u -> roles.getOrDefault( u, List.of() ), "Administrator",
-      type -> "s3".equals( type ) ? Optional.of( s3 ) : "azure".equals( type ) ? Optional.of( azure ) : Optional.empty(), line -> { } );
   }
 
   private VfsConnectionRecord migrated( String id ) {
@@ -175,41 +161,6 @@ public class VfsUpgradeTest {
   }
 
   @Test
-  public void theMigratedConnectionsWorkWithTodaysKeyAndTheSecretsReachTheProviderIntact() throws Exception {
-    s3.objects.put( "data/exports/sales/q1.csv", "x".getBytes( StandardCharsets.UTF_8 ) );
-    assertEquals( 1, service.list( "tiffany", SALES_ID, "sales", null, 0, null ).entries().size() ); // tiffany: a user share
-    assertEquals( Map.of( "secretKey", SECRET_KEY, "sessionToken", SESSION_TOKEN ), s3.lastSecrets );
-    assertEquals( "keys", s3.lastConnection.authMethod() );
-    assertEquals( "data", s3.lastConnection.container() );
-    assertEquals( "exports", s3.lastConnection.prefix().toString() );
-    assertEquals( Map.of( "accessKey", "AKIAEXAMPLE", "region", "us-east-1" ), s3.lastConnection.settings() );
-    service.list( "suzy", ARCHIVE_ID, "", null, 0, null );
-    assertEquals( Map.of( "sharedKey", SHARED_KEY ), azure.lastSecrets );
-  }
-
-  @Test
-  public void whoCouldUseAConnectionBeforeCanStillUseIt_andNoOneElse() throws Exception {
-    assertEquals( Set.of( VfsAccess.READ, VfsAccess.SCHEDULED_OUTPUT ), service.accessOf( "suzy", SALES_ID ) );
-    assertEquals( Set.of( VfsAccess.READ, VfsAccess.SCHEDULED_OUTPUT ), service.accessOf( "olga", SALES_ID ) );
-    assertEquals( Set.of( VfsAccess.READ, VfsAccess.SCHEDULED_OUTPUT ), service.accessOf( "tiffany", SALES_ID ) );
-    assertEquals( "administrators read everything and could send output to Sales", Set.of( VfsAccess.READ, VfsAccess.SCHEDULED_OUTPUT ),
-      service.accessOf( "admin", SALES_ID ) );
-    assertEquals( Set.of(), service.accessOf( "kim", SALES_ID ) );
-    assertEquals( Set.of( VfsAccess.READ ), service.accessOf( "suzy", ARCHIVE_ID ) );
-    assertEquals( Set.of( VfsAccess.READ ), service.accessOf( "admin", ARCHIVE_ID ) );
-    assertEquals( "Archive didn't allow output, for anyone", VfsOutputCheck.OUTPUT_NOT_ALLOWED, service.checkOutput( "admin", ARCHIVE_ID, "" ) );
-    assertEquals( VfsOutputCheck.OUTPUT_NOT_ALLOWED, service.checkOutput( "suzy", ARCHIVE_ID, "" ) );
-    assertEquals( VfsOutputCheck.OK, service.checkOutput( "olga", SALES_ID, "reports" ) );
-    assertEquals( VfsOutputCheck.OK, service.checkOutput( "admin", SALES_ID, "reports" ) );
-    try {
-      service.list( "kim", SALES_ID, "", null, 0, null );
-      fail();
-    } catch ( VfsConnectionException e ) {
-      assertEquals( VfsConnectionException.Kind.FORBIDDEN, e.getKind() );
-    }
-  }
-
-  @Test
   public void theUpgradeHappensOnceAndLeavesTheFormerFileAsItWas() throws Exception {
     assertNull( "nothing is written before the first read", document.get() );
     store.get();
@@ -260,5 +211,102 @@ public class VfsUpgradeTest {
     } catch ( IllegalStateException e ) {
       assertFalse( e.getMessage(), e.getMessage().contains( "plain-text-secret" ) );
     }
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-573: the start-up step
+
+  @Test
+  public void theStartUpStepMovesTheConnectionsOnceAndASecondRunChangesNothing() throws Exception {
+    assertEquals( Migration.MOVED, store.migrate() );
+    assertEquals( 1, writes.get() );
+    byte[] first = written.get( 0 ).clone();
+    String formerBefore = mapper.writeValueAsString( former.get() );
+
+    assertEquals( Migration.ALREADY_THERE, store.migrate() );
+    assertEquals( "the second run writes nothing", 1, writes.get() );
+    assertTrue( "the file is the same, byte for byte", Arrays.equals( first, document.get().getBytes( StandardCharsets.UTF_8 ) ) );
+    assertEquals( "the former file is untouched", formerBefore, mapper.writeValueAsString( former.get() ) );
+    assertEquals( mapper.readTree( formerJson ), mapper.readTree( formerBefore ) );
+    // and reading afterwards finds the same connections, without moving them again
+    assertEquals( 2, store.get().size() );
+    assertEquals( 1, writes.get() );
+  }
+
+  @Test
+  public void theStartUpStepWritesWhatTheFirstReadWouldHaveWritten() throws Exception {
+    store.migrate();
+    byte[] byStartUp = written.get( 0 );
+    document.set( null );
+    written.clear();
+    store.get();
+    assertTrue( Arrays.equals( byStartUp, written.get( 0 ) ) );
+    // ids kept, secrets byte for byte
+    List<CloudConnection> old = former.get();
+    assertEquals( old.get( 0 ).getId(), store.get().get( 0 ).getId() );
+    assertEquals( old.get( 0 ).getSecrets(), store.get().get( 0 ).getSecrets() );
+    assertEquals( old.get( 1 ).getSecrets(), store.get().get( 1 ).getSecrets() );
+  }
+
+  @Test
+  public void theStartUpStepLeavesAnExistingFileAlone() {
+    document.set( "{\"version\":1,\"connections\":[]}" );
+    assertEquals( Migration.ALREADY_THERE, store.migrate() );
+    assertEquals( 0, writes.get() );
+    assertEquals( "{\"version\":1,\"connections\":[]}", document.get() );
+  }
+
+  @Test
+  public void theStartUpStepWithoutFormerConnectionsWritesNothing() {
+    former.set( List.of() );
+    assertEquals( Migration.NOTHING_TO_MOVE, store.migrate() );
+    assertEquals( Migration.NOTHING_TO_MOVE, store.migrate() );
+    assertEquals( 0, writes.get() );
+    assertNull( document.get() );
+  }
+
+  @Test
+  public void aFormerFileThatCantBeTrustedIsLeftAsItIsAndNothingIsWritten() {
+    CloudConnections.Store untrusted = new CloudConnections.Store() {
+      @Override
+      public List<CloudConnection> get() {
+        throw new CloudConnections.Untrusted( "The former file isn't administrator-only", null );
+      }
+
+      @Override
+      public void set( List<CloudConnection> connections ) {
+        fail( "the former file is never changed" );
+      }
+    };
+    VfsConnectionStore.InRepository s = new VfsConnectionStore.InRepository( new VfsConnectionStore.Document() {
+      @Override
+      public String read() {
+        return null;
+      }
+
+      @Override
+      public void write( byte[] json ) {
+        fail( "nothing is written" );
+      }
+    }, untrusted, () -> "Administrator" );
+    assertEquals( Migration.UNTRUSTED, s.migrate() );
+    assertEquals( Migration.UNTRUSTED, s.migrate() );
+  }
+
+  @Test
+  public void aNewFileThatCantBeTrustedIsLeftAsItIs() {
+    VfsConnectionStore.InRepository s = new VfsConnectionStore.InRepository( new VfsConnectionStore.Document() {
+      @Override
+      public String read() {
+        throw new VfsConnectionStore.Untrusted( "vfs-connections.json isn't administrator-only", null );
+      }
+
+      @Override
+      public void write( byte[] json ) {
+        fail( "nothing is written" );
+      }
+    }, former, () -> "Administrator" );
+    assertEquals( Migration.UNTRUSTED, s.migrate() );
+    assertEquals( 2, former.get().size() );
   }
 }

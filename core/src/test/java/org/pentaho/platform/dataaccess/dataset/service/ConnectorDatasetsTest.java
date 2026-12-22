@@ -90,7 +90,7 @@ public class ConnectorDatasetsTest {
     Path key = folder.getRoot().toPath().resolve( "secrets.key" );
     SourceAdapters sources = new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, jdbc )
       .withPublisher( new InMemoryModelPublisher() )
-      .withVfs( new VfsConnectionStore.InMemory(), new CloudSecrets( () -> key ), List::of, u -> roles.getOrDefault( u, List.of() ) )
+      .withVfs( new VfsConnectionStore.InMemory(), new CloudSecrets( () -> key ), u -> roles.getOrDefault( u, List.of() ) )
       .withNative( connections, connectors, () -> roles.getOrDefault( user.get(), List.of() ).contains( "Administrator" ), audit::add );
     service = new DatasetService( datasets, new DatasetPermissions() {
       @Override

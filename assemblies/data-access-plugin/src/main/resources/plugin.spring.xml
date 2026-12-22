@@ -51,30 +51,20 @@
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetSettingsResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
-  <!-- VFS connections (CWBA-392; the cloud connections of CWBA-367, renamed) administrators make in the console. -->
-  <bean class="org.pentaho.platform.dataaccess.dataset.api.VfsConnectionsResource">
-    <constructor-arg ref="datasetServiceFactory"/>
-  </bean>
   <!-- Native connector connections (CWBA-717): /connector-connections, for connectors that aren't JDBC. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.api.NativeConnectionsResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
-  <!-- The old address of that API, /settings/cloud-connections, redirects (308) to /settings/vfs-connections. -->
+  <!-- CWBA-573: VFS connections and scheduled cloud output moved to the helix-cloud-storage plugin. Their old addresses
+       answer 308 to the plugin's: /settings/cloud-connections and /settings/vfs-connections to
+       /helix-cloud-storage/api/v1/connections, /cloud-output to /helix-cloud-storage/api/v1/output. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudConnectionsRedirect"/>
-  <!-- The platform's VFS connections service (IVfsConnectionService), for every plugin; it loads the storage providers once.
-       This file is lazy by default, and nothing asks for this bean: it must be eager, or the service is never registered. -->
-  <bean class="org.pentaho.platform.dataaccess.vfs.VfsServiceRegistrar" lazy-init="false" init-method="register" destroy-method="unregister">
-    <constructor-arg ref="datasetServiceFactory"/>
-  </bean>
-  <!-- Scheduled output to cloud connections (CWBA-377): the schedule dialog's targets, and the platform's hook
-       (registered only on a platform that has ICloudOutputTarget). -->
-  <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudOutputResource">
-    <constructor-arg ref="datasetServiceFactory"/>
-  </bean>
-  <!-- lazy-init="false": the context defaults to lazy beans, and nothing asks for this one, so without it register()
-       never runs and cloud output stays off -->
-  <bean class="org.pentaho.platform.dataaccess.dataset.output.CloudOutputRegistrar" lazy-init="false" init-method="register"
-        destroy-method="unregister">
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.VfsConnectionsRedirect"/>
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.CloudOutputRedirect"/>
+  <!-- What the cloud storage plugin needs from data-access: the secure settings handle to its connections file, which
+       datasets use a connection and the names PDI connections take; and, once, the upgrade of the former cloud
+       connections file. This file is lazy by default, and nothing asks for this bean: it must be eager. -->
+  <bean class="org.pentaho.platform.dataaccess.vfs.CloudStorageSupport" lazy-init="false" init-method="register" destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
   <!-- Scheduled report rows to connector tables (CWBA-729): the platform's IConnectorRowTarget, registered only on a
