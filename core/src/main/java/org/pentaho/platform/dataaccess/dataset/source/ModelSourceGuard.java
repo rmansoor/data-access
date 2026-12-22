@@ -13,10 +13,16 @@
 package org.pentaho.platform.dataaccess.dataset.source;
 
 import org.apache.commons.text.StringEscapeUtils;
+import org.pentaho.database.IDatabaseDialect;
+import org.pentaho.database.model.DatabaseAccessType;
+import org.pentaho.database.model.DatabaseConnection;
+import org.pentaho.database.model.IDatabaseType;
+import org.pentaho.database.service.IDatabaseDialectService;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.IPhysicalModel;
 import org.pentaho.metadata.model.SqlDataSource;
 import org.pentaho.metadata.model.SqlPhysicalModel;
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
 
 import java.util.Locale;
 import java.util.function.Function;
@@ -30,8 +36,16 @@ import java.util.function.Function;
  */
 public final class ModelSourceGuard {
   private static volatile InternalDatabases platform;
-  /** Builds a native connection's JDBC URL (Kettle's DatabaseMeta on the server); replaceable in tests. */
-  static volatile Function<SqlDataSource, String> nativeUrl = ModelSourceGuard::kettleUrl;
+  /**
+   * Builds a native connection's JDBC URL: a connector plugin's from its own URL template (CWBA-625), any other from
+   * Kettle's DatabaseMeta on the server; replaceable in tests.
+   */
+  static volatile Function<SqlDataSource, String> nativeUrl = ModelSourceGuard::sourceUrl;
+  /** The platform's dialect for a connection type, by its short name; replaceable in tests. */
+  static volatile Function<String, IDatabaseDialect> dialects = ModelSourceGuard::platformDialect;
+
+  /** Connector plugins' connection types start with this (the platform's ConnectorDialect). */
+  static final String CONNECTOR_TYPE = "CONNECTOR_";
 
   private ModelSourceGuard() {
   }
@@ -187,6 +201,52 @@ public final class ModelSourceGuard {
       }
       if ( why != null ) {
         return why;
+      }
+    }
+    return null;
+  }
+
+  /** The URL the platform opens for the connection: the connector's own for a connector type, else Kettle's. */
+  static String sourceUrl( SqlDataSource ds ) {
+    String type = ds.getDialectType();
+    return type != null && type.startsWith( CONNECTOR_TYPE ) ? connectorUrl( ds ) : kettleUrl( ds );
+  }
+
+  /**
+   * A connector connection's URL, built by the installed connector from its template, as the platform's pools open it
+   * (CWBA-625). Null when the connector isn't installed or the URL can't be built: such a connection can't be checked
+   * and is refused.
+   */
+  static String connectorUrl( SqlDataSource ds ) {
+    IDatabaseDialect dialect = dialects.apply( ds.getDialectType() );
+    if ( !( dialect instanceof IConnectorDialect ) ) {
+      return null;
+    }
+    DatabaseConnection c = new DatabaseConnection();
+    c.setDatabaseType( dialect.getDatabaseType() );
+    c.setAccessType( DatabaseAccessType.NATIVE );
+    c.setHostname( ds.getHostname() );
+    c.setDatabasePort( ds.getPort() );
+    c.setDatabaseName( ds.getDatabaseName() );
+    c.setUsername( ds.getUsername() );
+    if ( ds.getAttributes() != null ) {
+      c.getAttributes().putAll( ds.getAttributes() );
+    }
+    try {
+      return dialect.getURLWithExtraOptions( c );
+    } catch ( Exception e ) {
+      return null;
+    }
+  }
+
+  private static IDatabaseDialect platformDialect( String shortName ) {
+    IDatabaseDialectService service = org.pentaho.platform.engine.core.system.PentahoSystem.get( IDatabaseDialectService.class );
+    if ( service == null || shortName == null ) {
+      return null;
+    }
+    for ( IDatabaseType t : service.getDatabaseTypes() ) {
+      if ( shortName.equals( t.getShortName() ) ) {
+        return service.getDialect( t );
       }
     }
     return null;

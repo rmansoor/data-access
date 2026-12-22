@@ -16,7 +16,9 @@ import io.github.rmansoor.vfs.VfsProvider;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.platform.api.engine.IPentahoObjectRegistration;
+import org.pentaho.platform.api.engine.security.ISecureSettingsProvider;
 import org.pentaho.platform.api.vfs.IVfsConnectionService;
+import org.pentaho.platform.api.vfs.IVfsConnectionUsage;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 
@@ -33,6 +35,8 @@ public class VfsServiceRegistrar {
   private static final Log LOG = LogFactory.getLog( VfsServiceRegistrar.class );
   private final Supplier<DatasetService> service;
   private IPentahoObjectRegistration registration;
+  private IPentahoObjectRegistration secureSettings;
+  private IPentahoObjectRegistration usage;
 
   public VfsServiceRegistrar( Supplier<DatasetService> service ) {
     this.service = service;
@@ -54,14 +58,26 @@ public class VfsServiceRegistrar {
     } catch ( RuntimeException | LinkageError e ) {
       LOG.error( "The VFS connections service couldn't be registered", e );
     }
+    // for the cloud storage plugin (CWBA-573): its secure settings handle, and which datasets use a connection
+    try {
+      DatasetService datasets = service.get();
+      secureSettings = PentahoSystem.registerObject( datasets.secureSettings(), ISecureSettingsProvider.class );
+      usage = PentahoSystem.registerObject( datasets.vfsUsage(), IVfsConnectionUsage.class );
+    } catch ( RuntimeException | LinkageError e ) {
+      LOG.error( "The secure settings and connection usage services couldn't be registered", e );
+    }
   }
 
   /** Spring's destroy-method. */
   public void unregister() {
-    if ( registration != null ) {
-      registration.remove();
-      registration = null;
+    for ( IPentahoObjectRegistration r : new IPentahoObjectRegistration[] { registration, secureSettings, usage } ) {
+      if ( r != null ) {
+        r.remove();
+      }
     }
+    registration = null;
+    secureSettings = null;
+    usage = null;
   }
 
   static String describe( java.util.List<VfsProvider> providers ) {

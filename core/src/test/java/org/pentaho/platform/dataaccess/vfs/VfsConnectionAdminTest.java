@@ -322,6 +322,31 @@ public class VfsConnectionAdminTest {
     assertEquals( 404, refused( () -> admin.delete( v.id, true ) ).getCode().getStatus() );
   }
 
+  /** A file dataset reading from a connection: by its id when {@code connectionId} is set, else by name. */
+  void remoteDataset( String id, String connection, String connectionId, String kind ) {
+    datasets.create( json.read( "{\"schemaVersion\":1,\"id\":\"" + id + "\",\"name\":\"D " + id + "\",\"owner\":\"suzy\","
+      + "\"source\":{\"type\":\"FILE\",\"file\":{\"format\":\"CSV\",\"headerRow\":true,\"remote\":{\"connection\":\""
+      + connection + "\"" + ( connectionId == null ? "" : ",\"connectionId\":\"" + connectionId + "\"" )
+      + ( kind == null ? "" : ",\"connectionKind\":\"" + kind + "\"" ) + ",\"folder\":\"f\",\"pattern\":\"*.csv\"}}},"
+      + "\"columns\":[{\"name\":\"region\",\"sourceName\":\"region\",\"type\":\"STRING\"}]}" ) );
+  }
+
+  @Test
+  public void theUsageServiceFindsTheDatasetsThatReadFromAConnection() {
+    VfsConnectionAdmin.AdminView v = admin.create( request( "Sales bucket" ) );
+    remoteDataset( "byid", "Old name", v.id, null );
+    remoteDataset( "byname", "SALES BUCKET", null, null );
+    remoteDataset( "otherid", "Sales bucket", "another-connection", null );
+    remoteDataset( "pdi", "Sales bucket", null, "pdi" );
+    List<org.pentaho.platform.api.vfs.IVfsConnectionUsage.VfsConnectionUse> uses =
+      new VfsConnectionUsageImpl( datasets::list ).uses( v.id, "Sales bucket" );
+    assertEquals( List.of( "byid true", "byname false" ), uses.stream().map( u -> u.datasetId() + " " + u.byId() )
+      .sorted().collect( Collectors.toList() ) );
+    assertEquals( "suzy", uses.get( 0 ).owner() );
+    // the admin screen answers the same
+    assertEquals( 2, admin.usage( "Sales bucket" ).size() );
+  }
+
   @Test
   public void typesComeFromTheProvidersOnTheServer() throws Exception {
     List<VfsConnectionAdmin.TypeView> types = admin.types();
