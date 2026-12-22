@@ -20,6 +20,8 @@ import org.pentaho.di.core.database.DatabaseMeta;
 import org.pentaho.metadata.automodel.importing.strategy.CsvDatasourceImportStrategy;
 import org.pentaho.metadata.model.thin.Column;
 import org.pentaho.platform.api.engine.IPentahoSession;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ColumnInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ModelInfo;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
@@ -28,6 +30,8 @@ import static org.junit.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -39,17 +43,24 @@ public class ModelerServiceIT extends DataAccessServiceTestBase {
   private final String TEST_CATALOG_NAME = "TEST_CATALOG_NAME";
 
   @Test
-  public void testRemoveCatalogDuringSerializeModels() throws Exception {
+  public void testCatalogReplacedDuringSerializeModels() throws Exception {
     when( policy.isAllowed( anyString() ) ).thenReturn( Boolean.TRUE );
     when( pluginResourceLoader.getPluginSetting( any( Class.class ), anyString(), anyString() ) )
         .thenReturn( SimpleDataAccessPermissionHandler.class.getName() );
     MondrianCatalog mockCatalog = mock( MondrianCatalog.class );
     when( mondrianCatalogService.getCatalog( anyString(), any( IPentahoSession.class ) ) ).thenReturn( mockCatalog );
 
-    modelerService.serializeModels( domain, TEST_CATALOG_NAME );
+    // there is no database here: the model's connections count as ordinary ones
+    TestConnections.modelsNameOrdinaryConnections();
+    try {
+      modelerService.serializeModels( domain, TEST_CATALOG_NAME );
+    } finally {
+      ModelSourceGuard.use( null );
+    }
 
-    // verify removeCatalog is called
-    verify( mondrianCatalogService, times( 1 ) ).removeCatalog( anyString(), any( IPentahoSession.class ) );
+    // the new schema replaces the old one in the same catalog
+    verify( mondrianCatalogService, never() ).removeCatalog( anyString(), any( IPentahoSession.class ) );
+    verify( mondrianCatalogService, times( 1 ) ).addCatalog( any( MondrianCatalog.class ), eq( true ), any( IPentahoSession.class ) );
   }
 
   @Test

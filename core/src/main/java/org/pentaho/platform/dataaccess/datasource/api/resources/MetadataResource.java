@@ -14,6 +14,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_XML;
 import static jakarta.ws.rs.core.MediaType.WILDCARD;
@@ -155,6 +156,8 @@ public class MetadataResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // the domain's permissions
     }
   }
 
@@ -198,6 +201,9 @@ public class MetadataResource {
   }
 
   private Response catchPlatformImportException( String domainId, PlatformImportException e ) {
+    if ( e.getErrorStatus() == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+      return AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // the domain's permissions
+    }
     if ( e.getErrorStatus() == PlatformImportException.PUBLISH_PROHIBITED_SYMBOLS_ERROR ) {
       FileResource fr = createFileResource();
       return buildServerError003Response( domainId, fr );
@@ -533,6 +539,9 @@ public class MetadataResource {
       logger.error( "Root cause: " + msg );
     }
     int status = e.getErrorStatus();
+    if ( status == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+      return new WebApplicationException( AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() ) );
+    }
     if ( status == 8 ) {
       return new ResourceUtil.ContentAlreadyExistsException( msg );
     } else {
