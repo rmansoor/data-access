@@ -13,6 +13,10 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.withSettings;
+import org.pentaho.platform.plugin.services.metadata.IAclAwarePentahoMetadataDomainRepositoryImporter;
+import org.pentaho.platform.repository2.unified.DataSourceFileRefusedException;
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.security.AnyTypePermission;
 import org.junit.After;
@@ -818,5 +822,22 @@ public class DSWDatasourceServiceImplTest {
             + "</org.pentaho.platform.dataaccess.datasource.wizard.models.DatasourceDTO>";
       DatasourceDTO datasource = (DatasourceDTO) xs.fromXML( modelStateStr );
 
+  }
+
+  @Test
+  public void aDataSourceTheUserMayNotChangeIsLeftAlone() throws Exception {
+    doReturn( true ).when( dswService ).hasDataAccessPermission();
+    IMetadataDomainRepository domains = mock( IMetadataDomainRepository.class,
+      withSettings().extraInterfaces( IAclAwarePentahoMetadataDomainRepositoryImporter.class ) );
+    doThrow( new DataSourceFileRefusedException( "write permission needed" ) )
+      .when( (IAclAwarePentahoMetadataDomainRepositoryImporter) domains ).checkMayChange( DOMAIN_ID_2MODELS );
+    doReturn( domains ).when( dswService ).getMetadataDomainRepository();
+    DatasourceServiceException e = assertThrows( DatasourceServiceException.class,
+      () -> dswService.deleteLogicalModel( DOMAIN_ID_2MODELS, MODEL_NAME ) );
+    assertEquals( "write permission needed", e.getMessage() );
+    verify( domains, never() ).getDomain( any() );
+    verify( domains, never() ).removeModel( any(), any() );
+    verify( domains, never() ).removeDomain( any() );
+    verify( mondrianService, never() ).removeCatalog( any(), any() );
   }
 }
