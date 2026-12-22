@@ -772,6 +772,11 @@ public class CsvStager {
     return columns;
   }
 
+  /** A new name of this dataset's own shape ({@link #isOwnTable}) for a table on {@code md}'s database (CWBA-413). */
+  public String newTableName( DatabaseMetaData md, String datasetId ) throws SQLException {
+    return tableName( md, datasetId );
+  }
+
   private String tableName( DatabaseMetaData md, String datasetId ) throws SQLException {
     String stamp = Long.toString( clock.getAsLong(), 36 );
     int max = limit( md.getMaxTableNameLength() );
@@ -834,7 +839,7 @@ public class CsvStager {
     return md.storesUpperCaseIdentifiers() ? name.toUpperCase( Locale.ROOT ) : name;
   }
 
-  private static String quote( DatabaseMetaData md, String name ) throws SQLException {
+  public static String quote( DatabaseMetaData md, String name ) throws SQLException {
     String q = md.getIdentifierQuoteString();
     if ( q == null || q.trim().isEmpty() ) {
       return name;
@@ -843,7 +848,7 @@ public class CsvStager {
     return q + name.replace( q, q + q ) + q;
   }
 
-  private static String qualified( DatabaseMetaData md, String table ) throws SQLException {
+  public static String qualified( DatabaseMetaData md, String table ) throws SQLException {
     int dot = table.indexOf( '.' );
     return dot < 0 ? quote( md, table ) : quote( md, table.substring( 0, dot ) ) + "." + quote( md, table.substring( dot + 1 ) );
   }

@@ -69,6 +69,48 @@ public class DatasetSettingsResource {
   }
 
   /**
+   * Administrators only (CWBA-413). What moving the data of datasets loaded from files to the connection {@code to}
+   * would do, with {@code dryRun=true} (the default); with {@code dryRun=false}, starts the move in the background
+   * (202) and from then on loads uploaded files there. Moves between different database products are refused for now.
+   */
+  @POST
+  @Path( "staging/move" )
+  public Response moveStaging( @jakarta.ws.rs.QueryParam( "to" ) String to, @jakarta.ws.rs.QueryParam( "schema" ) String schema,
+                               @jakarta.ws.rs.QueryParam( "dryRun" ) @jakarta.ws.rs.DefaultValue( "true" ) boolean dryRun ) {
+    return DatasetsResource.respond( () -> dryRun
+      ? Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().planStagingMove( to, schema ) ) ).build()
+      : Response.status( Response.Status.ACCEPTED )
+        .entity( DatasetsResource.MAPPER.writeValueAsString( service.get().startStagingMove( to, schema ) ) ).build() );
+  }
+
+  /**
+   * Administrators only (CWBA-413): moves back each moved dataset still reading the copy the move made, and drops the
+   * copy; {@code [{id, name, state: MOVED|SKIPPED|FAILED, reason, warning}]}.
+   */
+  @POST
+  @Path( "staging/move/undo" )
+  public Response undoStagingMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().undoStagingMove() ) ).build() );
+  }
+
+  /**
+   * Administrators only (CWBA-413): drops the tables moved datasets were moved from, where they have the shape this
+   * server gives a dataset's tables and no dataset reads them; undo is no longer possible afterwards.
+   */
+  @POST
+  @Path( "staging/move/finish" )
+  public Response finishStagingMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().finishStagingMove() ) ).build() );
+  }
+
+  /** Administrators only (CWBA-413): the move running now, or the last one, with each dataset's state. */
+  @GET
+  @Path( "staging/move" )
+  public Response stagingMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().stagingMoveStatus() ) ).build() );
+  }
+
+  /**
    * The modeling assistant (CWBA-79): {@code {enabled, provider: NONE|CLAUDE|OPENAI|AZURE_OPENAI|GEMINI|ON_PREM, model, endpoint,
    * deployment, apiVersion, apiKeySet, sendsData}}. Anyone who may see datasets reads it (the console shows or hides the assistant); the key is never returned.
    */

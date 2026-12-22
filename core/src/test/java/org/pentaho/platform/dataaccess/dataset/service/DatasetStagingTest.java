@@ -18,6 +18,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
+import org.pentaho.platform.dataaccess.dataset.DatasetJson;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.FileFormat;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.FileSource;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Source;
@@ -52,6 +53,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -367,6 +369,12 @@ public class DatasetStagingTest {
     admin = true;
     assertEquals( "connection", expect( Code.VALIDATION_FAILED, () -> service.setStaging( new StagingSettings( "Gone", null ) ) ).getPath() );
     assertEquals( "schema", expect( Code.VALIDATION_FAILED, () -> service.setStaging( new StagingSettings( null, "x; drop" ) ) ).getPath() );
+    // CWBA-413: not into one of the server's own databases, however written
+    for ( String own : List.of( "Hibernate", "quartz", "java:comp/env/jdbc/jackrabbit", "Audit" ) ) {
+      DatasetApiException e = expect( Code.VALIDATION_FAILED, () -> service.setStaging( new StagingSettings( own, null ) ) );
+      assertEquals( own, "connection", e.getPath() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "one of the server's own databases" ) );
+    }
 
     StoredDataset v1 = create( "Orders", csv( "orders.csv" ) );
     StoredDataset v2 = service.stage( "orders", v1.getVersion() ).getDataset();
@@ -381,6 +389,41 @@ public class DatasetStagingTest {
 
     service.setStaging( new StagingSettings( null, null ) );
     assertEquals( "back to settings.xml", "Staging", service.getStaging().getConnection() );
+  }
+
+  @Test
+  public void onlyAnAdministratorMovesUploadedData() throws Exception {
+    admin = false;
+    expect( Code.FORBIDDEN, () -> service.planStagingMove( "Other", null ) );
+    expect( Code.FORBIDDEN, () -> service.startStagingMove( "Other", null ) );
+    expect( Code.FORBIDDEN, () -> service.stagingMoveStatus() );
+    admin = true;
+    expect( Code.NOT_FOUND, () -> service.stagingMoveStatus() );
+    StoredDataset v1 = create( "Orders", csv( "orders.csv" ) );
+    service.stage( "orders", v1.getVersion() );
+    StagingMove.Report plan = service.planStagingMove( "Other", null );
+    assertEquals( 1, plan.getDatasets().size() );
+    assertEquals( Long.valueOf( 2 ), plan.getDatasets().get( 0 ).getRows() );
+    assertTrue( plan.getDatasets().get( 0 ).getReloadable() );
+    String json = DatasetJson.mapper().writeValueAsString( plan );
+    assertTrue( json, json.replace( " ", "" ).contains( "\"state\":\"DRY_RUN\"" ) );
+
+    StagingMove.Report r = service.stagingMove().runNow( "Other", null );
+    assertEquals( 1, r.getMoved() );
+    assertEquals( "Other", service.getStaging().getConnection() );
+    assertEquals( r, service.stagingMoveStatus() );
+    assertEquals( 1, tables( other ).size() );
+    assertEquals( "kept until the move is finished", 1, tables( db ).size() );
+    assertEquals( Integer.valueOf( 1 ), service.getStaging().getMoved() );
+    admin = false;
+    expect( Code.FORBIDDEN, () -> service.undoStagingMove() );
+    expect( Code.FORBIDDEN, () -> service.finishStagingMove() );
+    assertNull( "only administrators see it", service.getStaging().getMoved() );
+    admin = true;
+    String stored = DatasetJson.mapper().writeValueAsString( service.get( "orders" ).getDefinition() );
+    service.delete( "orders", service.get( "orders" ).getVersion() );
+    assertEquals( "deleting a moved dataset drops both tables", 0, tables( db ).size() + tables( other ).size() );
+    assertTrue( stored, stored.contains( "movedFrom" ) );
   }
 
   @Test
