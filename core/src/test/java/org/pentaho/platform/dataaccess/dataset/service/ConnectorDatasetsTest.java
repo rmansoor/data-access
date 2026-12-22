@@ -306,6 +306,32 @@ public class ConnectorDatasetsTest {
     assertFalse( everything, everything.contains( TOKEN ) );
   }
 
+  @Test
+  public void aFailingConnectorsErrorReachesTheServerLogWithoutTheSecret() throws Exception {
+    shop( "bad" );
+    user.set( "suzy" );
+    List<String> logged;
+    try ( org.pentaho.platform.dataaccess.dataset.LogCapture log = new org.pentaho.platform.dataaccess.dataset.LogCapture( "org.pentaho" ) ) {
+      refused( () -> service.connectorPreview( "Shop", orders(), 5 ) );
+      service.create( dataset() );
+      refused( () -> service.reload( "orders", DatasetRefresh.Trigger.SCHEDULE ) );
+      // and a connector that throws something unexpected, with the token in it
+      String was = user.getAndSet( "admin" );
+      NativeConnectionService.Request crash = new NativeConnectionService.Request();
+      crash.settings = new LinkedHashMap<>( Map.of( "host", "crash" ) );
+      crash.secrets = new LinkedHashMap<>( Map.of( "token", TOKEN ) );
+      service.nativeConnections().update( service.nativeConnections().list().get( 0 ).id, crash );
+      user.set( was );
+      refused( () -> service.reload( "orders", DatasetRefresh.Trigger.SCHEDULE ) );
+      logged = log.lines();
+    }
+    assertTrue( "the failures are logged: " + logged, logged.stream().anyMatch( l -> l.contains( "refused by bad" ) ) );
+    assertTrue( "the unexpected one too: " + logged, logged.stream().anyMatch( l -> l.contains( "unexpected reply for Bearer" ) ) );
+    for ( String line : logged ) {
+      assertFalse( "the server log holds the secret: " + line, line.contains( TOKEN ) );
+    }
+  }
+
   // ---- the rest ----------------------------------------------------------------------------------------------------------
 
   @Test
