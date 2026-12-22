@@ -139,6 +139,9 @@ public class DataSourceWizardService extends DatasourceService {
     } catch ( ConnectionServiceException e ) {
       throw new PentahoAccessControlException();
     }
+    if ( aclAwarePentahoMetadataDomainRepositoryImporter != null ) {
+      aclAwarePentahoMetadataDomainRepositoryImporter.checkMayChange( dswId ); // before its catalog goes
+    }
     Domain domain = metadataDomainRepository.getDomain( dswId );
     ModelerWorkspace model = createModelerWorkspace();
     model.setDomain( domain );

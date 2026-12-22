@@ -14,6 +14,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import static jakarta.ws.rs.core.MediaType.TEXT_PLAIN;
 
 import java.io.File;
@@ -131,6 +132,8 @@ public class MetadataDatasourceService {
       return Response.ok( "SUCCESS" ).type( MediaType.TEXT_PLAIN ).build();
     } catch ( PentahoAccessControlException e ) {
       return Response.serverError().entity( e.toString() ).build();
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return Response.status( Response.Status.FORBIDDEN ).type( MediaType.TEXT_PLAIN ).entity( e.getMessage() ).build();
     } catch ( Exception e ) {
       return Response.serverError().entity(
           Messages.getString( "MetadataDatasourceService.ERROR_001_METADATA_DATASOURCE_ERROR" ) ).build();
@@ -214,6 +217,9 @@ public class MetadataDatasourceService {
             .build();
       }
       return Response.ok( "SUCCESS" ).type( MediaType.TEXT_PLAIN ).build();
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      // the domain stays as it was
+      return Response.status( Response.Status.FORBIDDEN ).type( MediaType.TEXT_PLAIN ).entity( e.getMessage() ).build();
     } catch ( Exception e ) {
       metadataImporter.removeDomain( domainId );
       return Response.serverError().entity(

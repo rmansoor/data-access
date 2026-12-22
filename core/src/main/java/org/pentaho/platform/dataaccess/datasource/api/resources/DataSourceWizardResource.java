@@ -14,6 +14,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_XML;
 import static jakarta.ws.rs.core.MediaType.WILDCARD;
@@ -46,6 +47,7 @@ import org.codehaus.enunciate.Facet;
 import org.codehaus.enunciate.jaxrs.ResponseCode;
 import org.codehaus.enunciate.jaxrs.StatusCodes;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
@@ -173,6 +175,8 @@ public class DataSourceWizardResource {
       return createAttachment( fileData, dswId );
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // its model's own permissions
     }
   }
 
@@ -204,6 +208,8 @@ public class DataSourceWizardResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() ); // the data source's permissions
     }
   }
 
@@ -312,6 +318,8 @@ public class DataSourceWizardResource {
       return buildBadRequestResponse( e.getMessage() );
     } catch ( DataSourceWizardService.DswPublishValidationException e ) {
       return buildConfilictResponse( e.getMessage() );
+    } catch ( PlatformImportException e ) {
+      return refusedOrServerError( e );
     } catch ( Exception e ) {
       return buildServerErrorResponse();
     }
@@ -351,6 +359,8 @@ public class DataSourceWizardResource {
       String dswId = service.publishDswFromTemp( domainId, new MetadataTempFilesListDto( fileList ), overwrite, checkConnection, aclDto );
 
       return buildOkResponse( dswId );
+    } catch ( PlatformImportException e ) {
+      return refusedOrServerError( e );
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
     } catch ( IllegalArgumentException e ) {
@@ -494,5 +504,13 @@ public class DataSourceWizardResource {
     } catch ( Exception e ) {
       return buildServerErrorResponse();
     }
+  }
+
+  /** A data source that the user may not replace answers 403 with the reason; anything else as before. */
+  private Response refusedOrServerError( PlatformImportException e ) {
+    if ( e.getErrorStatus() == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+      return AnalysisResource.jsonError( Response.Status.FORBIDDEN, e.getMessage() );
+    }
+    return buildServerErrorResponse();
   }
 }
