@@ -1351,6 +1351,53 @@
         }
       }
     },
+    "/data-access/api/v2/connector-connections/shared/{name}/tables": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listConnectorTables",
+        "summary": "The tables a connector connection shared with you offers",
+        "description": "CWBA-627. As you, who need Read on the connection; at most 5000. One answer whether the connection doesn't exist or isn't shared with you.",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The tables", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/columns": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "describeConnectorTable",
+        "summary": "A table's columns, through a connector connection shared with you",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": {
+          "200": { "description": "The columns", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "TIMESTAMP_TZ", "BINARY", "JSON"] }, "nullable": { "type": "boolean" } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/preview": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "previewConnectorTable",
+        "summary": "A table's first rows, before a dataset is saved",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 100 } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": {
+          "200": { "description": "The rows", "content": { "application/json": { "schema": { "type": "object", "properties": { "columns": { "type": "array", "items": { "type": "object" } }, "rows": { "type": "array", "items": { "type": "array" } }, "truncated": { "type": "boolean" } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
     "/data-access/api/v2/connector-connections/{id}": {
       "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
       "get": {
