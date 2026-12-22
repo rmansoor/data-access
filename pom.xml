@@ -33,6 +33,8 @@
     <google-cloud-storage.version>2.62.0</google-cloud-storage.version>
     <!-- CWBA-392: the VFS connections library (rmansoor/vfs): its core and the three cloud providers. -->
     <vfs.version>0.1.0-SNAPSHOT</vfs.version>
+    <!-- CWBA-695: the transformation policy shared with Studio Reporting (org.pentaho.studio.pdi); a release only. -->
+    <studio-common.version>0.2.0</studio-common.version>
     <pentaho-reporting.version>11.1.0.0-SNAPSHOT</pentaho-reporting.version>
     <mockito.version>5.10.0</mockito.version>
     <objenesis.version>3.3</objenesis.version>

@@ -108,7 +108,7 @@ public class LiveTransformationTest {
           throw new IOException( "No transformation you can open is at " + path );
         }
         return b;
-      } ).withTransformationPolicy( policy, new org.pentaho.platform.dataaccess.dataset.source.TransformationFiles() {
+      } ).withTransformationPolicy( policy, new org.pentaho.studio.pdi.TransformationFiles() {
         @Override
         public String stamp( String path ) {
           return stamps.get( path );
