@@ -67,8 +67,10 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
   private volatile boolean ready;
 
   /**
-   * @param beforeFirstUse runs once before a handle is first given out: the former connections file is moved over
-   *                       ({@link org.pentaho.platform.dataaccess.vfs.VfsMigration}), so a plugin never needs it
+   * @param beforeFirstUse runs once before a handle first reads, writes or opens anything: the former connections file
+   *                       is moved over ({@link org.pentaho.platform.dataaccess.vfs.VfsMigration}), so a plugin never
+   *                       needs it. Not when the handle is given out: plugins ask for it while the server starts, when
+   *                       the repository may not let the system in yet; until it has run, it runs again at each use.
    */
   public SecureSettingsGrants( Files files, CloudSecrets secrets, Runnable beforeFirstUse ) {
     this.files = files;
@@ -82,6 +84,11 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
     if ( g == null ) {
       return Optional.empty();
     }
+    return Optional.of( new Handle( pluginId, g ) );
+  }
+
+  /** Runs {@code beforeFirstUse} if it hasn't run yet; a failure is passed on, and the next use tries again. */
+  private void beforeUse() {
     if ( !ready ) {
       synchronized ( this ) {
         if ( !ready ) {
@@ -90,7 +97,6 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
         }
       }
     }
-    return Optional.of( new Handle( pluginId, g ) );
   }
 
   private final class Handle implements ISecureSettings {
@@ -109,17 +115,20 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
 
     @Override
     public Optional<byte[]> read() throws IOException {
+      beforeUse();
       String text = files.read( grant.file() );
       return text == null ? Optional.empty() : Optional.of( text.getBytes( StandardCharsets.UTF_8 ) );
     }
 
     @Override
     public void write( byte[] content ) throws IOException {
+      beforeUse();
       files.write( grant.file(), content );
     }
 
     @Override
     public boolean delete() throws IOException {
+      beforeUse();
       return files.delete( grant.file() );
     }
 
@@ -130,6 +139,7 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
 
     @Override
     public Optional<String> open( String entryId, String field ) throws IOException {
+      beforeUse();
       String text = files.read( grant.file() );
       if ( text == null || entryId == null || field == null ) {
         return Optional.empty();
@@ -147,7 +157,8 @@ public final class SecureSettingsGrants implements ISecureSettingsProvider {
       try {
         return Optional.of( secrets.unseal( stored.asText(), context( entryId, field ) ) );
       } catch ( CloudSecrets.Unreadable e ) {
-        throw new IllegalStateException( e.getMessage(), null );
+        // Only the message, and whether the key is locked (CloudSecrets.SecretKeyLocked): nothing of the crypto
+        throw new IllegalStateException( e.getMessage(), e.getCause() instanceof CloudSecrets.SecretKeyLocked ? e.getCause() : null );
       }
     }
 

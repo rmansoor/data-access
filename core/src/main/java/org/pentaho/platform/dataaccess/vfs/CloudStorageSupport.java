@@ -92,18 +92,34 @@ public class CloudStorageSupport {
   }
 
   /**
-   * Waits until {@code ready}, then runs {@code migrate} once. Its failure is logged and nothing else is tried: the
-   * first use of the connections tries again. Ends when interrupted.
+   * Waits until {@code ready}, then runs {@code migrate}. While the server is still starting the repository may refuse
+   * the system itself under /etc (its users and roles aren't set up yet on a fresh server): that is waited out as well,
+   * quietly. Any other failure is logged and nothing else is tried: the first use of the connections tries again. Ends
+   * when interrupted.
    *
    * @return what the upgrade did, or null when it didn't run
    */
   static VfsConnectionStore.InRepository.Migration upgrade( BooleanSupplier ready, Supplier<VfsConnectionStore.InRepository.Migration> migrate,
                                                            Sleeper sleeper ) {
     try {
-      for ( int i = 0; !ready.getAsBoolean(); i++ ) {
+      for ( int i = 0; ; i++ ) {
         if ( i >= GIVE_UP ) {
-          LOG.warn( "The repository is still not there: the former cloud connections are moved at their first use instead" );
+          LOG.warn( "The repository still doesn't let the system in: the former cloud connections are moved at their first use instead" );
           return null;
+        }
+        if ( ready.getAsBoolean() ) {
+          try {
+            VfsConnectionStore.InRepository.Migration done = migrate.get();
+            LOG.debug( "The VFS connections upgrade: " + done );
+            return done;
+          } catch ( RuntimeException | LinkageError e ) {
+            if ( !refusedWhileStarting( e ) ) {
+              LOG.error( "The former cloud connections couldn't be moved to " + VfsConnectionStore.InRepository.NAME
+                + " now; nothing was changed, and their first use tries again", e );
+              return null;
+            }
+            LOG.debug( "The repository doesn't let the system in yet (the server is starting); the VFS connections upgrade waits" );
+          }
         }
         sleeper.sleep( WAIT );
       }
@@ -111,15 +127,19 @@ public class CloudStorageSupport {
       Thread.currentThread().interrupt();
       return null;
     }
-    try {
-      VfsConnectionStore.InRepository.Migration done = migrate.get();
-      LOG.debug( "The VFS connections upgrade: " + done );
-      return done;
-    } catch ( RuntimeException | LinkageError e ) {
-      LOG.error( "The former cloud connections couldn't be moved to " + VfsConnectionStore.InRepository.NAME
-        + " now; nothing was changed, and their first use tries again", e );
-      return null;
+  }
+
+  /** The platform's refusal of the system under /etc while it starts, named so that data-access needn't link against it. */
+  static final String SYSTEM_FOLDER_REFUSED = "SystemFolderRefusedException";
+
+  /** Whether the repository refused the system itself: the server hasn't set up its users and roles yet. */
+  static boolean refusedWhileStarting( Throwable e ) {
+    for ( Throwable t = e; t != null; t = t.getCause() ) {
+      if ( SYSTEM_FOLDER_REFUSED.equals( t.getClass().getSimpleName() ) ) {
+        return true;
+      }
     }
+    return false;
   }
 
   private static boolean repositoryReady() {
