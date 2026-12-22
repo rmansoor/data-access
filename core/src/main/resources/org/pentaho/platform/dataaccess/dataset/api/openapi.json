@@ -1311,6 +1311,148 @@
         }
       }
     },
+    "/data-access/api/v2/connector-connections": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listConnectorConnections",
+        "summary": "List the native connector connections",
+        "description": "CWBA-717. Connections on native (non-JDBC) connector plugins. Each shows its settings, whether each secret is saved (`secrets: {name: true}`), never a secret, its shares and whether its connector is installed. Needs Manage Data Sources and Create Content.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ConnectorConnection" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "The file that holds them isn't administrator-only any more, or no longer reads: none is used or changed until it is restored" }
+        }
+      },
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "createConnectorConnection",
+        "summary": "Make a native connector connection",
+        "description": "Secrets go in `secrets` and are sealed with the server's key; a secret sent as a setting is refused. Shares grant READ and WRITE to roles and users. Needs Manage Data Sources and Create Content.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnectionChange" } } } },
+        "responses": {
+          "201": { "description": "Made", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnection" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/AlreadyExists" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listSharedConnectorConnections",
+        "summary": "The connector connections shared with you",
+        "description": "By name and connector, with what each share grants you; `access` keeps those granting READ or WRITE. Roles are read now.",
+        "parameters": [{ "name": "access", "in": "query", "required": false, "schema": { "enum": ["READ", "WRITE"] } }],
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "connector": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/tables": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listConnectorTables",
+        "summary": "The tables a connector connection shared with you offers",
+        "description": "CWBA-627. As you, who need Read on the connection; at most 5000. One answer whether the connection doesn't exist or isn't shared with you.",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The tables", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/columns": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "describeConnectorTable",
+        "summary": "A table's columns, through a connector connection shared with you",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": {
+          "200": { "description": "The columns", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "TIMESTAMP_TZ", "BINARY", "JSON"] }, "nullable": { "type": "boolean" } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/preview": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "previewConnectorTable",
+        "summary": "A table's first rows, before a dataset is saved",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 100 } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": {
+          "200": { "description": "The rows", "content": { "application/json": { "schema": { "type": "object", "properties": { "columns": { "type": "array", "items": { "type": "object" } }, "rows": { "type": "array", "items": { "type": "array" } }, "truncated": { "type": "boolean" } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/{id}": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getConnectorConnection",
+        "summary": "A native connector connection, without its secrets",
+        "responses": {
+          "200": { "description": "The connection", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnection" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "updateConnectorConnection",
+        "summary": "Change a native connector connection",
+        "description": "A secret left out keeps its saved value while the settings stay the same; \"\" removes it. When any setting changes, every saved secret must be sent again (422 on `secrets.<name>`). The connector can't change. A connection datasets read from can't be renamed (409).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnectionChange" } } } },
+        "responses": {
+          "200": { "description": "Changed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnection" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Renamed while datasets read from it, or the file that holds the connections can't be trusted" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "deleteConnectorConnection",
+        "summary": "Delete a native connector connection",
+        "parameters": [{ "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Datasets read from it (listed); send confirm=true to delete it anyway" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testConnectorConnection",
+        "summary": "Test a native connector connection without saving it",
+        "description": "With id, the saved connection, whose secrets fill those left out of the body while the settings stay the same. The error never contains a secret. Needs Manage Data Sources and Create Content.",
+        "parameters": [{ "name": "id", "in": "query", "required": false, "schema": { "type": "string" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnectionChange" } } } },
+        "responses": {
+          "200": { "description": "Whether it works", "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "error": { "type": "string" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/data-access/api/v2/openapi.json": {
       "get": {
         "tags": ["About this API"],
@@ -1374,6 +1516,33 @@
       "Internal": { "description": "`internal`: something else went wrong; the details are in the server log", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
     },
     "schemas": {
+      "ConnectorConnection": {
+        "type": "object",
+        "description": "CWBA-717: a native connector connection as its managers see it; never a secret",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "connector": { "type": "string", "description": "The connector's id, as in its connector.json" },
+          "installed": { "type": "boolean", "description": "Whether its connector is installed now" },
+          "settings": { "type": "object", "additionalProperties": { "type": "string" } },
+          "secrets": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "Whether each secret is saved" },
+          "shares": { "type": "array", "items": { "type": "object", "properties": { "kind": { "enum": ["role", "user"] }, "name": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } },
+          "createdBy": { "type": "string" },
+          "created": { "type": "string" },
+          "changedBy": { "type": "string" },
+          "changed": { "type": "string" }
+        }
+      },
+      "ConnectorConnectionChange": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$" },
+          "connector": { "type": "string" },
+          "settings": { "type": "object", "additionalProperties": { "type": "string" } },
+          "secrets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Write-only" },
+          "shares": { "type": "array", "maxItems": 200, "items": { "type": "object", "properties": { "kind": { "enum": ["role", "user"] }, "name": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } }
+        }
+      },
       "WizardSource": {
         "type": "object",
         "required": ["domainId", "kind", "status"],

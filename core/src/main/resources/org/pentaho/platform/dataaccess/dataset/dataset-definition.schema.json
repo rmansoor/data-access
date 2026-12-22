@@ -77,6 +77,18 @@
             "parameters": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values for the transformation's parameters" },
             "dataServiceConnection": { "type": "string", "description": "CWBA-197: for a transformation, a PDI Data Services connection to query it through live; nothing is fetched, loaded or scheduled, and parameters are not allowed. Administrators only. Every report query runs the transformation (a dashboard with 8 widgets runs it 8 times at once), so live mode is for small, fast transformations; stage anything heavier." },
             "transformationVersion": { "type": "string", "description": "The transformation file's version an administrator approved by saving the dataset; set by the server. A run of another version is refused." },
+            "nativeConnection": { "type": "string", "minLength": 1, "description": "CWBA-627: a native connector connection by name; each load reads nativeTable through it as the dataset's owner, who needs Read on it, and stages the rows" },
+            "nativeTable": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "description": "The table the connector connection reads",
+              "properties": {
+                "namespace": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Such as a schema or a database; the connector's default when empty" },
+                "name": { "type": "string", "minLength": 1 },
+                "columns": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "The columns to read, in this order; all when empty" }
+              }
+            },
             "onlyNew": { "type": "boolean", "description": "Scheduled reloads load only when a newer file arrived" },
             "lastFile": {
               "type": "object",
