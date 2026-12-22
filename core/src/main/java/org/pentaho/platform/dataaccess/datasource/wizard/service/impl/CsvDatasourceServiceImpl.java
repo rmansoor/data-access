@@ -141,6 +141,10 @@ public class CsvDatasourceServiceImpl extends PentahoBase implements ICsvDatasou
     checkPermissions();
     synchronized ( lock ) {
       ModelInfo modelInfo = datasourceDto.getCsvModelInfo();
+      // its staging table belongs to the data source: only somebody who may replace that may load it again
+      if ( modelInfo.getDatasourceName() != null ) {
+        ModelerService.checkMayReplace( modelInfo.getDatasourceName() );
+      }
       IPentahoSession pentahoSession = null;
       try {
         pentahoSession = PentahoSessionHolder.getSession();

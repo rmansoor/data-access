@@ -18,6 +18,7 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.api.repository2.unified.data.simple.SimpleRepositoryFileData;
 import org.pentaho.platform.dataaccess.dataset.DatasetPaths;
+import org.pentaho.platform.dataaccess.dataset.SecureFiles;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.security.SecurityHelper;
 
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -205,10 +207,15 @@ public final class LineageIndex {
     }
   }
 
-  /** In the repository at {@code /etc/datasets/lineage.json}, as the system. */
+  /**
+   * In the repository at {@code /etc/datasets/lineage.json}, as the system. It names files and data sources of all
+   * users, so only administrators may open the file itself; everybody else sees lineage through the checked API.
+   */
   public static final class InRepository implements Store {
     static final String PATH = DatasetPaths.ROOT + "/lineage.json";
     private final Supplier<IUnifiedRepository> repository;
+    /** Whether the stored file's permissions were checked since the start: a file from an earlier version may lack them. */
+    private final AtomicBoolean checked = new AtomicBoolean();
 
     public InRepository() {
       this( () -> PentahoSystem.get( IUnifiedRepository.class ) );
@@ -226,6 +233,9 @@ public final class LineageIndex {
         if ( file == null ) {
           return new LineageIndex();
         }
+        if ( checked.compareAndSet( false, true ) ) {
+          SecureFiles.keepForAdministrators( repo, file );
+        }
         try ( InputStream in = repo.getDataForRead( file.getId(), SimpleRepositoryFileData.class ).getInputStream() ) {
           return MAPPER.readValue( in, LineageIndex.class );
         }
@@ -241,6 +251,7 @@ public final class LineageIndex {
         RepositoryFile file = repo.getFile( PATH );
         if ( file != null ) {
           repo.updateFile( file, data, "Lineage scan" );
+          SecureFiles.keepForAdministrators( repo, file );
           return null;
         }
         RepositoryFile root = repo.getFile( DatasetPaths.ROOT );
@@ -248,7 +259,9 @@ public final class LineageIndex {
           root = repo.createFolder( repo.getFile( "/etc" ).getId(), new RepositoryFile.Builder( "datasets" ).folder( true ).build(),
             "Create the datasets folder" );
         }
-        repo.createFile( root.getId(), new RepositoryFile.Builder( "lineage.json" ).build(), data, "Lineage scan" );
+        SecureFiles.keepForAdministrators( repo,
+          repo.createFile( root.getId(), new RepositoryFile.Builder( "lineage.json" ).build(), data, "Lineage scan" ) );
+        checked.set( true );
         return null;
       } );
     }

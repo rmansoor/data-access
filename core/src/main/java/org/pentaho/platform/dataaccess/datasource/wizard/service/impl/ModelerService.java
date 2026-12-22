@@ -14,6 +14,9 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
+import org.pentaho.platform.plugin.services.metadata.IAclAwarePentahoMetadataDomainRepositoryImporter;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -26,6 +29,7 @@ import org.pentaho.agilebi.modeler.IModelerSource;
 import org.pentaho.agilebi.modeler.ModelerMessagesHolder;
 import org.pentaho.agilebi.modeler.ModelerPerspective;
 import org.pentaho.agilebi.modeler.ModelerWorkspace;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.dataaccess.datasource.modeler.ServerModelerWorkspaceHelper;
 import org.pentaho.platform.dataaccess.datasource.modeler.IModelerService;
 import org.pentaho.agilebi.modeler.util.SpoonModelerMessages;
@@ -167,6 +171,7 @@ public class ModelerService extends PentahoBase implements IModelerService {
     initKettle();
 
     if ( dataAccessPermHandler.hasDataAccessPermission( PentahoSessionHolder.getSession() ) ) {
+      final String caller = PentahoSessionHolder.getSession().getName();
       SecurityHelper.getInstance().runAsSystem( new Callable<Void>() {
 
         @Override
@@ -214,6 +219,13 @@ public class ModelerService extends PentahoBase implements IModelerService {
             if ( refused != null ) {
               throw new IllegalArgumentException( refused );
             }
+            // what is stored as the system here replaces only what the caller may change
+            final String domainToReplace = model.getDomain().getId();
+            final String catalogToReplace = doOlap ? catName : null;
+            SecurityHelper.getInstance().runAsUser( caller, () -> {
+              checkMayReplace( domainToReplace, catalogToReplace );
+              return null;
+            } );
             if ( metadataDomainRep != null ) {
               metadataDomainRep.storeDomain( model.getDomain(), true );
             }
@@ -223,7 +235,7 @@ public class ModelerService extends PentahoBase implements IModelerService {
               String mondrianSchema = exporter.createMondrianModelXML();
               IPentahoSession session = PentahoSessionHolder.getSession();
               if ( session != null ) {
-                // first remove the existing schema, including any
+                // the new schema replaces the existing one, without any
                 // model annotations which may have been previously applied
                 IMondrianCatalogService mondrianCatalogService =
                     PentahoSystem.get( IMondrianCatalogService.class, "IMondrianCatalogService", session ); //$NON-NLS-1$
@@ -231,9 +243,8 @@ public class ModelerService extends PentahoBase implements IModelerService {
                 // try to get the current catalog
                 MondrianCatalog currentCatalog = mondrianCatalogService.getCatalog( catName, session );
 
-                // if current catalog exists, remove it
                 if ( currentCatalog != null ) {
-                  mondrianCatalogService.removeCatalog( catName, session );
+                  CatalogReplacement.prepare( catName );
                 }
 
                 session.setAttribute( "MONDRIAN_SCHEMA_XML_CONTENT", mondrianSchema );
@@ -251,6 +262,30 @@ public class ModelerService extends PentahoBase implements IModelerService {
       } );
     }
     return domainId;
+  }
+
+  /**
+   * Whether the current user may replace a data source made with the wizard: its metadata domain, and its analysis
+   * catalog when there is one. Either may not exist yet.
+   *
+   * @throws UnifiedRepositoryAccessDeniedException       when the user may not change the domain
+   * @throws MondrianCatalogServiceException when the user may not change the catalog
+   */
+  public static void checkMayReplace( String domainId, String catalogName ) throws Exception {
+    IMetadataDomainRepository domains = PentahoSystem.get( IMetadataDomainRepository.class );
+    if ( domains instanceof IAclAwarePentahoMetadataDomainRepositoryImporter ) {
+      ( (IAclAwarePentahoMetadataDomainRepositoryImporter) domains ).checkMayChange( domainId );
+    }
+    if ( catalogName != null ) {
+      CatalogReplacement.checkMayReplace( catalogName );
+    }
+  }
+
+  /** As {@link #checkMayReplace(String, String)}, for a data source named in the wizard, before anything is stored. */
+  public static void checkMayReplace( String datasourceName ) throws Exception {
+    String domainId = datasourceName.endsWith( ".xmi" ) ? datasourceName : datasourceName + ".xmi";
+    checkMayReplace( domainId, datasourceName.endsWith( ".xmi" )
+      ? datasourceName.substring( 0, datasourceName.length() - 4 ) : datasourceName );
   }
 
   public static String getMondrianDatasource( Domain domain ) {

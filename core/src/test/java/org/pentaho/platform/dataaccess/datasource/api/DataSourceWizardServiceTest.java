@@ -14,6 +14,9 @@
 
 package org.pentaho.platform.dataaccess.datasource.api;
 
+import static org.mockito.Mockito.never;
+import static org.junit.Assert.assertThrows;
+import org.pentaho.platform.repository2.unified.DataSourceFileRefusedException;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.BeforeClass;
@@ -638,5 +641,15 @@ public class DataSourceWizardServiceTest {
         (RepositoryFileAcl) isNull() );
     verify( dataSourceWizardService.aclAwareMondrianCatalogService ).setAclFor( eq( domainIdWithoutExt ),
         (RepositoryFileAcl) isNull() );
+  }
+
+  @Test
+  public void aDataSourceTheUserMayNotChangeKeepsItsCatalog() throws Exception {
+    doThrow( new DataSourceFileRefusedException( "write permission needed" ) )
+      .when( dataSourceWizardService.aclAwarePentahoMetadataDomainRepositoryImporter ).checkMayChange( "dswId" );
+    doNothing().when( dataSourceWizardService ).ensureDataAccessPermissionCheck();
+    assertThrows( DataSourceFileRefusedException.class, () -> dataSourceWizardService.removeDSW( "dswId" ) );
+    verify( dataSourceWizardService.mondrianCatalogService, never() ).removeCatalog( any(), any() );
+    verify( dataSourceWizardService.metadataDomainRepository, never() ).removeDomain( any() );
   }
 }
