@@ -512,25 +512,12 @@ public class VfsConnectionAdmin {
     return name == null ? List.of() : store.named( name ).map( this::uses ).orElse( List.of() );
   }
 
-  /**
-   * The datasets that read from a connection: those that keep its id, and those saved before ids were kept (no id, not
-   * a PDI connection) that name it, ignoring case, as they are resolved. A dataset that keeps another connection's id
-   * doesn't read from this one, whatever name it shows.
-   */
+  /** The datasets that read from a connection ({@link VfsConnectionUsageImpl}). */
   private List<Use> uses( VfsConnectionRecord c ) {
     List<Use> out = new ArrayList<>();
-    for ( StoredDataset s : datasets.get() ) {
-      DatasetDefinition d = s.getDefinition();
-      DatasetDefinition.RemoteSource r = d == null || d.getSource() == null || d.getSource().getFile() == null ? null
-        : d.getSource().getFile().getRemote();
-      if ( r == null || r.getConnection() == null || r.getConnection().isBlank()
-        || DatasetDefinition.RemoteSource.KIND_PDI.equals( r.getConnectionKind() ) ) {
-        continue;
-      }
-      boolean hasId = r.getConnectionId() != null && !r.getConnectionId().isBlank();
-      if ( hasId ? r.getConnectionId().equals( c.getId() ) : r.getConnection().trim().equalsIgnoreCase( c.getName() ) ) {
-        out.add( new Use( d.getId(), d.getName(), d.getOwner(), hasId ) );
-      }
+    for ( org.pentaho.platform.api.vfs.IVfsConnectionUsage.VfsConnectionUse u : new VfsConnectionUsageImpl( datasets )
+      .uses( c.getId(), c.getName() ) ) {
+      out.add( new Use( u.datasetId(), u.datasetName(), u.owner(), u.byId() ) );
     }
     return out;
   }

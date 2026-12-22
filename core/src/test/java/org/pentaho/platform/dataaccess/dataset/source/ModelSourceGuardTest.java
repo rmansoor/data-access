@@ -101,6 +101,42 @@ public class ModelSourceGuardTest {
   }
 
   /** Review of 12fe2e17: read the settings as Mondrian does, quotes and all. */
+  /** CWBA-625: a connector plugin's connection is checked on the URL its connector builds. */
+  @Test
+  public void aConnectorConnectionIsCheckedOnItsConnectorsUrl() throws Exception {
+    org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect h2 =
+      org.mockito.Mockito.mock( org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect.class );
+    org.mockito.Mockito.when( h2.getURLWithExtraOptions( org.mockito.ArgumentMatchers.any() ) ).thenAnswer( a -> {
+      org.pentaho.database.model.IDatabaseConnection c = a.getArgument( 0 );
+      return "internal".equals( c.getDatabaseName() ) ? hibernateUrl : "jdbc:h2:tcp://db.example.com/" + c.getDatabaseName();
+    } );
+    ModelSourceGuard.dialects = type -> "CONNECTOR_H2".equals( type ) ? h2 : null;
+    ModelSourceGuard.nativeUrl = ModelSourceGuard::sourceUrl;
+    try {
+      SqlDataSource own = ds( SqlDataSource.DataSourceType.NATIVE, "internal" );
+      own.setDialectType( "CONNECTOR_H2" );
+      assertNotNull( "a connector connection to the platform's own database",
+        ModelSourceGuard.domainReason( domain( own ) ) );
+
+      SqlDataSource sales = ds( SqlDataSource.DataSourceType.NATIVE, "sales" );
+      sales.setDialectType( "CONNECTOR_H2" );
+      assertEquals( "jdbc:h2:tcp://db.example.com/sales", ModelSourceGuard.sourceUrl( sales ) );
+
+      // a connector that isn't installed: its connection can't be checked, so it is refused
+      SqlDataSource gone = ds( SqlDataSource.DataSourceType.NATIVE, "sales" );
+      gone.setDialectType( "CONNECTOR_GONE" );
+      assertNull( ModelSourceGuard.sourceUrl( gone ) );
+      assertNotNull( ModelSourceGuard.domainReason( domain( gone ) ) );
+
+      // the connector can't build the URL: refused too
+      org.mockito.Mockito.doThrow( new org.pentaho.database.DatabaseDialectException( "no host" ) )
+        .when( h2 ).getURLWithExtraOptions( org.mockito.ArgumentMatchers.any() );
+      assertNotNull( ModelSourceGuard.domainReason( domain( sales ) ) );
+    } finally {
+      ModelSourceGuard.dialects = type -> null;
+    }
+  }
+
   @Test
   public void quotedAndRepeatedSettingsAreReadAsMondrianReadsThem() {
     for ( String p : new String[] {
