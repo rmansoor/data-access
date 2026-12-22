@@ -367,6 +367,12 @@ public class DatasetStagingTest {
     admin = true;
     assertEquals( "connection", expect( Code.VALIDATION_FAILED, () -> service.setStaging( new StagingSettings( "Gone", null ) ) ).getPath() );
     assertEquals( "schema", expect( Code.VALIDATION_FAILED, () -> service.setStaging( new StagingSettings( null, "x; drop" ) ) ).getPath() );
+    // CWBA-413: not into one of the server's own databases, however written
+    for ( String own : List.of( "Hibernate", "quartz", "java:comp/env/jdbc/jackrabbit", "Audit" ) ) {
+      DatasetApiException e = expect( Code.VALIDATION_FAILED, () -> service.setStaging( new StagingSettings( own, null ) ) );
+      assertEquals( own, "connection", e.getPath() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "one of the server's own databases" ) );
+    }
 
     StoredDataset v1 = create( "Orders", csv( "orders.csv" ) );
     StoredDataset v2 = service.stage( "orders", v1.getVersion() ).getDataset();

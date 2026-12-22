@@ -88,6 +88,10 @@
        -Dhelix.samples.install=true (or HELIX_SAMPLES_INSTALL=true), which the demo and trial downloads set. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.service.SampleDatasetsStarter" lazy-init="false" init-method="start"
         destroy-method="stop"/>
+  <!-- CWBA-413: an upgraded server keeps loading uploaded files beside the datasets loaded before, until they are moved,
+       and the log says when uploaded data is in one of the server's own databases. lazy-init="false": nothing asks for it. -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.service.StagingPin" lazy-init="false" init-method="start"
+        destroy-method="stop"/>
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />
