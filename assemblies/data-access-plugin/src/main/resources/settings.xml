@@ -52,7 +52,7 @@
   <data-access-staging-jndi>Datasets</data-access-staging-jndi>
 
   <!-- Datasets: the largest CSV file that can be uploaded to a dataset, in MB (500 when unset).
-       Uploaded files are kept in system/data-access/uploads, one folder per dataset. -->
+       Uploaded files are kept in system/helix-data/uploads, one folder per dataset (before CWBA-754, system/data-access/uploads). -->
   <!-- <data-access-dataset-upload-max-mb>500</data-access-dataset-upload-max-mb> -->
 
   <data-access-datasource-solution-storage>admin</data-access-datasource-solution-storage>
