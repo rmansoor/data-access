@@ -13,6 +13,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
 import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import java.lang.reflect.Constructor;
 import java.util.List;
@@ -220,6 +221,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
       logger.error( message );
       throw new ConnectionServiceException( HttpServletResponse.SC_CONFLICT, message, duplicateDatasourceException );
     } catch ( Exception e ) {
+      refusedSecret( e );
       String message = Messages.getErrorString(
         "ConnectionServiceImpl.ERROR_0004_UNABLE_TO_ADD_CONNECTION", //$NON-NLS-1$
         connection.getName(),
@@ -257,6 +259,18 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
     return password;
   }
 
+  /**
+   * CWBA-801: a connector connection's saved secret that the repository won't keep (it would go elsewhere, or the value
+   * sent isn't the saved one) is the sender's to fix: 422 with the repository's message, which names no value.
+   */
+  static void refusedSecret( Throwable e ) throws ConnectionServiceException {
+    for ( Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause() ) {
+      if ( t instanceof ConnectorSecrets.Refused refused ) {
+        throw new ConnectionServiceException( 422, refused.getMessage(), refused );
+      }
+    }
+  }
+
   public boolean updateConnection( IDatabaseConnection connection ) throws ConnectionServiceException {
     ensureDataAccessPermission();
     // outside the try below, so a refusal keeps its status
@@ -273,6 +287,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
       );
       throw new ConnectionServiceException( HttpServletResponse.SC_NOT_FOUND, message, nonExistingDatasourceException );
     } catch ( Exception e ) {
+      refusedSecret( e );
       String message = Messages.getErrorString(
         "ConnectionServiceImpl.ERROR_0005_UNABLE_TO_UPDATE_CONNECTION", //$NON-NLS-1$
         connection.getName(),
