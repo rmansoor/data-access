@@ -261,9 +261,66 @@ public class JDBCDatasourceResourceTest {
     try ( MockedStatic<DatasourceService> mockedDataSource = mockStatic( DatasourceService.class ) ) {
       mockedDataSource.when( DatasourceService::validateAccess ).thenThrow( new PentahoAccessControlException() );
       Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
-      assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), response.getStatus() );
+      assertForbidden( response );
       verify( service, never() ).addConnection( any() );
       verify( service, never() ).updateConnection( any() );
     }
+  }
+
+  // CWBA-826: a caller the service refuses gets a 403 with a plain sentence, never a server error
+
+  private static ConnectionServiceException refusal() {
+    return new ConnectionServiceException( 403, "Permission  is denied" );
+  }
+
+  private static void assertForbidden( Response response ) {
+    assertEquals( Response.Status.FORBIDDEN.getStatusCode(), response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
+    assertEquals( "text/plain", String.valueOf( response.getMediaType() ) );
+  }
+
+  @Test
+  public void aRefusedListIsForbidden() throws Exception {
+    doThrow( refusal() ).when( service ).getConnections();
+    try {
+      resource.getConnectionIDs();
+      throw new AssertionError( "listed" );
+    } catch ( WebApplicationException e ) {
+      assertForbidden( e.getResponse() );
+    }
+  }
+
+  @Test
+  public void aRefusedReadIsForbidden() throws Exception {
+    doThrow( refusal() ).when( service ).getConnectionByName( "Name" );
+    assertForbidden( resource.getConnection( "Name" ) );
+  }
+
+  @Test
+  public void aRefusedDeleteIsForbidden() throws Exception {
+    doThrow( refusal() ).when( service ).deleteConnection( "Name" );
+    assertForbidden( resource.deleteConnection( "Name" ) );
+  }
+
+  @Test
+  public void aRefusedLookupIsForbiddenAndNotTakenForAMissingConnection() throws Exception {
+    doThrow( refusal() ).when( service ).getConnectionByName( "Name" );
+    assertForbidden( resource.addOrUpdate( "Name", (DatabaseConnection) connection ) );
+    verify( service, never() ).addConnection( any() );
+    verify( service, never() ).updateConnection( any() );
+  }
+
+  @Test
+  public void aRefusedAddIsForbidden() throws Exception {
+    doThrow( new ConnectionServiceException( 404, "not there" ) ).when( service ).getConnectionByName( "Name" );
+    doThrow( refusal() ).when( service ).addConnection( any() );
+    assertForbidden( resource.addOrUpdate( "Name", (DatabaseConnection) connection ) );
+  }
+
+  @Test
+  public void otherFailuresStayServerErrors() throws Exception {
+    doThrow( new ConnectionServiceException( "the repository is down" ) ).when( service ).getConnectionByName( "Name" );
+    Response response = resource.getConnection( "Name" );
+    assertEquals( Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), response.getStatus() );
   }
 }
