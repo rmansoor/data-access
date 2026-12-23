@@ -76,6 +76,10 @@ public class DatasetService {
   private final DatasetValidator validator = new DatasetValidator();
   private final DatasetJson json = new DatasetJson();
   private final DatasetModelGenerator generator = new DatasetModelGenerator();
+  /** CWBA-828: this node's draft tables; tests set their own. */
+  DraftTables drafts = DraftTables.shared();
+  /** The HTTP session of the preview or suggestions request being served (CWBA-828), for the draft table check. */
+  private static final ThreadLocal<String> DRAFT_SESSION = new ThreadLocal<>();
 
   /** With sharing kept by this service instance only; for tests and single-user tools. */
   public DatasetService( DatasetStore store, DatasetPermissions permissions, Supplier<String> currentUser ) {
@@ -155,6 +159,19 @@ public class DatasetService {
   }
 
   private void requireOwnStagedTable( DatasetDefinition d, String connection ) {
+    FileSource draftFile = d.getSource().getFile();
+    String draftTable = draftFile == null ? null : draftFile.getStagingTable();
+    if ( org.pentaho.platform.dataaccess.dataset.source.CsvStager.isDraftTable( draftTable ) ) {
+      // CWBA-828: only the draft table of this dataset, user and session, on the connection it was made on
+      DraftTables.Key key = new DraftTables.Key( d.getId(), currentUser.get(), DRAFT_SESSION.get() );
+      boolean mine = drafts.holds( key, draftTable )
+        && drafts.use( key ).map( e -> e.connection().equals( connection ) ).orElse( false );
+      if ( !mine ) {
+        LOG.warn( "Dataset " + d.getId() + ": refused to read a draft table that isn't this user's and session's" );
+        throw new DatasetApiException( Code.VALIDATION_FAILED, DRAFT_TABLE, NOT_LOADED, null, null );
+      }
+      return;
+    }
     DatasetDefinition stored = d.getId() == null ? null : store.load( d.getId() ).map( StoredDataset::getDefinition ).orElse( null );
     Source was = stored == null ? null : stored.getSource();
     FileSource wasFile = was != null && was.getType() == SourceType.FILE ? was.getFile() : null;
@@ -399,6 +416,7 @@ public class DatasetService {
       }
     }
     store.delete( id, expectedVersion );
+    drafts.removeDataset( id ); // CWBA-828
     String staged = stagedTable( d );
     if ( staged != null && sources.canStage() ) {
       sources.stager().drop( id, d.getSource().getConnection(), staged );
@@ -1932,6 +1950,20 @@ public class DatasetService {
    * dataset; refused (404) when the assistant is turned off.
    */
   public Suggestions suggestions( String id, DatasetDefinition draft ) {
+    return suggestions( id, draft, null );
+  }
+
+  /** As {@link #suggestions(String, DatasetDefinition)}, with example values from this session's draft table (CWBA-828). */
+  public Suggestions suggestions( String id, DatasetDefinition draft, String session ) {
+    DRAFT_SESSION.set( session );
+    try {
+      return suggestionsOf( id, draft, session );
+    } finally {
+      DRAFT_SESSION.remove();
+    }
+  }
+
+  private Suggestions suggestionsOf( String id, DatasetDefinition draft, String session ) {
     org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings = sources.assistant().get();
     if ( !settings.isEnabled() ) {
       throw new DatasetApiException( Code.NOT_FOUND, "The modeling assistant is turned off" );
@@ -1969,6 +2001,7 @@ public class DatasetService {
       LOG.info( "Dataset " + id + " couldn't be profiled for suggestions: " + e.getMessage() );
       warnings.add( "The source couldn't be read, so field types weren't checked" );
     }
+    useDraftTable( id, d, session ); // CWBA-828: example values before the file is loaded
     List<org.pentaho.platform.dataaccess.dataset.source.JoinSuggestion> joins;
     try {
       joins = joinSuggestions( d );
@@ -2591,6 +2624,27 @@ public class DatasetService {
    */
   public org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result preview( String id, DatasetDefinition draft,
                                                                                        org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request request ) {
+    return preview( id, draft, request, null );
+  }
+
+  /**
+   * As the preview without a session; a file dataset not loaded yet reads the
+   * draft table {@link #prepareDraftTable} made for this user and {@code session} (CWBA-828), if this node has one.
+   */
+  public org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result preview( String id, DatasetDefinition draft,
+                                                                                       org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request request,
+                                                                                       String session ) {
+    DRAFT_SESSION.set( session );
+    try {
+      return previewOf( id, draft, request, session );
+    } finally {
+      DRAFT_SESSION.remove();
+    }
+  }
+
+  private org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Result previewOf( String id, DatasetDefinition draft,
+                                                                                         org.pentaho.platform.dataaccess.dataset.model.DatasetPreview.Request request,
+                                                                                         String session ) {
     long started = System.nanoTime();
     requireView();
     requireValidId( id, "" );
@@ -2621,10 +2675,14 @@ public class DatasetService {
         "The dataset can't be previewed: " + problems.get( 0 ), problems, null );
     }
     requireLiveRunnable( d );
+    useDraftTable( id, d, session );
     String connection = d.getSource().getConnection();
     if ( connection == null || connection.trim().isEmpty() ) {
-      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection",
-        d.getSource().getType() == SourceType.FILE ? "Load the file first" : "The source has no connection", null, null );
+      if ( d.getSource().getType() == SourceType.FILE ) {
+        // CWBA-828: no draft table for this user and session on this node (none made, another node, no session)
+        throw new DatasetApiException( Code.VALIDATION_FAILED, DRAFT_TABLE, NOT_LOADED, null, null );
+      }
+      throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection", "The source has no connection", null, null );
     }
     if ( sources.connections() == null ) {
       throw new DatasetApiException( Code.INTERNAL, "", "Previews aren't available on this server", null, null );
@@ -3293,6 +3351,7 @@ public class DatasetService {
       source.setConnection( connection );
       file.setStagingTable( table.getTable() );
       file.setKeptTable( null ); // a table of its own now
+      drafts.removeDataset( load.id ); // CWBA-828: loaded, so its previews read the real table
       file.setStagedColumns( table.getColumns().stream()
         .map( c -> new DatasetDefinition.StagedColumn( c.getSourceName(), c.getName() ) ).collect( Collectors.toList() ) );
       List<String> replaced = new ArrayList<>();
@@ -3592,6 +3651,175 @@ public class DatasetService {
       throw new DatasetApiException( Code.VALIDATION_FAILED, problems.get( 0 ).getPath(),
         "The source can't be read yet: " + problems.get( 0 ), problems, null );
     }
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // Draft tables (CWBA-828): a file's first rows, so the editor previews before the first save
+
+  /** The problem path of a preview that has no table to read yet. */
+  public static final String DRAFT_TABLE = "draftTable";
+  /** What the editor shows when a file dataset has no table for its previews (CWBA-828). */
+  public static final String NOT_LOADED = "Save to load the file; then this shows what reports will see.";
+
+  /** What preparing a draft table did: {@code ready} with its rows, or why not, in words to show. */
+  public static final class DraftTable {
+    private final boolean ready;
+    private final boolean loaded;
+    private final long rows;
+    private final boolean capped;
+    private final int cap;
+    private final List<String> warnings;
+    private final String reason;
+
+    DraftTable( boolean ready, boolean loaded, long rows, boolean capped, List<String> warnings, String reason ) {
+      this.ready = ready;
+      this.loaded = loaded;
+      this.rows = rows;
+      this.capped = capped;
+      this.cap = DraftTables.ROW_CAP;
+      this.warnings = warnings == null ? List.of() : List.copyOf( warnings );
+      this.reason = reason;
+    }
+
+    static DraftTable notReady( String reason ) {
+      return new DraftTable( false, false, 0, false, List.of(), reason );
+    }
+
+    /** Whether previews can read the file's rows now. */
+    public boolean isReady() {
+      return ready;
+    }
+
+    /** The dataset is loaded already: its previews read its own table. */
+    public boolean isLoaded() {
+      return loaded;
+    }
+
+    public long getRows() {
+      return rows;
+    }
+
+    /** The file has more rows than the draft table holds. */
+    public boolean isCapped() {
+      return capped;
+    }
+
+    public int getCap() {
+      return cap;
+    }
+
+    public List<String> getWarnings() {
+      return warnings;
+    }
+
+    /** Why previews can't read the rows yet; null when ready. */
+    public String getReason() {
+      return reason;
+    }
+  }
+
+  /**
+   * CWBA-828: loads the first {@link DraftTables#ROW_CAP} rows of a file dataset that isn't loaded yet into a draft
+   * table for this user and HTTP {@code session}, so "What reports will see" and the assistant's example values work
+   * before the first save. Without a session (a token call) nothing is made and the reason says to save. For those who
+   * may change the dataset. Made again when the dataset's file changed; otherwise the same table is kept.
+   */
+  public DraftTable prepareDraftTable( String id, String session ) {
+    requireManage();
+    requireValidId( id, "" );
+    DatasetDefinition stored = writable( id ).getDefinition();
+    Source source = stored.getSource();
+    if ( source == null || source.getType() != SourceType.FILE || DataServices.isLive( source ) || stagedTable( stored ) != null ) {
+      return new DraftTable( true, true, 0, false, List.of(), null ); // previews read the source or its own table
+    }
+    FileSource file = source.getFile();
+    if ( file == null || file.getPath() == null || file.getPath().trim().isEmpty() ) {
+      return DraftTable.notReady( "Choose or upload the file first." );
+    }
+    if ( session == null || !sources.canStage() ) {
+      return DraftTable.notReady( NOT_LOADED );
+    }
+    DraftTables.Key key = new DraftTables.Key( id, currentUser.get(), session );
+    String fileKey = draftFileKey( stored );
+    java.util.Optional<DraftTables.Entry> have = drafts.use( key );
+    if ( have.isPresent() && have.get().file().equals( fileKey ) ) {
+      return new DraftTable( true, false, have.get().rows(), have.get().capped(), List.of(), null );
+    }
+    org.pentaho.platform.dataaccess.dataset.source.CsvStager stager = sources.stager();
+    List<Source> parts = new ArrayList<>();
+    parts.add( source );
+    for ( DatasetDefinition.AppendedFile a : file.getAppended() ) {
+      parts.add( withFile( source, a ) );
+    }
+    org.pentaho.platform.dataaccess.dataset.source.StagedTable t;
+    try {
+      t = stager.stageDraft( parts, stored.getColumns(), DraftTables.ROW_CAP, DraftTables.CHAR_CAP );
+    } catch ( DatasetApiException e ) {
+      LOG.info( "Dataset " + id + ": no draft table: " + e.getMessage() );
+      return DraftTable.notReady( "The file's first rows couldn't be read for the preview: " + e.getMessage() );
+    }
+    String connection = t.getConnection();
+    String table = t.getTable();
+    drafts.put( key, new DraftTables.Entry( connection, table, fileKey, t.getColumns().stream()
+      .map( c -> new DatasetDefinition.StagedColumn( c.getSourceName(), c.getName() ) ).collect( Collectors.toList() ),
+      t.getRows(), t.isCapped(), () -> stager.dropDraft( connection, table ) ) );
+    return new DraftTable( true, false, t.getRows(), t.isCapped(), t.getWarnings(), null );
+  }
+
+  /** CWBA-828: the editor closed without saving: drops this user's and session's draft table of the dataset. */
+  public void dropDraftTable( String id, String session ) {
+    requireValidId( id, "" );
+    if ( session != null ) {
+      drafts.remove( new DraftTables.Key( id, currentUser.get(), session ) );
+    }
+  }
+
+  /** An HTTP session ended: its draft tables go. */
+  public static void sessionEnded( String session ) {
+    DraftTables.shared().removeSession( session );
+  }
+
+  /** At start: drops draft tables a restart or crash left behind; only {@code dsp_} tables (CWBA-828). */
+  public int dropLeftDraftTables() {
+    return sources.canStage() ? sources.stager().dropAllDrafts() : 0;
+  }
+
+  /** Which file, and files appended to it, a draft table was loaded from. */
+  private static String draftFileKey( DatasetDefinition d ) {
+    FileSource f = d.getSource().getFile();
+    StringBuilder k = new StringBuilder( String.valueOf( f.getPath() ) );
+    for ( DatasetDefinition.AppendedFile a : f.getAppended() ) {
+      k.append( '\n' ).append( a.getPath() );
+    }
+    return k.toString();
+  }
+
+  /**
+   * A file dataset that isn't loaded reads this user's and session's draft table, when this node has one for the
+   * dataset's current file: set on {@code d}, a copy for this request only. Otherwise {@code d} is left as it is.
+   */
+  private void useDraftTable( String id, DatasetDefinition d, String session ) {
+    Source s = d.getSource();
+    if ( session == null || s == null || s.getType() != SourceType.FILE || DataServices.isLive( s ) || s.getFile() == null
+      || stagedTable( d ) != null || ( s.getConnection() != null && !s.getConnection().trim().isEmpty() ) ) {
+      return;
+    }
+    DatasetDefinition stored = store.load( id ).map( StoredDataset::getDefinition ).orElse( null );
+    if ( stored == null || stored.getSource() == null || stored.getSource().getFile() == null ) {
+      return;
+    }
+    DraftTables.Key key = new DraftTables.Key( id, currentUser.get(), session );
+    java.util.Optional<DraftTables.Entry> e = drafts.use( key );
+    if ( e.isEmpty() ) {
+      return;
+    }
+    if ( !e.get().file().equals( draftFileKey( stored ) ) ) {
+      drafts.remove( key ); // the dataset's file changed: the table holds another file
+      return;
+    }
+    s.setConnection( e.get().connection() );
+    s.getFile().setStagingTable( e.get().table() );
+    s.getFile().setStagedColumns( new ArrayList<>( e.get().columns() ) );
   }
 
   private static String stagedTable( DatasetDefinition d ) {

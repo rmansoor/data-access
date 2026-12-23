@@ -159,6 +159,81 @@ public class CsvStager {
    * decimals: decimal; dates and timestamps: timestamp; otherwise text).
    */
   public StagedTable stage( String datasetId, List<Source> sources, List<Column> columns, Progress progress ) {
+    return stage( sources, columns, progress, Long.MAX_VALUE, Long.MAX_VALUE, md -> qualifiedName( tableName( md, datasetId ) ) );
+  }
+
+  /** The prefix of a draft table's name (CWBA-828); a real load's tables start {@code ds_}. */
+  public static final String DRAFT_PREFIX = "dsp_";
+  private static final java.util.regex.Pattern DRAFT_NAME = java.util.regex.Pattern.compile( "dsp_[0-9a-f]{12}" );
+  private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+  /** Whether {@code table} ({@code [schema.]name}) is a draft table's name: {@code dsp_} and twelve hex digits, in any case. */
+  public static boolean isDraftTable( String table ) {
+    if ( table == null ) {
+      return false;
+    }
+    String name = table.substring( table.lastIndexOf( '.' ) + 1 ).toLowerCase( Locale.ROOT );
+    return DRAFT_NAME.matcher( name ).matches();
+  }
+
+  /**
+   * CWBA-828: loads the first {@code rowCap} rows of the files (at most about {@code charCap} characters of values) into a
+   * new draft table, {@code dsp_<12 random hex>}, for the editor's previews before the dataset is saved. Unlike
+   * {@link #stage}, a longer file isn't refused: reading stops at the cap, and {@link StagedTable#isCapped} says so. The
+   * name carries nothing of the dataset or the user.
+   */
+  public StagedTable stageDraft( List<Source> sources, List<Column> columns, long rowCap, long charCap ) {
+    byte[] b = new byte[ 6 ];
+    RANDOM.nextBytes( b );
+    StringBuilder hex = new StringBuilder( DRAFT_PREFIX );
+    for ( byte x : b ) {
+      hex.append( String.format( "%02x", x & 0xff ) );
+    }
+    String name = hex.toString();
+    return stage( sources, columns, Progress.NONE, rowCap, charCap, md -> qualifiedName( cased( md, name ) ) );
+  }
+
+  /** Drops a draft table; only a name of the draft shape ({@link #isDraftTable}) is ever dropped. Logs rather than fails. */
+  public void dropDraft( String connection, String table ) {
+    if ( !isDraftTable( table ) ) {
+      LOG.warn( "Not dropping \"" + table + "\" as a draft table: it isn't a draft table's name" );
+      return;
+    }
+    dropTable( connection, table );
+  }
+
+  /**
+   * At start: drops every draft table left on the staging connection (after a restart or a crash nothing uses them).
+   * Only names that are exactly {@code dsp_} and twelve hex digits; never a real load's {@code ds_} table. Returns how
+   * many were dropped.
+   */
+  public int dropAllDrafts() {
+    String connection = connection();
+    List<String> found = new ArrayList<>();
+    try ( Connection c = open( connection ) ) {
+      DatabaseMetaData md = c.getMetaData();
+      String schema = stagingSchema.get();
+      String inSchema = schema == null || schema.trim().isEmpty() ? null : schema.trim();
+      try ( ResultSet rs = md.getTables( null, inSchema == null ? null : cased( md, inSchema ), "%", new String[] { "TABLE" } ) ) {
+        while ( rs.next() ) {
+          String name = rs.getString( "TABLE_NAME" );
+          if ( isDraftTable( name ) ) {
+            found.add( inSchema == null ? name : inSchema + "." + name );
+          }
+        }
+      }
+    } catch ( SQLException | RuntimeException e ) {
+      LOG.warn( "Could not look for draft tables on \"" + connection + "\"", e );
+      return 0;
+    }
+    for ( String t : found ) {
+      dropTable( connection, t );
+    }
+    return found.size();
+  }
+
+  private StagedTable stage( List<Source> sources, List<Column> columns, Progress progress, long rowCap, long charCap,
+                             TableName name ) {
     if ( sources.isEmpty() ) {
       throw JdbcSourceSupport.invalid( CsvSourceAdapter.FILE + ".path", "is required" );
     }
@@ -168,7 +243,7 @@ public class CsvStager {
     for ( int k = 0; k < sources.size(); k++ ) {
       CsvSourceAdapter.CsvFile file = csv.open( sources.get( k ) );
       Progress offset = offset( progress, readBefore[ 0 ] );
-      Profile p = profile( file, chosen, offset );
+      Profile p = profile( file, chosen, offset, rowCap - readBefore[ 0 ], charCap );
       readBefore[ 0 ] += p.rows;
       parts.add( new Part( file, p, label( sources.get( k ), k, sources.size() ) ) );
     }
@@ -180,7 +255,7 @@ public class CsvStager {
     for ( Part part : parts ) {
       part.useTypes( base );
     }
-    if ( readBefore[ 0 ] > maxRows ) {
+    if ( readBefore[ 0 ] > maxRows && rowCap == Long.MAX_VALUE ) {
       throw JdbcSourceSupport.failed( "The files have more than " + maxRows + " rows together, the most this server loads", null );
     }
     String connection = connection();
@@ -188,13 +263,19 @@ public class CsvStager {
       boolean autoCommit = c.getAutoCommit();
       c.setAutoCommit( false );
       try {
-        return load( c, connection, datasetId, parts, base );
+        return load( c, connection, name, parts, base );
       } finally {
         restore( c, autoCommit );
       }
     } catch ( SQLException e ) {
       throw JdbcSourceSupport.failed( "The staging database refused the load: " + e.getMessage(), e );
     }
+  }
+
+  /** The new table's [schema.]name on a database. */
+  @FunctionalInterface
+  private interface TableName {
+    String on( DatabaseMetaData md ) throws SQLException;
   }
 
   /** One file of a load: how it reads, what its first pass found, and where each table column is in it. */
@@ -353,6 +434,10 @@ public class CsvStager {
       LOG.warn( "Not dropping \"" + table + "\" for dataset " + datasetId + ": it isn't a table this server staged for it" );
       return;
     }
+    dropTable( connection, table );
+  }
+
+  private void dropTable( String connection, String table ) {
     try ( Connection c = open( connection == null ? connection() : connection ) ) {
       boolean autoCommit = c.getAutoCommit();
       c.setAutoCommit( true );
@@ -385,6 +470,9 @@ public class CsvStager {
     Progress progress = Progress.NONE;
     long rows;
     long wideLines;
+    /** Values read, in characters, and whether reading stopped at a cap (CWBA-828 drafts). */
+    long chars;
+    boolean capped;
 
     Profile( CsvSourceAdapter.Detected detected ) {
       this.detected = detected;
@@ -427,7 +515,7 @@ public class CsvStager {
     }
   }
 
-  private Profile profile( CsvSourceAdapter.CsvFile file, List<Column> columns, Progress progress ) {
+  private Profile profile( CsvSourceAdapter.CsvFile file, List<Column> columns, Progress progress, long rowCap, long charCap ) {
     try {
       List<List<String>> head = new ArrayList<>();
       CsvSourceAdapter.eachLine( file, ( values, n ) -> {
@@ -444,6 +532,10 @@ public class CsvStager {
         if ( n <= file.header ) {
           return true;
         }
+        if ( p.rows >= rowCap || p.chars >= charCap ) {
+          p.capped = true;
+          return false;
+        }
         if ( p.rows % BATCH == 0 ) {
           progress.read( p.rows );
           if ( progress.cancelled() ) {
@@ -455,6 +547,9 @@ public class CsvStager {
         }
         if ( values.size() > p.width() ) {
           p.wideLines++;
+        }
+        for ( String v : values ) {
+          p.chars += v == null ? 0 : v.length();
         }
         for ( int c = 0; c < p.width(); c++ ) {
           check( p, c, c < values.size() ? values.get( c ) : null, n );
@@ -598,10 +693,10 @@ public class CsvStager {
   // ------------------------------------------------------------------------------------------------
   // Second pass: the table and its rows.
 
-  private StagedTable load( Connection c, String connection, String datasetId, List<Part> parts, Profile p )
+  private StagedTable load( Connection c, String connection, TableName name, List<Part> parts, Profile p )
     throws SQLException {
     DatabaseMetaData md = c.getMetaData();
-    String table = qualifiedName( tableName( md, datasetId ) );
+    String table = name.on( md );
     List<StagedTable.Column> columns = columns( md, p );
     String quotedTable = qualified( md, table );
     StringBuilder ddl = new StringBuilder( "CREATE TABLE " ).append( quotedTable ).append( " (" );
@@ -629,7 +724,11 @@ public class CsvStager {
       for ( long m : p.misfits ) {
         rejected += m;
       }
-      return new StagedTable( connection, table, rows, columns, p.warnings, rejected );
+      boolean capped = false;
+      for ( Part part : parts ) {
+        capped |= part.profile.capped;
+      }
+      return new StagedTable( connection, table, rows, columns, p.warnings, rejected ).capped( capped );
     } catch ( SQLException | RuntimeException e ) {
       rollbackAndDrop( c, quotedTable );
       throw e;
@@ -646,12 +745,17 @@ public class CsvStager {
     Profile p = part.profile;
     int[] at = part.positions;
     long[] rows = { before };
+    long[] mine = { 0 };
     try ( PreparedStatement ps = c.prepareStatement( sql ) ) {
       SQLException[] failure = { null };
       CsvSourceAdapter.eachLine( file, ( values, n ) -> {
         if ( n <= file.header ) {
           return true;
         }
+        if ( mine[ 0 ] >= p.rows ) {
+          return false; // the rows the first pass read; a draft stops at its cap (CWBA-828)
+        }
+        mine[ 0 ]++;
         try {
           for ( int i = 0; i < at.length; i++ ) {
             int j = at[ i ];
