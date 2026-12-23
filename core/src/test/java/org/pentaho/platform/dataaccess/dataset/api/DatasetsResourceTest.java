@@ -217,10 +217,11 @@ public class DatasetsResourceTest {
       "\"id\":\"other\",\"name\":\"Other\"" ) + "}" );
     assertEquals( 400, other.getStatus() );
     assertEquals( "definition.id", body( other ).get( "path" ).asText() );
-    // A file must be loaded before there is anything to preview.
+    // A file must be loaded, or have a draft table (CWBA-828), before there is anything to preview.
     Response unloaded = resource.preview( "monthly-orders", "" );
     assertEquals( 422, unloaded.getStatus() );
-    assertEquals( "source.connection", body( unloaded ).get( "path" ).asText() );
+    assertEquals( "draftTable", body( unloaded ).get( "path" ).asText() );
+    assertEquals( DatasetService.NOT_LOADED, body( unloaded ).get( "message" ).asText() );
     assertEquals( 404, resource.preview( "nope", "{}" ).getStatus() );
   }
 

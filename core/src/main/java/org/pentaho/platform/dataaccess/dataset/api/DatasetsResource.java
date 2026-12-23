@@ -26,6 +26,8 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.EntityTag;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -363,7 +365,16 @@ public class DatasetsResource {
   @POST
   @Path( "{id}/preview" )
   @Consumes( MediaType.APPLICATION_JSON )
-  public Response preview( @PathParam( "id" ) String id, String body ) {
+  public Response preview( @PathParam( "id" ) String id, String body, @Context HttpServletRequest request ) {
+    return previewFor( id, body, request );
+  }
+
+  /** As the preview, outside a request (tests). */
+  Response preview( String id, String body ) {
+    return previewFor( id, body, null );
+  }
+
+  private Response previewFor( String id, String body, HttpServletRequest request ) {
     return handleRead( "preview", id, () -> {
       com.fasterxml.jackson.databind.JsonNode req;
       try {
@@ -391,7 +402,29 @@ public class DatasetsResource {
         r.setLimit( req.get( "limit" ).asInt() );
       }
       DatasetDefinition draft = req.hasNonNull( "definition" ) ? parse( mapper.writeValueAsString( req.get( "definition" ) ) ) : null;
-      return Response.ok( mapper.writeValueAsString( service.get().preview( id, draft, r ) ) ).build();
+      return Response.ok( mapper.writeValueAsString( service.get().preview( id, draft, r, DraftSessions.of( request ) ) ) ).build();
+    } );
+  }
+
+  /**
+   * CWBA-828: loads the first 1,000 rows of a file dataset that isn't loaded yet into a draft table of this user and
+   * session, so the preview above and the assistant's example values work before the first save: {@code {ready, loaded,
+   * rows, capped, cap, warnings, reason?}}. The table's name is never answered. Without a session (a token call), or on
+   * a server node that can't stage, {@code ready} is false and {@code reason} says to save first.
+   */
+  @POST
+  @Path( "{id}/draft-table" )
+  public Response prepareDraftTable( @PathParam( "id" ) String id, @Context HttpServletRequest request ) {
+    return handle( () -> Response.ok( mapper.writeValueAsString( service.get().prepareDraftTable( id, DraftSessions.of( request ) ) ) ).build() );
+  }
+
+  /** CWBA-828: the editor closed without saving; drops this session's draft table of the dataset. */
+  @DELETE
+  @Path( "{id}/draft-table" )
+  public Response dropDraftTable( @PathParam( "id" ) String id, @Context HttpServletRequest request ) {
+    return handle( () -> {
+      service.get().dropDraftTable( id, DraftSessions.of( request ) );
+      return Response.noContent().build();
     } );
   }
 
@@ -720,7 +753,16 @@ public class DatasetsResource {
    */
   @POST
   @Path( "{id}/suggestions" )
-  public Response suggestions( @PathParam( "id" ) String id, String body ) {
+  public Response suggestions( @PathParam( "id" ) String id, String body, @Context HttpServletRequest request ) {
+    return suggestionsFor( id, body, request );
+  }
+
+  /** As the suggestions, outside a request (tests). */
+  Response suggestions( String id, String body ) {
+    return suggestionsFor( id, body, null );
+  }
+
+  private Response suggestionsFor( String id, String body, HttpServletRequest request ) {
     return handle( () -> {
       DatasetDefinition draft = null;
       if ( body != null && !body.trim().isEmpty() ) {
@@ -729,7 +771,7 @@ public class DatasetsResource {
           draft = parse( mapper.writeValueAsString( req.get( "definition" ) ) );
         }
       }
-      return Response.ok( mapper.writeValueAsString( service.get().suggestions( id, draft ) ) ).build();
+      return Response.ok( mapper.writeValueAsString( service.get().suggestions( id, draft, DraftSessions.of( request ) ) ) ).build();
     } );
   }
 

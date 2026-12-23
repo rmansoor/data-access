@@ -29,6 +29,8 @@ public final class StagedTable {
   private final List<Column> columns;
   private final List<String> warnings;
   private final long rejected;
+  /** CWBA-828: a draft load that stopped at its cap; not part of a real load's answer. */
+  private boolean capped;
 
   public StagedTable( String connection, String table, long rows, List<Column> columns, List<String> warnings ) {
     this( connection, table, rows, columns, warnings, 0 );
@@ -42,6 +44,17 @@ public final class StagedTable {
     this.columns = List.copyOf( columns );
     this.warnings = List.copyOf( warnings );
     this.rejected = rejected;
+  }
+
+  /** Whether reading stopped at a draft's cap (CWBA-828), so the file has more rows than the table. */
+  @com.fasterxml.jackson.annotation.JsonIgnore
+  public boolean isCapped() {
+    return capped;
+  }
+
+  StagedTable capped( boolean value ) {
+    this.capped = value;
+    return this;
   }
 
   /** Values that didn't fit the type the dataset gives their column; they were loaded as empty. */

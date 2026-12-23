@@ -609,6 +609,32 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/draft-table": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "prepareDraftTable",
+        "summary": "Load a file's first rows for previews before the first save",
+        "description": "For a file dataset that isn't loaded yet: loads the first 1000 rows of its file (stopping after about 2 MB of text) into a temporary table for this user and browser session only, so the preview and the assistant's example values work before the dataset is saved. Nothing about the table is answered but its row count. Kept while used; dropped when the dataset loads, is deleted or changes its file, when the session ends, after 30 minutes unused, and when the server restarts. A call without a browser session (a bearer token) gets `ready: false` and a `reason` to show. The table lives on the server node that answered; another node answers `ready: false` too. For those who may change the dataset.",
+        "responses": {
+          "200": { "description": "Whether previews can read the file's rows now", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DraftTable" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "dropDraftTable",
+        "summary": "Drop this session's preview table",
+        "description": "The editor closed without saving: drops the temporary table `POST` made for this user and session, if any.",
+        "responses": {
+          "204": { "description": "Dropped, or there was none" },
+          "400": { "$ref": "#/components/responses/InvalidRequest" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/relationships/suggestions": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "get": {
@@ -1848,6 +1874,19 @@
           "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
           "definition": { "$ref": "#/components/schemas/DatasetDefinition" },
           "asRole": { "type": "string", "description": "Administrators: the rows a member of this role would see under the dataset's row security (CWBA-75). Without it, the rows the caller would see." }
+        }
+      },
+      "DraftTable": {
+        "type": "object",
+        "required": ["ready", "loaded", "rows", "capped", "cap", "warnings"],
+        "properties": {
+          "ready": { "type": "boolean", "description": "Previews can read the file's rows now." },
+          "loaded": { "type": "boolean", "description": "The dataset is loaded (or isn't a file): previews read its own table." },
+          "rows": { "type": "integer", "description": "Rows in the temporary table." },
+          "capped": { "type": "boolean", "description": "The file has more rows than the table holds." },
+          "cap": { "type": "integer", "description": "The most rows the table holds (1000)." },
+          "warnings": { "type": "array", "items": { "type": "string" } },
+          "reason": { "type": "string", "description": "Why previews can't read the rows yet, in words to show." }
         }
       },
       "Preview": {

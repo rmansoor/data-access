@@ -50,6 +50,16 @@ public class DataAccessLifecycleListener implements IPluginLifecycleListener, IP
     } catch ( Throwable t ) {
       log.warn( "Could not check the datasets' sources at start-up", t );
     }
+    try {
+      // CWBA-828: the dataset editor's draft tables don't outlive a restart or a crash; only dsp_ tables, never ds_
+      int dropped = SecurityHelper.getInstance().runAsSystem( () ->
+        new org.pentaho.platform.dataaccess.dataset.service.PlatformDatasetServiceFactory().get().dropLeftDraftTables() );
+      if ( dropped > 0 ) {
+        log.info( "Dropped " + dropped + " draft table(s) the dataset editor left before the restart" );
+      }
+    } catch ( Throwable t ) {
+      log.warn( "Could not drop the dataset editor's draft tables left before the restart", t );
+    }
     boolean enableAgilemartDatasource = false;
     try {
       IPluginResourceLoader resLoader = PentahoSystem.get( IPluginResourceLoader.class, null );
@@ -81,6 +91,8 @@ public class DataAccessLifecycleListener implements IPluginLifecycleListener, IP
   public void unLoaded() throws PluginLifecycleException {
     // the datasets' lineage scan stops with the plugin (CWBA-759)
     org.pentaho.platform.dataaccess.dataset.lineage.Lineage.stopScans();
+    // CWBA-828: the dataset editor's draft tables go with the plugin
+    org.pentaho.platform.dataaccess.dataset.service.DraftTables.shared().clear();
   }
 
 }
