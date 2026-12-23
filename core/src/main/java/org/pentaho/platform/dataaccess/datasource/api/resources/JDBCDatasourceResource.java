@@ -313,9 +313,15 @@ public class JDBCDatasourceResource {
       // Prefer the path name over the one in the DTO object
       connection.setId( connectionName );
 
+      IDatabaseConnection old;
       try {
-        IDatabaseConnection old = service.getConnectionByName( connectionName );
+        old = service.getConnectionByName( connectionName );
+      } catch ( ConnectionServiceException | NullPointerException e ) {
+        // unfortunately getConnectionByName throws an exception not returning null when the connection is not present.
+        old = null;
+      }
 
+      if ( old != null ) {
         if ( StringUtils.isBlank( connection.getPassword() ) ) {
           try {
             connection.setPassword( SavedPasswords.keep( connection, old ) );
@@ -324,12 +330,18 @@ public class JDBCDatasourceResource {
           }
         }
         connection.setId( old.getId() );
-
-        return service.updateConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
-      } catch ( ConnectionServiceException e ) {
-        // unfortunately getConnectionById throws an exception not returning null when the connection is not present.
-      } catch ( NullPointerException e ) {
-        // unfortunately getConnectionById throws an exception not returning null when the connection is not present.
+        try {
+          return service.updateConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
+        } catch ( ConnectionServiceException e ) {
+          // CWBA-801: the service's own answer, such as a saved password it won't send elsewhere (422), keeps its
+          // status; only a connection gone since it was read is added again
+          if ( e.getStatusCode() >= 400 && e.getStatusCode() < 500 && e.getStatusCode() != 404 ) {
+            return Response.status( e.getStatusCode() ).entity( e.getMessage() ).type( "text/plain" ).build();
+          }
+          if ( e.getStatusCode() != 404 ) {
+            throw e;
+          }
+        }
       }
 
       return service.addConnection( connection ) ? Response.noContent().build() : Response.notModified().build();

@@ -220,6 +220,42 @@ public class JDBCDatasourceResourceTest {
     verify( service, times( 1 ) ).updateConnection( connection );
   }
 
+  /** CWBA-801: the service refusing a saved password it won't send elsewhere answers 422, not 500 after an add. */
+  @Test
+  public void anUpdateTheServiceRefusesKeepsItsStatusAndAddsNothing() throws Exception {
+    doReturn( mock( DatabaseConnection.class ) ).when( service ).getConnectionByName( "Name" );
+    doThrow( new ConnectionServiceException( 422, "type the password again" ) ).when( service ).updateConnection( connection );
+
+    Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
+
+    assertEquals( 422, response.getStatus() );
+    assertEquals( "type the password again", response.getEntity() );
+    verify( service, never() ).addConnection( any() );
+  }
+
+  @Test
+  public void aConnectionGoneSinceItWasReadIsAddedAgain() throws Exception {
+    doReturn( mock( DatabaseConnection.class ) ).when( service ).getConnectionByName( "Name" );
+    doThrow( new ConnectionServiceException( 404, "gone" ) ).when( service ).updateConnection( connection );
+    doReturn( true ).when( service ).addConnection( connection );
+
+    Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
+
+    assertEquals( Response.Status.NO_CONTENT.getStatusCode(), response.getStatus() );
+    verify( service, times( 1 ) ).addConnection( connection );
+  }
+
+  @Test
+  public void anUpdateThatFailsIsAServerErrorAndAddsNothing() throws Exception {
+    doReturn( mock( DatabaseConnection.class ) ).when( service ).getConnectionByName( "Name" );
+    doThrow( new ConnectionServiceException( "broken" ) ).when( service ).updateConnection( connection );
+
+    Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
+
+    assertEquals( Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), response.getStatus() );
+    verify( service, never() ).addConnection( any() );
+  }
+
   @Test
   public void testAddOrUpdateNoPublishPermission() throws Exception {
     try ( MockedStatic<DatasourceService> mockedDataSource = mockStatic( DatasourceService.class ) ) {
