@@ -55,6 +55,11 @@ public class NativeConnectionRecord {
   /** Sealed values ({@code aesgcm1:…}), never clear text. */
   public Map<String, String> secrets = new LinkedHashMap<>();
   public List<Share> shares = new ArrayList<>();
+  /**
+   * Whether Tray and Carte workers and the PDI designer may use the connection (CWBA-624e); {@code null}, as in
+   * connections saved before, means yes. Not a connector setting: changing it doesn't ask for the secrets again.
+   */
+  public Boolean usableByWorkers;
   public String createdBy;
   public String created;
   public String changedBy;
@@ -71,6 +76,7 @@ public class NativeConnectionRecord {
     for ( Share s : shares ) {
       c.shares.add( new Share( s.kind, s.name, s.access ) );
     }
+    c.usableByWorkers = usableByWorkers;
     c.createdBy = createdBy;
     c.created = created;
     c.changedBy = changedBy;

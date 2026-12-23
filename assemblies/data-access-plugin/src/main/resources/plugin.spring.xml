@@ -73,6 +73,12 @@
         destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <!-- Native connector connections for the Connector input and output steps (CWBA-624e): set on the connector host, as the
+       session's user, only with a helix-plugin-core that has the interface. -->
+  <bean class="org.pentaho.platform.dataaccess.connector.NativeConnectionResolverRegistrar" lazy-init="false"
+        init-method="register" destroy-method="unregister">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <!-- The sample datasets that ship with the server (CWBA-525), installed once in a thread of their own, as an administrator the
        server finds through the administrator role. lazy-init="false": nothing asks for this bean. Off unless
        -Dhelix.samples.install=true (or HELIX_SAMPLES_INSTALL=true), which the demo and trial downloads set. -->

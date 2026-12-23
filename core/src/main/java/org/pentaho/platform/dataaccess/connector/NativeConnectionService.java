@@ -128,6 +128,8 @@ public class NativeConnectionService {
     /** A secret left out or null keeps the saved value while the settings stay the same; "" removes it. */
     public Map<String, String> secrets = new LinkedHashMap<>();
     public List<ShareView> shares;
+    /** Whether workers and the designer may use it; left out keeps the saved choice (on for a new connection). */
+    public Boolean usableByWorkers;
   }
 
   /** A connection as administrators see it: never a secret, only whether each is saved. */
@@ -139,6 +141,7 @@ public class NativeConnectionService {
     public final Map<String, String> settings;
     public final Map<String, Boolean> secrets;
     public final List<ShareView> shares;
+    public final boolean usableByWorkers;
     public final String createdBy;
     public final String created;
     public final String changedBy;
@@ -156,6 +159,7 @@ public class NativeConnectionService {
       List<ShareView> sh = new ArrayList<>();
       c.shares.forEach( x -> sh.add( new ShareView( x.kind, x.name, x.access ) ) );
       this.shares = sh;
+      this.usableByWorkers = c.usableByWorkers == null || c.usableByWorkers;
       this.createdBy = c.createdBy;
       this.created = c.created;
       this.changedBy = c.changedBy;
@@ -293,6 +297,51 @@ public class NativeConnectionService {
       throw new DatasetApiException( Code.FORBIDDEN, NOT_SHARED );
     }
     return new Summary( c.id, c.name, c.connector, a );
+  }
+
+  /** The setting {@link #forStep} adds for the server's "Usable by workers" check (as for JDBC connections). */
+  public static final String USABLE_BY_WORKERS = "HELIX_USABLE_BY_WORKERS";
+
+  /**
+   * A connection as its connector opens it, in clear, for a "Connector input" or "Connector output" step that runs
+   * outside this plugin (CWBA-624e): in Kettle inside the server, in the PDI designer, on a Tray or Carte worker.
+   * Empty when {@code user} may not use it for {@code needs} (or it isn't there), with the same audit line as
+   * {@link #check}. The answer is never kept; the audit line names no value.
+   */
+  public Optional<Opened> forStep( String user, String name, Access needs ) {
+    Summary s;
+    try {
+      s = check( user, name, needs );
+    } catch ( DatasetApiException e ) {
+      return Optional.empty();
+    }
+    NativeConnectionRecord c = store.byId( s.id() ).orElse( null );
+    if ( c == null ) {
+      return Optional.empty();
+    }
+    Map<String, String> clear = unsealAll( c );
+    audit.accept( "user=" + clean( user ) + " connection=" + clean( c.name ) + " op=step-" + needs.name().toLowerCase(
+      Locale.ROOT ) + " result=ok" );
+    Map<String, String> settings = new LinkedHashMap<>( c.settings == null ? Map.of() : c.settings );
+    settings.values().removeIf( Objects::isNull );
+    // how the server learns the "Usable by workers" choice; it takes the setting out before passing anything on
+    settings.put( USABLE_BY_WORKERS, c.usableByWorkers == null || c.usableByWorkers ? "Y" : "N" );
+    clear.values().removeIf( Objects::isNull );
+    return Optional.of( new Opened( c.connector, settings, clear ) );
+  }
+
+  /** A connection's connector, settings and secrets in clear. {@link #toString()} names no value. */
+  public record Opened( String connector, Map<String, String> settings, Map<String, String> secrets ) {
+    public Opened {
+      settings = Map.copyOf( settings );
+      secrets = Map.copyOf( secrets );
+    }
+
+    @Override
+    public String toString() {
+      return "Opened[" + connector + ", settings=" + new TreeSet<>( settings.keySet() ) + ", secrets="
+        + new TreeSet<>( secrets.keySet() ) + "]";
+    }
   }
 
   /** The installed connector's descriptor, by its id: what it declares it can do. */
@@ -436,6 +485,9 @@ public class NativeConnectionService {
     c.connector = connector;
     c.settings = settings;
     c.secrets = stored;
+    if ( r.usableByWorkers != null ) {
+      c.usableByWorkers = r.usableByWorkers;
+    }
     if ( r.shares != null ) {
       c.shares = cleanShares( r.shares );
     }
