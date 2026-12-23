@@ -46,6 +46,39 @@ public class CloudStorageSupportTest {
     }, ms -> { } ) );
   }
 
+  /** The platform's refusal, by its simple name (data-access doesn't link against it). */
+  static final class SystemFolderRefusedException extends RuntimeException {
+    SystemFolderRefusedException() {
+      super( "Only the system and administrators may use /etc/datasets/secure/vfs-connections.json." );
+    }
+  }
+
+  /** On a fresh server the repository refuses the system under /etc until its users and roles are set up. */
+  @Test
+  public void aRefusalWhileTheServerStartsIsWaitedOut() {
+    AtomicInteger runs = new AtomicInteger();
+    List<Long> slept = new ArrayList<>();
+    Migration done = CloudStorageSupport.upgrade( () -> true, () -> {
+      if ( runs.incrementAndGet() < 3 ) {
+        throw new IllegalStateException( "The VFS connections could not be read", new SystemFolderRefusedException() );
+      }
+      return Migration.NOTHING_TO_MOVE;
+    }, slept::add );
+    assertEquals( Migration.NOTHING_TO_MOVE, done );
+    assertEquals( 3, runs.get() );
+    assertEquals( List.of( CloudStorageSupport.WAIT, CloudStorageSupport.WAIT ), slept );
+  }
+
+  @Test
+  public void aRefusalThatLastsIsGivenUpOn() {
+    AtomicInteger runs = new AtomicInteger();
+    assertNull( CloudStorageSupport.upgrade( () -> true, () -> {
+      runs.incrementAndGet();
+      throw new SystemFolderRefusedException();
+    }, ms -> { } ) );
+    assertEquals( CloudStorageSupport.GIVE_UP, runs.get() );
+  }
+
   @Test
   public void givesUpWaitingWithoutUpgrading() {
     AtomicInteger runs = new AtomicInteger();

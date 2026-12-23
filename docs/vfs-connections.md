@@ -13,8 +13,11 @@ What stays with data-access:
   plugin no VFS connection is offered, and a dataset that reads from one fails with a message that says so; PDI file
   connections work as before.
 - **The connections file and its key.** The connections stay in `/etc/datasets/secure/vfs-connections.json`, with
-  their secrets encrypted by data-access's key (`system/data-access/secrets.key`, or the file named by
-  `pentaho.datasets.secretKeyFile`): **back up the key file with the server**. The plugin reaches that one file through
+  their secrets encrypted by data-access's key (`system/helix-data/secrets.key`, or the file named by
+  `pentaho.datasets.secretKeyFile`): **back up the key file with the server**. Servers from before CWBA-755 kept it in
+  `system/data-access/secrets.key`; it is copied to the new place at start and never deleted. If the two places ever
+  hold different keys, stored secrets stay locked and the log names both files: the right key is the one with which the
+  saved connections open. Keep that one in `system/helix-data` and remove the other. The plugin reaches that one file through
   the handle data-access grants it.
 - **The upgrade from cloud connections.** When data-access starts and `vfs-connections.json` isn't there yet, the
   connections of the former file (`cloud-connections.json`) are written to it once: ids, sharing and secrets kept. The
