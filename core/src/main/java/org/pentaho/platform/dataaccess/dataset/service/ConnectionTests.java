@@ -405,8 +405,9 @@ public class ConnectionTests {
       if ( !connector.isUsable() ) {
         throw new ClassNotFoundException( "the connector isn't loaded" );
       }
-      return connector.connectorDriver().connect( connector.getURLWithExtraOptions( connection ),
+      Connection open = connector.connectorDriver().connect( connector.getURLWithExtraOptions( connection ),
         connector.connectionProperties( connection ) );
+      return open == null ? null : checked( open );
     }
     List<String> target = target( connection );
     if ( target == null ) {
@@ -436,6 +437,29 @@ public class ConnectionTests {
   }
 
   /** From the standard SQL states, the codes of the databases that don't use them, and the network errors underneath. */
+  /**
+   * Some drivers (ClickHouse's, over HTTP) open a connection without signing in, so a wrong password would "connect".
+   * The connection must also be usable: when the driver says it isn't, a plain query finds out why (sign-in, ...).
+   */
+  private Connection checked( Connection open ) throws SQLException {
+    boolean valid;
+    try {
+      valid = open.isValid( (int) Math.max( 1, Math.min( 30, timeoutMillis / 1000 ) ) );
+    } catch ( SQLException | AbstractMethodError | UnsupportedOperationException e ) {
+      return open; // the driver can't tell; the connection opened
+    }
+    if ( valid ) {
+      return open;
+    }
+    try ( java.sql.Statement s = open.createStatement() ) {
+      s.execute( "SELECT 1" ); // some databases need FROM DUAL: then their own error is the reason
+      return open;
+    } catch ( SQLException | RuntimeException e ) {
+      open.close();
+      throw e;
+    }
+  }
+
   static Reason reason( Throwable failure ) {
     Reason reason = Reason.OTHER;
     int depth = 0;
@@ -452,7 +476,8 @@ public class ConnectionTests {
       if ( t instanceof SQLException && reason == Reason.OTHER ) {
         String state = Objects.toString( ( (SQLException) t ).getSQLState(), "" );
         int code = ( (SQLException) t ).getErrorCode();
-        if ( state.startsWith( "28" ) || code == 18456 /* SQL Server */ || code == 1017 /* Oracle */ ) {
+        if ( state.startsWith( "28" ) || code == 18456 /* SQL Server */ || code == 1017 /* Oracle */
+          || code == 516 /* ClickHouse */ ) {
           reason = Reason.SIGN_IN;
         } else if ( state.equals( "3D000" ) || code == 1049 /* MySQL */ || code == 4060 /* SQL Server */ || code == 12505 || code == 12514 /* Oracle */ ) {
           reason = Reason.DATABASE;

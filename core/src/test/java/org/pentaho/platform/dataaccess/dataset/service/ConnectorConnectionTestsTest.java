@@ -64,6 +64,7 @@ public class ConnectorConnectionTestsTest {
   static final class H2Connector extends GenericDatabaseDialect implements IConnectorDialect {
     private static final long serialVersionUID = 1L;
     boolean loaded = true;
+    Driver driver;
     final List<Properties> sent = new java.util.ArrayList<>();
 
     @Override
@@ -73,7 +74,7 @@ public class ConnectorConnectionTestsTest {
 
     @Override
     public Driver connectorDriver() {
-      return new org.h2.Driver();
+      return driver != null ? driver : new org.h2.Driver();
     }
 
     @Override
@@ -270,5 +271,44 @@ public class ConnectorConnectionTestsTest {
     assertEquals( "timeout", result.getReason() );
     assertEquals( "{\"connected\":false,\"reason\":\"timeout\"}",
       new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString( result ) );
+  }
+
+  /**
+   * A driver that opens without signing in, as ClickHouse's does over HTTP: the connection opens, isn't valid, and its
+   * first query fails with {@code failure} (null: the query works).
+   */
+  private static Driver lazy( java.sql.SQLException failure ) {
+    return (Driver) java.lang.reflect.Proxy.newProxyInstance( Driver.class.getClassLoader(), new Class<?>[] { Driver.class },
+      ( d, m, a ) -> switch ( m.getName() ) {
+        case "connect" -> java.lang.reflect.Proxy.newProxyInstance( Driver.class.getClassLoader(),
+          new Class<?>[] { Connection.class }, ( c, cm, ca ) -> switch ( cm.getName() ) {
+            case "isValid" -> false;
+            case "createStatement" -> java.lang.reflect.Proxy.newProxyInstance( Driver.class.getClassLoader(),
+              new Class<?>[] { java.sql.Statement.class }, ( st, sm, sa ) -> {
+                if ( sm.getName().equals( "execute" ) && failure != null ) {
+                  throw failure;
+                }
+                return sm.getName().equals( "execute" ) ? Boolean.TRUE : null;
+              } );
+            case "isClosed" -> false;
+            default -> null;
+          } );
+        case "acceptsURL" -> true;
+        default -> null;
+      } );
+  }
+
+  @Test
+  public void aDriverThatOpensWithoutSigningInIsStillCheckedForTheSignIn() {
+    DatabaseConnection c = connection();
+    c.setPassword( "not-it" );
+    connector.driver = lazy( new java.sql.SQLException( "Authentication failed", "22000", 516 ) );
+    try {
+      assertEquals( "sign-in", real().test( c ).getReason() );
+      connector.driver = lazy( null );
+      assertTrue( "isValid said no, but a plain query works", real().test( c ).isConnected() );
+    } finally {
+      connector.driver = null;
+    }
   }
 }
