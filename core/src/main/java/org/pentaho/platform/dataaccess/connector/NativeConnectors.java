@@ -82,6 +82,24 @@ public interface NativeConnectors {
         .flatMap( c -> c.source().map( s -> new Found( c.descriptor(), s ) ) );
     }
 
+    /**
+     * The SQL dialect ({@code jdbc.platformDialect}, a Kettle database type such as {@code POSTGRESQL}) of the JDBC
+     * connector whose URL prefixes the URL starts with, for a connection whose database Kettle has no type of its own
+     * for; empty when there is none or the connector says {@code GENERIC}.
+     */
+    public static Optional<String> platformDialectOfUrl( String url ) {
+      if ( url == null ) {
+        return Optional.empty();
+      }
+      return new Platform().registry().flatMap( r -> r.connectors().stream()
+        .map( ConnectorRegistry.Connector::descriptor )
+        .filter( d -> d.kind() == ConnectorDescriptor.Kind.JDBC && d.jdbc() != null
+          && d.jdbc().urlPrefixes().stream().anyMatch( url::startsWith ) )
+        .map( d -> d.jdbc().platformDialect() )
+        .filter( t -> t != null && !t.isBlank() && !"GENERIC".equals( t ) )
+        .findFirst() );
+    }
+
     @Override
     public List<ConnectorDescriptor> all() {
       return registry().map( r -> r.connectors().stream().map( ConnectorRegistry.Connector::descriptor )
