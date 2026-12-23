@@ -79,6 +79,8 @@ public class DataAccessLifecycleListener implements IPluginLifecycleListener, IP
 
   @Override
   public void unLoaded() throws PluginLifecycleException {
+    // the datasets' lineage scan stops with the plugin (CWBA-759)
+    org.pentaho.platform.dataaccess.dataset.lineage.Lineage.stopScans();
   }
 
 }

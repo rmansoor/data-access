@@ -41,7 +41,11 @@ public final class Lineage {
   private static final Log LOG = LogFactory.getLog( Lineage.class );
   private final LineageFiles files;
   private final LineageIndex.Store store;
-  private ScheduledExecutorService nightly;
+  /**
+   * The one nightly scan of this server (CWBA-759). Each dataset service builds a Lineage; before, each started a scan
+   * of its own that was never stopped, and one ran into the repository after it had closed.
+   */
+  private static ScheduledExecutorService nightly;
 
   public Lineage( LineageFiles files, LineageIndex.Store store ) {
     this.files = files;
@@ -215,27 +219,61 @@ public final class Lineage {
     return dot > 0 ? name.substring( 0, dot ) : name;
   }
 
-  /** Scans every night at {@code at}, server time, and once a minute after start when the index was never built. */
-  public synchronized void scanNightly( LocalTime at ) {
-    if ( nightly != null ) {
-      return;
+  /**
+   * Scans every night at {@code at}, server time, and once a minute after start when the index was never built. One
+   * scan per server: later calls, from other dataset services, change nothing until {@link #stopScans()}.
+   */
+  public void scanNightly( LocalTime at ) {
+    synchronized ( Lineage.class ) {
+      if ( nightly != null ) {
+        return;
+      }
+      nightly = Executors.newSingleThreadScheduledExecutor( r -> {
+        Thread t = new Thread( r, "dataset-lineage-scan" );
+        t.setDaemon( true );
+        return t;
+      } );
+      nightly.schedule( () -> safely( true ), 1, TimeUnit.MINUTES );
+      LocalDateTime now = LocalDateTime.now();
+      LocalDateTime next = now.toLocalDate().atTime( at );
+      if ( !next.isAfter( now ) ) {
+        next = next.plusDays( 1 );
+      }
+      long delay = Duration.between( now.atZone( ZoneId.systemDefault() ), next.atZone( ZoneId.systemDefault() ) ).toMinutes();
+      nightly.scheduleAtFixedRate( () -> safely( false ), delay, TimeUnit.DAYS.toMinutes( 1 ), TimeUnit.MINUTES );
     }
-    nightly = Executors.newSingleThreadScheduledExecutor( r -> {
-      Thread t = new Thread( r, "dataset-lineage-scan" );
-      t.setDaemon( true );
-      return t;
-    } );
-    nightly.schedule( () -> safely( true ), 1, TimeUnit.MINUTES );
-    LocalDateTime now = LocalDateTime.now();
-    LocalDateTime next = now.toLocalDate().atTime( at );
-    if ( !next.isAfter( now ) ) {
-      next = next.plusDays( 1 );
+  }
+
+  /** Stops the server's scan; the plugin is unloaded or the server stops. */
+  public static void stopScans() {
+    synchronized ( Lineage.class ) {
+      if ( nightly != null ) {
+        nightly.shutdownNow();
+        nightly = null;
+      }
     }
-    long delay = Duration.between( now.atZone( ZoneId.systemDefault() ), next.atZone( ZoneId.systemDefault() ) ).toMinutes();
-    nightly.scheduleAtFixedRate( () -> safely( false ), delay, TimeUnit.DAYS.toMinutes( 1 ), TimeUnit.MINUTES );
+  }
+
+  static boolean scanning() {
+    synchronized ( Lineage.class ) {
+      return nightly != null;
+    }
+  }
+
+  /** The server is stopping: its repository may have closed already, so no scan starts (CWBA-759). */
+  private static boolean serverStopping() {
+    try {
+      return org.pentaho.platform.api.engine.IServerStatusProvider.LOCATOR.getProvider().getStatus()
+        == org.pentaho.platform.api.engine.IServerStatusProvider.ServerStatus.STOPPING;
+    } catch ( RuntimeException | LinkageError e ) {
+      return false;
+    }
   }
 
   private void safely( boolean onlyIfNever ) {
+    if ( serverStopping() ) {
+      return;
+    }
     try {
       if ( onlyIfNever && store.get().getScannedAt() != null ) {
         return;
