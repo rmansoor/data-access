@@ -91,6 +91,17 @@ public class ConnectionsResource {
   }
 
   /**
+   * The API connections a REST dataset may read from, by name only (CWBA-785): {@code {"connections": [{name}]}}.
+   * For those who manage datasets, as the full list in the settings; never a base URL or a header.
+   */
+  @GET
+  @Path( "apis" )
+  public Response apiConnectionNames() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( java.util.Map.of( "connections",
+      service.get().apiConnectionNames().stream().map( n -> java.util.Map.of( "name", n ) ).collect( java.util.stream.Collectors.toList() ) ) ) ).build() );
+  }
+
+  /**
    * The files in a folder of a VFS connection matching a pattern, newest first: {@code {"files": [{name, modified,
    * size}]}}. The first is the one a remote file dataset reads.
    */

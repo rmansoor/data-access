@@ -1286,6 +1286,16 @@ public class DatasetService {
     }
   }
 
+  /**
+   * The API connections' names, sorted (CWBA-785): for the console's list of what a dataset author may read from.
+   * The same rule as {@link #apiConnections()}, and never a base URL or a header.
+   */
+  public List<String> apiConnectionNames() {
+    requireManage();
+    return sources.apiConnections().get().stream().map( org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection::getName )
+      .sorted( String.CASE_INSENSITIVE_ORDER ).collect( Collectors.toList() );
+  }
+
   /** The named API connections, as anyone who manages datasets sees them: names, addresses and header names. */
   public List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.View> apiConnections() {
     requireManage();
