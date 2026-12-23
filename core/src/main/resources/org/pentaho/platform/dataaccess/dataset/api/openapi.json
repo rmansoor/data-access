@@ -914,6 +914,18 @@
         }
       }
     },
+    "/data-access/api/v2/connections/apis": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listApiConnectionNames",
+        "summary": "The API connections' names",
+        "description": "CWBA-785. The named API connections a REST dataset may read from, by name only: never the base URL or a header, so the console can list them for everyone who manages datasets.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "object", "properties": { "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
     "/data-access/api/v2/connections/files": {
       "get": {
         "tags": ["Datasets"],

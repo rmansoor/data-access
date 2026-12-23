@@ -71,6 +71,7 @@ public class RemoteSourcesTest {
   private DatasetService service;
   private Path lake;
   private boolean admin = true;
+  private boolean manage = true;
   private final ApiConnections.InMemory apis = new ApiConnections.InMemory();
   private final org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.InMemory access =
     new org.pentaho.platform.dataaccess.dataset.source.FileConnectionAccess.InMemory( List.of(
@@ -142,7 +143,7 @@ public class RemoteSourcesTest {
 
       @Override
       public boolean canManage() {
-        return true;
+        return manage;
       }
 
       @Override
@@ -205,6 +206,25 @@ public class RemoteSourcesTest {
     s = service.get( "orders" );
     assertEquals( "orders-2026-12-03.csv", s.getDefinition().getSource().getFile().getRemote().getLastFile().getName() );
     assertEquals( 3, stagedRows( s ) );
+  }
+
+  @Test
+  public void theApiConnectionsNamesAreListedWithoutAddressesOrHeadersForAuthorsOnly() {
+    service.setApiConnections( List.of(
+      new ApiConnections.ApiConnection( "shop", "https://shop.internal.example/api", Map.of( "Authorization", "Bearer s3cr3t" ) ),
+      new ApiConnections.ApiConnection( "CRM", "https://crm.internal.example", Map.of() ) ) );
+    // another user who manages datasets, not an administrator: names only, sorted
+    admin = false;
+    assertEquals( List.of( "CRM", "shop" ), service.apiConnectionNames() );
+    assertFalse( service.apiConnectionNames().toString().contains( "internal.example" ) );
+    // a user who may not manage datasets sees none
+    manage = false;
+    try {
+      service.apiConnectionNames();
+      fail( "listed for a user who can't manage datasets" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    }
   }
 
   @Test
