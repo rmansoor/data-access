@@ -43,6 +43,9 @@ import java.util.NoSuchElementException;
 public class PlatformModelPublisher implements ModelPublisher {
 
   private final ConnectionProvider connections;
+  /** The SQL dialect a JDBC URL's connector plugin names, if a connector's URL prefixes match the URL. */
+  static volatile java.util.function.Function<String, java.util.Optional<String>> connectorTypes =
+    org.pentaho.platform.dataaccess.connector.NativeConnectors.Platform::platformDialectOfUrl;
 
   public PlatformModelPublisher( ConnectionProvider connections ) {
     this.connections = connections;
@@ -55,8 +58,10 @@ public class PlatformModelPublisher implements ModelPublisher {
   @Override
   public SqlDataSource dataSource( String connection ) {
     String product;
+    String url;
     try ( Connection c = connections.open( connection ) ) {
       product = c.getMetaData().getDatabaseProductName();
+      url = c.getMetaData().getURL();
     } catch ( NoSuchElementException e ) {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "source.connection", "No connection named \"" + connection + "\"",
         null, e );
@@ -73,6 +78,20 @@ public class PlatformModelPublisher implements ModelPublisher {
     } catch ( RuntimeException e ) {
       // A database Kettle has no type for: generic SQL, every field quoted.
       meta.setDatabaseType( "GENERIC" );
+    }
+    // A connector plugin's database (Trino, DuckDB, ...) has no SQL dialect of its own in the reporting layer, whether
+    // Kettle knew no type (GENERIC) or found the plugin's own Kettle type by its name (CONNECTOR_TRINO): both write
+    // generic SQL (TOP, which Trino hasn't). The dialect the plugin names (jdbc.platformDialect) is the right one.
+    String found = meta.getDatabaseInterface() == null ? "GENERIC" : meta.getDatabaseInterface().getPluginId();
+    if ( "GENERIC".equals( found ) || found != null && found.startsWith( "CONNECTOR_" ) ) {
+      String named = connectorTypes.apply( url ).orElse( null );
+      if ( named != null ) {
+        try {
+          meta.setDatabaseType( named );
+        } catch ( RuntimeException notKnown ) {
+          // keep what was found
+        }
+      }
     }
     meta.setQuoteAllFields( true );
     return ThinModelConverter.convertFromLegacy( meta );
