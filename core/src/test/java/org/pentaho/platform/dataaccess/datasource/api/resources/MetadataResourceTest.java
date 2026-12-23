@@ -385,4 +385,12 @@ public class MetadataResourceTest {
     assertEquals( 403, e.getResponse().getStatus() );
     assertEquals( "{\"error\":\"write permission needed\"}", e.getResponse().getEntity() );
   }
+
+  @Test
+  public void aCallerWhoMayNotImportGetsAPlain403() {
+    // CWBA-826: was a 500 with the exception's text
+    Response r = new MetadataResourceMock().buildServerErrorResponse( new PentahoAccessControlException( "Access Denied" ) );
+    assertEquals( 403, r.getStatus() );
+    assertEquals( Refusals.MESSAGE, r.getEntity() );
+  }
 }

@@ -343,8 +343,9 @@ public class MetadataResource {
     return Response.status( UNAUTHORIZED ).build();
   }
 
+  /** A caller who may not import metadata: 403 with a plain sentence, not a server error (CWBA-826). */
   protected Response buildServerErrorResponse( PentahoAccessControlException e ) {
-    return Response.serverError().entity( e.toString() ).build();
+    return Refusals.forbidden();
   }
 
   protected Response buildServerErrorResponse() {
