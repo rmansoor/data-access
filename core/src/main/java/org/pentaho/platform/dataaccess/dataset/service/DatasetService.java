@@ -1842,8 +1842,10 @@ public class DatasetService {
       LOG.info( "Modeling assistant: " + merged.getProvider() + " answered a test call" );
       return new AssistantTest( true, null );
     } catch ( RuntimeException e ) {
-      LOG.info( "Modeling assistant: " + merged.getProvider() + " failed a test call: " + e.getMessage() );
-      return new AssistantTest( false, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage() );
+      // never the key, nor the header that carried it (CWBA-811)
+      String error = org.pentaho.platform.dataaccess.dataset.assistant.Models.safeMessage( e, merged.getApiKey() );
+      LOG.info( "Modeling assistant: " + merged.getProvider() + " failed a test call: " + error );
+      return new AssistantTest( false, error );
     }
   }
 
@@ -1884,6 +1886,15 @@ public class DatasetService {
       incoming.setApiKey( saved.getProvider() == incoming.getProvider() ? saved.getApiKey() : null );
     } else if ( incoming.getApiKey().isBlank() ) {
       incoming.setApiKey( null );
+    } else {
+      // CWBA-811: a key sent is trimmed, and one with spaces or line breaks inside (pasted with the text around it) is
+      // refused before it is saved or tried. The message names the problem, never the key.
+      String key = incoming.getApiKey().strip();
+      if ( !org.pentaho.platform.dataaccess.dataset.assistant.Models.looksLikeKey( key ) ) {
+        throw new DatasetApiException( Code.VALIDATION_FAILED, "apiKey", org.pentaho.platform.dataaccess.dataset.assistant.Models.NOT_A_KEY,
+          List.of( new DatasetProblem( "apiKey", "has spaces or line breaks" ) ), null );
+      }
+      incoming.setApiKey( key );
     }
     org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider p = incoming.getProvider();
     if ( p == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM ) {
@@ -2035,8 +2046,10 @@ public class DatasetService {
         explanation = described.explanation();
         out.addAll( descriptions( d, described ) );
       } catch ( RuntimeException e ) {
-        LOG.warn( "The modeling assistant's language model failed for dataset " + id, e );
-        warnings.add( "The language model couldn't describe the dataset: " + e.getMessage() );
+        // the text only: the exception and its causes can quote the key or its header (CWBA-811)
+        String error = org.pentaho.platform.dataaccess.dataset.assistant.Models.safeMessage( e, settings.getApiKey() );
+        LOG.warn( "The modeling assistant's language model failed for dataset " + id + ": " + error );
+        warnings.add( "The language model couldn't describe the dataset: " + error );
       }
     }
     return new Suggestions( model == null ? org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE

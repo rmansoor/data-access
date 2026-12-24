@@ -24,9 +24,12 @@ import org.pentaho.di.core.plugins.PluginRegistry;
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
 import org.pentaho.platform.dataaccess.dataset.DatasetJson;
 import org.pentaho.platform.dataaccess.dataset.DatasetValidator;
+import org.pentaho.platform.dataaccess.dataset.LogCapture;
 import org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings;
+import org.pentaho.platform.dataaccess.dataset.assistant.ChatCompletionsModel;
 import org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel;
 import org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel;
+import org.pentaho.platform.dataaccess.dataset.assistant.Models;
 import org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel;
 import org.pentaho.platform.dataaccess.dataset.assistant.Suggestion;
 import org.pentaho.platform.dataaccess.dataset.model.InMemoryModelPublisher;
@@ -436,5 +439,118 @@ public class AssistantTest {
   public void theClaudeClientBuildsOnThePlatformsJackson() {
     // The SDK checks its Jackson at build time: the platform's 2.18 must do.
     assertNotNull( new ClaudeDescriptionModel( "sk-ant-test", null ) );
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-811: keys pasted with more than the key are refused, and no error or log line quotes a key.
+  // Every key here is made up.
+
+  private static AssistantSettings openAi( String key ) {
+    AssistantSettings s = new AssistantSettings();
+    s.setProvider( AssistantSettings.Provider.OPENAI );
+    s.setModel( "gpt-test" );
+    s.setApiKey( key );
+    return s;
+  }
+
+  private static void assertNoPieceOf( String key, String text ) {
+    for ( String piece : key.split( "[\\s\\p{Cntrl}\\u00a0]+" ) ) {
+      if ( piece.length() >= 4 ) {
+        assertFalse( "quotes '" + piece + "': " + text, text.contains( piece ) );
+      }
+    }
+  }
+
+  @Test
+  public void aKeyWithSpacesOrLineBreaksIsRefusedOnSaveAndTestWithoutEchoingIt() {
+    for ( String pasted : new String[] { "fake-key one-0123456789", "fake-key-line-one\nfake-key-line-two",
+      "Your key:\r\nfake-key-0123456789", "fake\tkey-0123456789", "fake-key\u00a0nbsp-0123456789", "fake-key\u0007bell-0123" } ) {
+      for ( boolean save : new boolean[] { true, false } ) {
+        try {
+          if ( save ) {
+            service.setAssistantSettings( openAi( pasted ) );
+          } else {
+            service.testAssistant( openAi( pasted ) );
+          }
+          fail( "accepted " + pasted.replaceAll( "\\p{Cntrl}", "?" ) );
+        } catch ( DatasetApiException e ) {
+          assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+          assertEquals( Models.NOT_A_KEY, e.getMessage() );
+          assertNoPieceOf( pasted, e.getMessage() + e.getProblems() );
+        }
+      }
+      withModel = true;
+      assertNull( "no call was made", told.get() );
+    }
+    assertEquals( "nothing saved", AssistantSettings.Provider.NONE, settings.get().getProvider() );
+    assertNull( settings.get().getApiKey() );
+  }
+
+  @Test
+  public void aKeyIsSavedTrimmed() {
+    service.setAssistantSettings( openAi( "  fake-key-0123456789 \n" ) );
+    assertEquals( "fake-key-0123456789", settings.get().getApiKey() );
+  }
+
+  @Test
+  public void theTestButtonNeverEchoesTheKeyInItsErrorOrTheLog() {
+    String key = "fake-key-0123456789";
+    withModel = true;
+    try ( LogCapture log = new LogCapture( "org.pentaho" ) ) {
+      // a provider quoting the key back, with and without "Bearer"
+      failWith = new IllegalStateException( "OpenAI answered 401: Incorrect API key provided: " + key );
+      String error = service.testAssistant( openAi( key ) ).getError();
+      assertEquals( "OpenAI answered 401: Incorrect API key provided: [key]", error );
+      failWith = new IllegalStateException( "rejected Authorization: Bearer some-other-token-value" );
+      assertEquals( "rejected Authorization: Bearer [key]", service.testAssistant( openAi( key ) ).getError() );
+      // the HTTP client refusing a header: its text quotes the value, so only a fixed text is shown
+      failWith = new IllegalArgumentException( "invalid header value for header Authorization: Bearer " + key );
+      error = service.testAssistant( openAi( key ) ).getError();
+      assertTrue( error, error.startsWith( "The request couldn't be sent: the API key has characters" ) );
+      assertNoPieceOf( key, error );
+      assertFalse( log.lines().isEmpty() );
+      assertNoPieceOf( key, String.join( "\n", log.lines() ) );
+    }
+  }
+
+  @Test
+  public void suggestionsNeverEchoTheKeyInWarningsOrTheLog() {
+    String key = "fake-key-0123456789";
+    service.create( orders() );
+    service.setAssistantSettings( openAi( key ) );
+    withModel = true;
+    try ( LogCapture log = new LogCapture( "org.pentaho" ) ) {
+      failWith = new IllegalStateException( "OpenAI answered 401: Incorrect API key provided: " + key,
+        new IllegalArgumentException( "invalid header value: Bearer " + key ) );
+      DatasetService.Suggestions s = service.suggestions( "orders", null );
+      assertTrue( s.getWarnings().toString(), s.getWarnings().contains(
+        "The language model couldn't describe the dataset: OpenAI answered 401: Incorrect API key provided: [key]" ) );
+      assertNoPieceOf( key, s.getWarnings().toString() );
+      String logged = String.join( "\n", log.lines() );
+      assertTrue( logged, logged.contains( "failed for dataset orders" ) );
+      assertNoPieceOf( key, logged );
+    }
+  }
+
+  @Test
+  public void aKeyALineBreakSlippedIntoFailsWithoutQuotingIt() {
+    // a key saved before this check: the JDK refuses the header before any request is sent, and quotes it
+    String key = "fake-key-line-one\nfake-key-line-two";
+    try {
+      ChatCompletionsModel.openAi( "http://127.0.0.1:9/v1", key, "gpt-test" ).describe( Models.TEST_INPUT );
+      fail();
+    } catch ( RuntimeException e ) {
+      String safe = Models.safeMessage( e, key );
+      assertTrue( safe, safe.startsWith( "The request couldn't be sent" ) );
+      assertNoPieceOf( key, safe );
+    }
+  }
+
+  @Test
+  public void whatLooksLikeAKey() {
+    assertTrue( Models.looksLikeKey( "sk-proj-AbC_123.xyz" ) );
+    for ( String bad : new String[] { null, "", "a b", "a\nb", "a\rb", "a\tb", "a\u00a0b", "a\u2028b", "a\u0000b" } ) {
+      assertFalse( String.valueOf( bad ), Models.looksLikeKey( bad ) );
+    }
   }
 }
