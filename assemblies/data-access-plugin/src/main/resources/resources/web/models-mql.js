@@ -22,7 +22,7 @@
 pentaho.pda.MqlHandler = function mqlHandler(sandbox) {
 	pentaho.pda.Handler.call(this, sandbox);
     this.type = pentaho.pda.SOURCE_TYPE_MQL;
-    this.METADATA_SERVICE_URL = '../../../../plugin/data-access/api/metadataDA';
+    this.METADATA_SERVICE_URL = '../../../../content/ws-run/metadataService'; 
 }
 
 inheritPrototype(pentaho.pda.MqlHandler, pentaho.pda.Handler); //borrow the parent's methods
@@ -61,7 +61,7 @@ pentaho.pda.MqlHandler.prototype.getSources = function(filter, callback) {
 
             // parse the XML
             var xml = parseXML( result ), 
-            nodes = xml.getElementsByTagName('modelInfo');
+            nodes = xml.getElementsByTagName('return');
             for( var idx=0; idx<nodes.length; idx++ ) {
                 each = this.addModelInfoFromNode( nodes[idx] ) || {};
 				each.addCapability(pentaho.pda.CAPABILITIES.HAS_DOWN_AXIS);
@@ -207,7 +207,7 @@ pentaho.pda.model.mql.prototype.discoverModelDetail = function() {
 	// parse the XML
 	var xml = parseXML( result );
     
-	var nodes = xml.getElementsByTagName('model');
+	var nodes = xml.getElementsByTagName('return');
 	if( nodes && nodes.length> 0 ) {
 		//return this.getDetailFromNode( nodes[0], modelAccess, datasourceConfig );
         // get the categories
@@ -305,7 +305,10 @@ pentaho.pda.model.mql.prototype.submitQuery = function( queryObject, rowLimit, c
             rowLimit = -1;
         }
     
-        var handleResultCallback = dojo.hitch(this, function(resultJson) {
+        var handleResultCallback = dojo.hitch(this, function(resultXml) {
+          var result = parseXML( resultXml );
+          var nodes = result.getElementsByTagName('return');
+          resultJson = this.getText( nodes[0] );
 //          alert(resultJson);
           var result = JSON.parse(resultJson);
           if (callback) {
@@ -345,7 +348,10 @@ pentaho.pda.model.mql.prototype.submitXmlQuery = function( queryObject, rowLimit
             var url = this.handler.METADATA_SERVICE_URL+'/doXmlQueryToCdaJson';
             var query = 'xml='+escape(xml)+'&rowLimit='+rowLimit;
 
-            resultJson =  pentahoGet( url, query );
+            var resultXml = pentahoGet( url, query );
+            var result = parseXML( resultXml );
+            var nodes = result.getElementsByTagName('return');
+            resultJson = this.getText( nodes[0] );
 //            alert(resultJson);
             var result = JSON.parse(resultJson);
             return result;
