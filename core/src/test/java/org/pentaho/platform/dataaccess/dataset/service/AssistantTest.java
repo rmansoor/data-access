@@ -455,7 +455,8 @@ public class AssistantTest {
 
   private static void assertNoPieceOf( String key, String text ) {
     for ( String piece : key.split( "[\\s\\p{Cntrl}\\u00a0]+" ) ) {
-      if ( piece.length() >= 4 ) {
+      // pieces as long as safeMessage takes out; shorter ones ("key:") can be ordinary words
+      if ( piece.length() >= 8 ) {
         assertFalse( "quotes '" + piece + "': " + text, text.contains( piece ) );
       }
     }
