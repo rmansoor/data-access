@@ -1011,6 +1011,27 @@
         "responses": { "200": { "description": "The connections, as GET answers" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
       }
     },
+    "/data-access/api/v2/settings/former-cloud-connections": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "The former cloud connections file",
+        "description": "CWBA-542. Administrators. Whether the former cloud connections file (/etc/datasets/secure/cloud-connections.json) is still there, when it last changed, the connections it holds (name, type, and whether each is still a VFS connection; never a secret), how many earlier versions it has, and whether it can be removed (`refusal` says why not). `present: false` and nothing else when it is gone.",
+        "responses": {
+          "200": { "description": "Its status", "content": { "application/json": { "schema": { "type": "object", "properties": { "present": { "type": "boolean" }, "changed": { "type": "integer", "description": "Last change, milliseconds since 1970" }, "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" }, "stillThere": { "type": "boolean" } } } }, "versions": { "type": "integer" }, "removable": { "type": "boolean" }, "refusal": { "type": "string" } }, "required": ["present"] } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "delete": {
+        "tags": ["Settings"],
+        "summary": "Remove the former cloud connections file",
+        "description": "CWBA-542. Administrators. Deletes the file permanently, not to the trash, and writes an audit line. Refused (409) when there is no former file, when its connections haven't been copied to vfs-connections.json yet, or when either file can't be read or trusted.",
+        "responses": {
+          "200": { "description": "Its status afterwards (`present: false`)", "content": { "application/json": { "schema": { "type": "object", "properties": { "present": { "type": "boolean" }, "changed": { "type": "integer", "description": "Last change, milliseconds since 1970" }, "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" }, "stillThere": { "type": "boolean" } } } }, "versions": { "type": "integer" }, "removable": { "type": "boolean" }, "refusal": { "type": "string" } }, "required": ["present"] } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "It can't be removed now; the message says why", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/data-access/api/v2/settings/transformations": {
       "get": {
         "tags": ["Settings"],
