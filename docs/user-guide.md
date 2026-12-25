@@ -1236,11 +1236,21 @@ The data settings are under **Administration › Data & pipelines**:
   - **Transformations for datasets**: the **Folder** that transformations behind datasets come from (by default
     `/public/datasets/transformations`; one only administrators can write, which each run checks), and **Allow steps
     that run code** (off by default).
-- **Modeling assistant**: **Offer the modeling assistant**, and the **Language model**: **None (rules on this server
-  only)**, Claude, OpenAI, Azure OpenAI, Google Gemini, or another OpenAI-compatible endpoint, with its model, endpoint
-  and API key. **Test** sends one made-up column, not your data, and saves nothing. With a language model, column names,
-  types, simple statistics and up to three values the author may see are sent to it for descriptions. Turned off, the
-  assistant is hidden from the editor.
+- **AI providers** (formerly Modeling assistant):
+  - **AI provider**: the one provider and model that every assistant uses: the modeling assistant here, the pipeline
+    assistant in Studio Pipelines and the widget assistant in Studio Dashboards. Choose **None**, Claude, OpenAI, Azure
+    OpenAI, Google Gemini, AWS Bedrock (region, access key ID, secret access key and an optional session token), or
+    another OpenAI-compatible endpoint, with the fields each needs. Keys, secrets and tokens are stored encrypted and
+    never shown again; leave a field empty to keep what is saved. Changing the provider never carries a saved key over
+    to the new one. **Test** sends one short message, none of your data, and saves nothing; when it fails it shows the
+    provider's own words, without any key.
+  - **Modeling assistant**: **Offer the modeling assistant**. With an AI provider set up, column names, types, simple
+    statistics and up to three values the author may see are sent to it for descriptions; without one, suggestions
+    come from rules on this server. Turned off, the assistant is hidden from the editor.
+  - The first time the page is opened after an upgrade, when no AI provider is set yet, the first assistant that had
+    its own provider set up becomes the provider of all: Datasets, then Studio Pipelines, then Studio Dashboards. Their
+    own settings are left as they were, for going back to an earlier version. The import, each save and each test are
+    written to the audit log (`org.pentaho.platform.ai.audit`): who, the provider and the model, never a key.
 - **Connector drivers**: see [Drivers that Helix doesn't ship](#drivers-that-helix-doesnt-ship).
 
 ### Secrets and their key

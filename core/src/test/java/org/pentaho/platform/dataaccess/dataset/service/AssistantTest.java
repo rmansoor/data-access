@@ -15,18 +15,20 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
 import org.pentaho.platform.dataaccess.dataset.DatasetJson;
 import org.pentaho.platform.dataaccess.dataset.DatasetValidator;
 import org.pentaho.platform.dataaccess.dataset.LogCapture;
+import org.pentaho.platform.dataaccess.dataset.ai.AiProviders;
 import org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings;
-import org.pentaho.platform.dataaccess.dataset.assistant.ChatCompletionsModel;
-import org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel;
 import org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel;
 import org.pentaho.platform.dataaccess.dataset.assistant.Models;
-import org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel;
+import org.pentaho.platform.dataaccess.dataset.assistant.SharedModel;
 import org.pentaho.platform.dataaccess.dataset.assistant.Suggestion;
 import org.pentaho.platform.dataaccess.dataset.model.InMemoryModelPublisher;
 import org.pentaho.platform.dataaccess.dataset.source.SourceAdapters;
 import org.pentaho.platform.dataaccess.dataset.source.SourceLimits;
 import org.pentaho.platform.dataaccess.dataset.source.TablesSourceAdapter;
 import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
+import org.pentaho.studio.common.ai.AiSettings;
+import org.pentaho.studio.common.ai.ChatProvider;
+import org.pentaho.studio.common.ai.Providers;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +48,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
-/** CWBA-79: the modeling assistant. */
+/** CWBA-79: the modeling assistant; since CWBA-968 on the AI provider shared by all assistants (CWBA-969). */
 public class AssistantTest {
 
   private Connection db;
@@ -62,6 +64,11 @@ public class AssistantTest {
   private boolean withModel;
   /** What the stand-in model throws, if anything (CWBA-751). */
   private RuntimeException failWith;
+  /** The shared AI provider setting, its audit lines, and the provider the Test button calls. */
+  private final AiProviders.InMemory shared = new AiProviders.InMemory();
+  private final List<String> audit = new ArrayList<>();
+  private ChatProvider testProvider;
+  private AiProviders ai;
 
   @BeforeClass
   public static void databaseTypes() throws Exception {
@@ -88,6 +95,7 @@ public class AssistantTest {
     }
     TablesSourceAdapter tables = new TablesSourceAdapter( TestConnections.pooled( db, "SampleData" ), SourceLimits.standard() );
     published = new InMemoryModelPublisher();
+    ai = new AiProviders( shared, List.of(), st -> testProvider != null ? testProvider : Providers.open( st ), audit::add, () -> 1000L );
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
       public boolean canView() {
@@ -110,7 +118,7 @@ public class AssistantTest {
       }
     }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ),
       new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( published ).withConnections( TestConnections.pooled( db, "SampleData" ) )
-        .withAssistant( settings ).withModels( s -> !withModel ? null : input -> {
+        .withAssistant( settings ).withAi( ai ).withModels( s -> !withModel || !s.ready() ? null : input -> {
           if ( failWith != null ) {
             throw failWith;
           }
@@ -203,12 +211,18 @@ public class AssistantTest {
     assertEquals( List.of(), again );
   }
 
+  private static AiSettings openAi( String key ) {
+    return new AiSettings( "openai", "gpt-test", "", "", "", key, "admin", 1L );
+  }
+
+  private JsonNode change( String json ) throws Exception {
+    return mapper.readTree( json );
+  }
+
   @Test
   public void turnedOffTheAssistantIsGoneFromTheApi() {
     service.create( orders() );
-    AssistantSettings off = new AssistantSettings();
-    off.setEnabled( false );
-    service.setAssistantSettings( off );
+    service.setAssistantEnabled( false );
     assertFalse( service.assistantSettings().isEnabled() );
     try {
       service.suggestions( "orders", null );
@@ -216,40 +230,168 @@ public class AssistantTest {
     } catch ( DatasetApiException e ) {
       assertEquals( DatasetApiException.Code.NOT_FOUND, e.getCode() );
     }
+    service.setAssistantEnabled( true );
+    assertTrue( service.assistantSettings().isEnabled() );
   }
 
   @Test
-  public void onlyAdministratorsChangeItAndTheKeyIsNeverShown() throws Exception {
-    AssistantSettings claude = new AssistantSettings();
-    claude.setProvider( AssistantSettings.Provider.CLAUDE );
-    claude.setApiKey( "sk-ant-secret" );
-    AssistantSettings.View view = service.setAssistantSettings( claude );
-    assertTrue( view.isApiKeySet() );
-    assertTrue( view.isSendsData() );
-    assertEquals( AssistantSettings.DEFAULT_CLAUDE_MODEL, view.getModel() );
-    assertFalse( mapper.writeValueAsString( view ), mapper.writeValueAsString( view ).contains( "sk-ant-secret" ) );
-    // A key left out keeps the saved one; an empty one removes it.
-    AssistantSettings again = new AssistantSettings();
-    again.setProvider( AssistantSettings.Provider.CLAUDE );
-    assertTrue( service.setAssistantSettings( again ).isApiKeySet() );
-    again.setApiKey( "" );
-    assertFalse( service.setAssistantSettings( again ).isApiKeySet() );
-    AssistantSettings onPrem = new AssistantSettings();
-    onPrem.setProvider( AssistantSettings.Provider.ON_PREM );
-    onPrem.setEndpoint( "llm.internal" );
-    try {
-      service.setAssistantSettings( onPrem );
-      fail();
-    } catch ( DatasetApiException e ) {
-      assertEquals( "endpoint", e.getPath() );
-    }
+  public void theAssistantShowsTheSharedProviderAndNeverAKey() throws Exception {
+    AssistantSettings.View none = service.assistantSettings();
+    assertEquals( AssistantSettings.Provider.NONE, none.getProvider() );
+    assertFalse( none.isApiKeySet() );
+    assertFalse( none.isSendsData() );
+
+    shared.write( openAi( "test-openai-key-0123" ) );
+    AssistantSettings.View v = service.assistantSettings();
+    assertEquals( AssistantSettings.Provider.OPENAI, v.getProvider() );
+    assertEquals( "OpenAI", v.getProviderLabel() );
+    assertEquals( "gpt-test", v.getModel() );
+    assertTrue( v.isApiKeySet() );
+    assertTrue( "OpenAI is outside the customer's network", v.isSendsData() );
+    assertFalse( mapper.writeValueAsString( v ).contains( "test-openai-key" ) );
+
+    shared.write( new AiSettings( "bedrock", "anthropic.claude-test", "", "", "", "secret-access-key-0123", "admin", 1L, "us-east-1",
+      "AKIAEXAMPLEEXAMPLE12", "" ) );
+    v = service.assistantSettings();
+    assertEquals( AssistantSettings.Provider.BEDROCK, v.getProvider() );
+    assertEquals( "AWS Bedrock", v.getProviderLabel() );
+    assertTrue( v.isSendsData() );
+    String shown = mapper.writeValueAsString( v );
+    assertFalse( shown, shown.contains( "secret-access-key" ) || shown.contains( "AKIA" ) || shown.contains( "us-east-1" ) );
+
+    shared.write( new AiSettings( "azure-openai", "", "https://sales.openai.azure.com", "sales-gpt", "2024-10-21", "test-azure-key", "admin",
+      1L ) );
+    v = service.assistantSettings();
+    assertEquals( AssistantSettings.Provider.AZURE_OPENAI, v.getProvider() );
+    assertEquals( "the deployment is the model", "sales-gpt", v.getModel() );
+    assertFalse( mapper.writeValueAsString( v ).contains( "sales.openai.azure.com" ) );
+
+    // A provider not set up completely is none, for the assistant.
+    shared.write( new AiSettings( "gemini", "gemini-test", "", "", "", "", "admin", 1L ) );
+    assertEquals( AssistantSettings.Provider.NONE, service.assistantSettings().getProvider() );
+  }
+
+  @Test
+  public void onlyAdministratorsSeeChangeOrTestTheProviderOrTurnTheAssistantOnOrOff() throws Exception {
     admin = false;
-    try {
-      service.setAssistantSettings( new AssistantSettings() );
-      fail();
-    } catch ( DatasetApiException e ) {
-      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+    for ( Runnable r : new Runnable[] { () -> service.setAssistantEnabled( false ), () -> service.aiProviders(),
+      () -> service.setAiProviders( mapper.createObjectNode().put( "provider", "claude" ) ),
+      () -> service.testAiProviders( mapper.createObjectNode() ) } ) {
+      try {
+        r.run();
+        fail();
+      } catch ( DatasetApiException e ) {
+        assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
+      }
     }
+    assertEquals( "nothing saved", List.of(), audit );
+    assertTrue( "the assistant itself is still on for its users", service.assistantSettings().isEnabled() );
+  }
+
+  @Test
+  public void administratorsSaveTheProviderAndTheKeyIsNeverShownOrLogged() throws Exception {
+    try ( LogCapture log = new LogCapture( "org.pentaho" ) ) {
+      java.util.Map<String, Object> v = service.setAiProviders( change( "{\"provider\":\"openai\",\"model\":\"gpt-test\",\"apiKey\":\"test-openai-key-0123\"}" ) );
+      assertEquals( "openai", v.get( "provider" ) );
+      assertEquals( true, v.get( "keySaved" ) );
+      assertEquals( true, v.get( "ready" ) );
+      assertFalse( mapper.writeValueAsString( v ).contains( "test-openai-key" ) );
+      assertEquals( "test-openai-key-0123", shared.read().apiKey() );
+      assertEquals( "admin", shared.read().updatedBy() );
+      // A key left out is kept for the same provider; another provider doesn't get it.
+      service.setAiProviders( change( "{\"model\":\"gpt-other\"}" ) );
+      assertEquals( "test-openai-key-0123", shared.read().apiKey() );
+      v = service.setAiProviders( change( "{\"provider\":\"gemini\",\"model\":\"gemini-test\"}" ) );
+      assertEquals( false, v.get( "keySaved" ) );
+      assertEquals( List.of( "apiKey" ), v.get( "missing" ) );
+      assertEquals( "", shared.read().apiKey() );
+      assertNoPieceOf( "test-openai-key-0123", String.join( "\n", log.lines() ) + audit );
+    }
+    assertEquals( List.of( "ai-providers save by=\"admin\" provider=openai model=\"gpt-test\" key=changed result=ok",
+      "ai-providers save by=\"admin\" provider=openai model=\"gpt-other\" key=kept result=ok",
+      "ai-providers save by=\"admin\" provider=gemini model=\"gemini-test\" key=cleared result=ok" ), audit );
+    try {
+      service.setAiProviders( change( "{\"provider\":\"azure-openai\",\"endpoint\":\"http://sales.openai.azure.com\"}" ) );
+      fail( "Azure is https only" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+      assertEquals( "The endpoint must be an https:// address.", e.getMessage() );
+    }
+    try {
+      service.setAiProviders( change( "{\"provider\":\"openai\",\"apiKey\":\"fake-key one-0123456789\"}" ) );
+      fail( "a key with a space" );
+    } catch ( DatasetApiException e ) {
+      assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
+      assertNoPieceOf( "fake-key one-0123456789", e.getMessage() );
+    }
+    assertEquals( "gemini", shared.read().provider() );
+  }
+
+  @Test
+  public void theTestButtonMakesOneCallSavesNothingAndNeverEchoesTheKey() throws Exception {
+    List<org.pentaho.studio.common.ai.Chat.Request> calls = new ArrayList<>();
+    testProvider = new ChatProvider() {
+      @Override
+      public String id() {
+        return "openai";
+      }
+
+      @Override
+      public org.pentaho.studio.common.ai.Chat.Reply chat( org.pentaho.studio.common.ai.Chat.Request r ) {
+        calls.add( r );
+        if ( failWith != null ) {
+          throw failWith;
+        }
+        return new org.pentaho.studio.common.ai.Chat.Reply( new org.pentaho.studio.common.ai.Chat.Assistant(
+          List.of( org.pentaho.studio.common.ai.Chat.Block.text( "OK" ) ), "openai", null ), org.pentaho.studio.common.ai.Chat.Stop.END,
+          null );
+      }
+    };
+    AiProviders.Test t = service.testAiProviders( change( "{\"provider\":\"gemini\"}" ) );
+    assertFalse( t.ok() );
+    assertEquals( "Not set up completely: model, apiKey missing.", t.error() );
+    assertEquals( "no call for a provider not set up", 0, calls.size() );
+
+    String key = "test-openai-key-0123456789";
+    t = service.testAiProviders( change( "{\"provider\":\"openai\",\"model\":\"gpt-test\",\"apiKey\":\"" + key + "\"}" ) );
+    assertTrue( t.ok() );
+    assertNull( t.error() );
+    assertEquals( 1, calls.size() );
+    assertFalse( "nothing saved", shared.exists() );
+
+    failWith = new IllegalStateException( "OpenAI answered 401: Incorrect API key provided: " + key );
+    t = service.testAiProviders( change( "{\"provider\":\"openai\",\"model\":\"gpt-test\",\"apiKey\":\"" + key + "\"}" ) );
+    assertFalse( t.ok() );
+    assertEquals( "OpenAI answered 401: Incorrect API key provided: [key]", t.error() );
+    failWith = new org.pentaho.studio.common.ai.ProviderError( 429, "OpenAI: rate limit reached" );
+    t = service.testAiProviders( change( "{\"provider\":\"openai\",\"model\":\"gpt-test\",\"apiKey\":\"" + key + "\"}" ) );
+    assertEquals( "OpenAI: rate limit reached", t.error() );
+    assertNoPieceOf( key, audit.toString() );
+    assertEquals( "ai-providers test by=\"admin\" provider=openai model=\"gpt-test\" result=failed", audit.get( audit.size() - 1 ) );
+    assertFalse( "nothing saved", shared.exists() );
+
+    // A key left out is the saved one.
+    shared.write( openAi( key ) );
+    failWith = null;
+    assertTrue( service.testAiProviders( mapper.createObjectNode() ).ok() );
+  }
+
+  @Test
+  public void datasetsOwnSettingsTakeOnlyTheSwitch() {
+    org.pentaho.platform.dataaccess.dataset.api.DatasetSettingsResource api = new org.pentaho.platform.dataaccess.dataset.api.DatasetSettingsResource(
+      () -> service );
+    jakarta.ws.rs.core.Response r = api.setAssistant( "{\"enabled\":true,\"provider\":\"CLAUDE\",\"apiKey\":\"test-claude-key-0123\"}" );
+    assertEquals( 422, r.getStatus() );
+    assertTrue( String.valueOf( r.getEntity() ), String.valueOf( r.getEntity() ).contains( "Administration, AI providers" ) );
+    assertFalse( String.valueOf( r.getEntity() ).contains( "test-claude-key" ) );
+    assertEquals( 400, api.setAssistant( "{\"enabled\":\"yes\"}" ).getStatus() );
+    assertEquals( 200, api.setAssistant( "{\"enabled\":false}" ).getStatus() );
+    assertFalse( settings.get().isEnabled() );
+    assertEquals( 200, api.getAiProviders().getStatus() );
+    admin = false;
+    assertEquals( 403, api.getAiProviders().getStatus() );
+    assertEquals( 403, api.setAiProviders( "{\"provider\":\"claude\"}" ).getStatus() );
+    assertEquals( 403, api.testAiProviders( "" ).getStatus() );
   }
 
   @Test
@@ -265,10 +407,7 @@ public class AssistantTest {
     service.create( d );
     viewer = new Viewer( "pat", List.of( "France" ), a -> null );
     withModel = true;
-    AssistantSettings onPrem = new AssistantSettings();
-    onPrem.setProvider( AssistantSettings.Provider.ON_PREM );
-    onPrem.setEndpoint( "http://llm.internal/v1" );
-    service.setAssistantSettings( onPrem );
+    shared.write( new AiSettings( "openai-compatible", "llama3", "http://llm.internal/v1", "", "", "", "admin", 1L ) );
 
     DatasetService.Suggestions s = service.suggestions( "orders", null );
     assertEquals( AssistantSettings.Provider.ON_PREM, s.getProvider() );
@@ -287,161 +426,48 @@ public class AssistantTest {
   }
 
   @Test
-  public void theOnPremEndpointIsAnOpenAiCompatibleChat() throws Exception {
+  public void aProviderNotSetUpCompletelyIsAWarningNotACall() {
+    service.create( orders() );
+    withModel = true;
+    shared.write( new AiSettings( "azure-openai", "", "https://sales.openai.azure.com", "", "", "", "admin", 1L ) );
+    DatasetService.Suggestions s = service.suggestions( "orders", null );
+    assertEquals( AssistantSettings.Provider.NONE, s.getProvider() );
+    assertNull( told.get() );
+    assertTrue( s.getWarnings().toString(), s.getWarnings().contains(
+      "The AI provider isn't set up completely (deployment, apiVersion, apiKey missing): descriptions weren't suggested" ) );
+  }
+
+  @Test
+  public void theSharedProviderAnswersThroughAnOpenAiCompatibleEndpoint() throws Exception {
     HttpServer server = HttpServer.create( new InetSocketAddress( "127.0.0.1", 0 ), 0 );
     AtomicReference<String> asked = new AtomicReference<>();
     server.createContext( "/v1/chat/completions", ex -> {
       asked.set( new String( ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8 ) );
-      byte[] answer = ( "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":"
+      byte[] answer = ( "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":"
         + mapper.writeValueAsString( "{\"explanation\":\"Sales.\",\"columns\":[{\"name\":\"status\",\"description\":\"Order state\"}],"
-        + "\"measures\":[],\"extra\":1}" ) + "}}]}" ).getBytes( StandardCharsets.UTF_8 );
+        + "\"measures\":[]}" ) + "}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}" ).getBytes( StandardCharsets.UTF_8 );
       ex.sendResponseHeaders( 200, answer.length );
       ex.getResponseBody().write( answer );
       ex.close();
     } );
     server.start();
     try {
-      DescriptionModel model = new OnPremDescriptionModel( "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/", "llama3", null );
+      AiSettings local = new AiSettings( "openai-compatible", "llama3", "http://127.0.0.1:" + server.getAddress().getPort() + "/v1", "", "", "",
+        "admin", 1L );
+      DescriptionModel model = new SharedModel( Providers.open( local ) );
       DescriptionModel.Output out = model.describe( new DescriptionModel.Input( "Orders", null, List.of(), List.of(), List.of() ) );
       assertEquals( "Sales.", out.explanation() );
       assertEquals( "Order state", out.columns().get( 0 ).description() );
       JsonNode request = mapper.readTree( asked.get() );
       assertEquals( "llama3", request.get( "model" ).asText() );
-      assertEquals( "json_object", request.get( "response_format" ).get( "type" ).asText() );
+      assertTrue( asked.get(), request.toString().contains( "explanation" ) );
     } finally {
       server.stop( 0 );
     }
   }
 
-  @Test
-  public void openAiAzureAndGeminiAreSavedLikeClaudeAndSendData() throws Exception {
-    AssistantSettings openAi = new AssistantSettings();
-    openAi.setProvider( AssistantSettings.Provider.OPENAI );
-    openAi.setModel( "gpt-test" );
-    openAi.setApiKey( "test-openai-key" );
-    AssistantSettings.View v = service.setAssistantSettings( openAi );
-    assertTrue( v.isApiKeySet() );
-    assertTrue( "OpenAI is outside the customer's network", v.isSendsData() );
-    assertFalse( mapper.writeValueAsString( v ).contains( "test-openai-key" ) );
-
-    // Switching provider doesn't hand the saved key to the next one.
-    AssistantSettings gemini = new AssistantSettings();
-    gemini.setProvider( AssistantSettings.Provider.GEMINI );
-    gemini.setModel( "gemini-test" );
-    v = service.setAssistantSettings( gemini );
-    assertFalse( v.isApiKeySet() );
-    assertTrue( v.isSendsData() );
-
-    AssistantSettings azure = new AssistantSettings();
-    azure.setProvider( AssistantSettings.Provider.AZURE_OPENAI );
-    azure.setEndpoint( "http://sales.openai.azure.com" );
-    azure.setDeployment( "sales-gpt" );
-    azure.setApiVersion( "2024-10-21" );
-    try {
-      service.setAssistantSettings( azure );
-      fail( "Azure is https only" );
-    } catch ( DatasetApiException e ) {
-      assertEquals( "endpoint", e.getPath() );
-    }
-    azure.setEndpoint( "https://sales.openai.azure.com" );
-    azure.setDeployment( "sales/../gpt" );
-    try {
-      service.setAssistantSettings( azure );
-      fail( "a deployment is a name, not a path" );
-    } catch ( DatasetApiException e ) {
-      assertEquals( "deployment", e.getPath() );
-    }
-    azure.setDeployment( "sales-gpt" );
-    azure.setApiKey( "test-azure-key" );
-    v = service.setAssistantSettings( azure );
-    assertEquals( "sales-gpt", v.getDeployment() );
-    assertEquals( "2024-10-21", v.getApiVersion() );
-    assertTrue( v.isSendsData() );
-    assertEquals( "test-azure-key", settings.get().getApiKey() );
-  }
-
-  @Test
-  public void onPremSettingsSavedBeforeKeepWorking() throws Exception {
-    // As saved before CWBA-751.
-    AssistantSettings old = mapper.readValue( "{\"enabled\":true,\"provider\":\"ON_PREM\",\"model\":\"llama3\","
-      + "\"endpoint\":\"http://llm.internal/v1\"}", AssistantSettings.class );
-    settings.set( old );
-    AssistantSettings.View v = service.assistantSettings();
-    assertEquals( AssistantSettings.Provider.ON_PREM, v.getProvider() );
-    assertFalse( "an endpoint on the customer's network", v.isSendsData() );
-    assertTrue( new SourceAdapters( new ArrayList<>() ).model( settings.get() ) instanceof OnPremDescriptionModel );
-    // Saved again unchanged, its key stays.
-    AssistantSettings withKey = settings.get();
-    withKey.setApiKey( "test-local-key" );
-    settings.set( withKey );
-    AssistantSettings again = mapper.readValue( "{\"enabled\":true,\"provider\":\"ON_PREM\",\"model\":\"llama3\","
-      + "\"endpoint\":\"http://llm.internal/v1\"}", AssistantSettings.class );
-    assertTrue( service.setAssistantSettings( again ).isApiKeySet() );
-  }
-
-  @Test
-  public void theTestButtonMakesOneCallAndGivesTheProvidersError() {
-    AssistantSettings openAi = new AssistantSettings();
-    openAi.setProvider( AssistantSettings.Provider.OPENAI );
-    openAi.setModel( "gpt-test" );
-    openAi.setApiKey( "test-openai-key" );
-
-    withModel = false;
-    DatasetService.AssistantTest t = service.testAssistant( openAi );
-    assertFalse( t.isOk() );
-    assertTrue( t.getError(), t.getError().startsWith( "The language model isn't set up completely" ) );
-
-    withModel = true;
-    t = service.testAssistant( openAi );
-    assertTrue( t.isOk() );
-    assertNull( t.getError() );
-    assertEquals( "Connection test", told.get().dataset() );
-    assertEquals( "nothing saved", AssistantSettings.Provider.NONE, settings.get().getProvider() );
-
-    failWith = new IllegalStateException( "OpenAI answered 429: Rate limit reached" );
-    t = service.testAssistant( openAi );
-    assertFalse( t.isOk() );
-    assertEquals( "OpenAI answered 429: Rate limit reached", t.getError() );
-
-    admin = false;
-    try {
-      service.testAssistant( openAi );
-      fail();
-    } catch ( DatasetApiException e ) {
-      assertEquals( DatasetApiException.Code.FORBIDDEN, e.getCode() );
-    }
-  }
-
-  @Test
-  public void eachProviderSaysWhatItStillNeeds() {
-    AssistantSettings azure = new AssistantSettings();
-    azure.setProvider( AssistantSettings.Provider.AZURE_OPENAI );
-    azure.setEndpoint( "https://sales.openai.azure.com" );
-    DatasetService.AssistantTest t = service.testAssistant( azure );
-    assertEquals( "The language model isn't set up completely (no API key, no deployment, no API version)", t.getError() );
-    AssistantSettings gemini = new AssistantSettings();
-    gemini.setProvider( AssistantSettings.Provider.GEMINI );
-    gemini.setApiKey( "test-gemini-key" );
-    assertEquals( "The language model isn't set up completely (no model)", service.testAssistant( gemini ).getError() );
-  }
-
-  @Test
-  public void theClaudeClientBuildsOnThePlatformsJackson() {
-    // The SDK checks its Jackson at build time: the platform's 2.18 must do.
-    assertNotNull( new ClaudeDescriptionModel( "sk-ant-test", null ) );
-  }
-
   // ------------------------------------------------------------------------------------------------
-  // CWBA-811: keys pasted with more than the key are refused, and no error or log line quotes a key.
-  // Every key here is made up.
-
-  private static AssistantSettings openAi( String key ) {
-    AssistantSettings s = new AssistantSettings();
-    s.setProvider( AssistantSettings.Provider.OPENAI );
-    s.setModel( "gpt-test" );
-    s.setApiKey( key );
-    return s;
-  }
+  // CWBA-811: no error or log line quotes a key. Every key here is made up.
 
   private static void assertNoPieceOf( String key, String text ) {
     for ( String piece : key.split( "[\\s\\p{Cntrl}\\u00a0]+" ) ) {
@@ -453,62 +479,10 @@ public class AssistantTest {
   }
 
   @Test
-  public void aKeyWithSpacesOrLineBreaksIsRefusedOnSaveAndTestWithoutEchoingIt() {
-    for ( String pasted : new String[] { "fake-key one-0123456789", "fake-key-line-one\nfake-key-line-two",
-      "Your key:\r\nfake-key-0123456789", "fake\tkey-0123456789", "fake-key\u00a0nbsp-0123456789", "fake-key\u0007bell-0123" } ) {
-      for ( boolean save : new boolean[] { true, false } ) {
-        try {
-          if ( save ) {
-            service.setAssistantSettings( openAi( pasted ) );
-          } else {
-            service.testAssistant( openAi( pasted ) );
-          }
-          fail( "accepted " + pasted.replaceAll( "\\p{Cntrl}", "?" ) );
-        } catch ( DatasetApiException e ) {
-          assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
-          assertEquals( Models.NOT_A_KEY, e.getMessage() );
-          assertNoPieceOf( pasted, e.getMessage() + e.getProblems() );
-        }
-      }
-      withModel = true;
-      assertNull( "no call was made", told.get() );
-    }
-    assertEquals( "nothing saved", AssistantSettings.Provider.NONE, settings.get().getProvider() );
-    assertNull( settings.get().getApiKey() );
-  }
-
-  @Test
-  public void aKeyIsSavedTrimmed() {
-    service.setAssistantSettings( openAi( "  fake-key-0123456789 \n" ) );
-    assertEquals( "fake-key-0123456789", settings.get().getApiKey() );
-  }
-
-  @Test
-  public void theTestButtonNeverEchoesTheKeyInItsErrorOrTheLog() {
-    String key = "fake-key-0123456789";
-    withModel = true;
-    try ( LogCapture log = new LogCapture( "org.pentaho" ) ) {
-      // a provider quoting the key back, with and without "Bearer"
-      failWith = new IllegalStateException( "OpenAI answered 401: Incorrect API key provided: " + key );
-      String error = service.testAssistant( openAi( key ) ).getError();
-      assertEquals( "OpenAI answered 401: Incorrect API key provided: [key]", error );
-      failWith = new IllegalStateException( "rejected Authorization: Bearer some-other-token-value" );
-      assertEquals( "rejected Authorization: Bearer [key]", service.testAssistant( openAi( key ) ).getError() );
-      // the HTTP client refusing a header: its text quotes the value, so only a fixed text is shown
-      failWith = new IllegalArgumentException( "invalid header value for header Authorization: Bearer " + key );
-      error = service.testAssistant( openAi( key ) ).getError();
-      assertTrue( error, error.startsWith( "The request couldn't be sent: the API key has characters" ) );
-      assertNoPieceOf( key, error );
-      assertFalse( log.lines().isEmpty() );
-      assertNoPieceOf( key, String.join( "\n", log.lines() ) );
-    }
-  }
-
-  @Test
   public void suggestionsNeverEchoTheKeyInWarningsOrTheLog() {
     String key = "fake-key-0123456789";
     service.create( orders() );
-    service.setAssistantSettings( openAi( key ) );
+    shared.write( openAi( key ) );
     withModel = true;
     try ( LogCapture log = new LogCapture( "org.pentaho" ) ) {
       failWith = new IllegalStateException( "OpenAI answered 401: Incorrect API key provided: " + key,
@@ -520,20 +494,6 @@ public class AssistantTest {
       String logged = String.join( "\n", log.lines() );
       assertTrue( logged, logged.contains( "failed for dataset orders" ) );
       assertNoPieceOf( key, logged );
-    }
-  }
-
-  @Test
-  public void aKeyALineBreakSlippedIntoFailsWithoutQuotingIt() {
-    // a key saved before this check: the JDK refuses the header before any request is sent, and quotes it
-    String key = "fake-key-line-one\nfake-key-line-two";
-    try {
-      ChatCompletionsModel.openAi( "http://127.0.0.1:9/v1", key, "gpt-test" ).describe( Models.TEST_INPUT );
-      fail();
-    } catch ( RuntimeException e ) {
-      String safe = Models.safeMessage( e, key );
-      assertTrue( safe, safe.startsWith( "The request couldn't be sent" ) );
-      assertNoPieceOf( key, safe );
     }
   }
 

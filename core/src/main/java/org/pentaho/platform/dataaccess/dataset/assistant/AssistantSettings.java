@@ -42,11 +42,39 @@ public class AssistantSettings {
     /** Azure OpenAI: the resource's endpoint, a deployment, an API version and a key. */
     AZURE_OPENAI,
     /** Google's Gemini API: a key and a model. */
-    GEMINI;
+    GEMINI,
+    /** AWS Bedrock: a region, a model and an access key (CWBA-965); only through the shared AI provider. */
+    BEDROCK;
+
+    /**
+     * The shared AI provider (CWBA-968) as this assistant has named providers since CWBA-79: NONE when none is set up,
+     * ON_PREM for another OpenAI-compatible endpoint.
+     */
+    public static Provider of( org.pentaho.studio.common.ai.AiSettings ai ) {
+      if ( ai == null || !ai.ready() || ai.provider() == null ) {
+        return NONE;
+      }
+      switch ( ai.provider() ) {
+        case "claude":
+          return CLAUDE;
+        case "openai":
+          return OPENAI;
+        case "azure-openai":
+          return AZURE_OPENAI;
+        case "gemini":
+          return GEMINI;
+        case "bedrock":
+          return BEDROCK;
+        case "openai-compatible":
+          return ON_PREM;
+        default:
+          return NONE;
+      }
+    }
 
     /** Whether the provider is outside the customer's network, so suggestions send column facts to it. */
     public boolean sendsData() {
-      return this == CLAUDE || this == OPENAI || this == AZURE_OPENAI || this == GEMINI;
+      return this == CLAUDE || this == OPENAI || this == AZURE_OPENAI || this == GEMINI || this == BEDROCK;
     }
 
     /** Whether it can't work without a key. */
@@ -131,9 +159,14 @@ public class AssistantSettings {
   @JsonPropertyOrder( { "enabled", "provider", "model", "endpoint", "deployment", "apiVersion", "apiKeySet", "sendsData" } )
   public static final class View {
     private final AssistantSettings s;
+    private final org.pentaho.studio.common.ai.AiSettings ai;
+    private final Provider provider;
 
-    public View( AssistantSettings s ) {
+    /** Whether Datasets' assistant is on (its own setting) and the shared AI provider (CWBA-968), without its key. */
+    public View( AssistantSettings s, org.pentaho.studio.common.ai.AiSettings ai ) {
       this.s = s;
+      this.ai = ai == null ? org.pentaho.studio.common.ai.AiSettings.none() : ai;
+      this.provider = Provider.of( this.ai );
     }
 
     public boolean isEnabled() {
@@ -141,34 +174,32 @@ public class AssistantSettings {
     }
 
     public Provider getProvider() {
-      return s.getProvider();
+      return provider;
     }
 
+    /** The model (the deployment for Azure OpenAI); never an address or a key. */
     public String getModel() {
-      return s.getProvider() == Provider.CLAUDE && ( s.getModel() == null || s.getModel().isBlank() ) ? DEFAULT_CLAUDE_MODEL : s.getModel();
+      Object m = ai.summary().get( "model" );
+      return provider == Provider.NONE || m == null || m.toString().isEmpty() ? null : m.toString();
     }
 
-    public String getEndpoint() {
-      return s.getEndpoint();
+    /** The AI provider's name as administrators see it, such as "AWS Bedrock". */
+    public String getProviderLabel() {
+      Object l = ai.summary().get( "label" );
+      return provider == Provider.NONE || l == null ? null : l.toString();
     }
 
-    public String getDeployment() {
-      return s.getDeployment();
-    }
-
-    public String getApiVersion() {
-      return s.getApiVersion();
-    }
-
+    /** Whether the shared AI provider is set up completely (the field's old name: the key was the last thing to set). */
     public boolean isApiKeySet() {
-      return s.getApiKey() != null && !s.getApiKey().isBlank();
+      return provider != Provider.NONE;
     }
 
-    /** Whether suggestions send anything outside the server (Claude, OpenAI, Azure OpenAI, Gemini). */
+    /** Whether suggestions send anything outside the server (every provider but an endpoint of your own). */
     public boolean isSendsData() {
-      return s.isEnabled() && s.getProvider().sendsData();
+      return s.isEnabled() && provider.sendsData();
     }
   }
+
 
   /** Where the settings are kept. */
   public interface Store {
