@@ -33,6 +33,7 @@ import jakarta.ws.rs.core.Response;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNull;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doReturn;
@@ -162,6 +163,25 @@ public class JDBCDatasourceResourceTest {
 
     assertEquals( Response.Status.NOT_MODIFIED.getStatusCode(), response.getStatus() );
     verify( service, times( 1 ) ).addConnection( connection );
+  }
+
+  /**
+   * CWBA-971: PUT to another name with a connection whose own name is taken (such as PUT .../connection/test with the
+   * Healthcare connection) tried to add a second Healthcare and answered an error page. It is refused, and nothing added.
+   */
+  @Test
+  public void addingUnderAnotherAddressAConnectionWhoseNameIsTakenIsAConflict() throws Exception {
+    connection.setName( "Healthcare" );
+    connection.setPassword( null );
+    doThrow( mock( ConnectionServiceException.class ) ).when( service ).getConnectionByName( "test" );
+    doReturn( new DatabaseConnection() ).when( service ).getConnectionByName( "Healthcare" );
+
+    Response response = resource.addOrUpdate( "test", (DatabaseConnection) connection );
+
+    assertEquals( Response.Status.CONFLICT.getStatusCode(), response.getStatus() );
+    assertEquals( "text/plain", String.valueOf( response.getMediaType() ) );
+    assertTrue( String.valueOf( response.getEntity() ).contains( "\"Healthcare\" already exists" ) );
+    verify( service, never() ).addConnection( any() );
   }
 
   @Test
