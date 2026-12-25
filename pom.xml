@@ -53,7 +53,7 @@
     <jakarta.servlet.version>6.0.0</jakarta.servlet.version>
     <jaxb-runtime.version>4.0.5</jaxb-runtime.version>
     <jersey3.version>3.1.10</jersey3.version>
-    <jackson2.version>2.18.2</jackson2.version>
+    <jackson2.version>2.18.13</jackson2.version>
     <mockito-core.version>5.14.2</mockito-core.version>
     <pentaho-reporting.version>10.1.0.0-SNAPSHOT</pentaho-reporting.version>
     <hibernate-core.version>5.4.24.Final</hibernate-core.version>

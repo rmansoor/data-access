@@ -69,16 +69,33 @@ public class FileUploadServiceTest {
     String fileName = uuid.toString();
     MockHttpSession session = new MockHttpSession(null, "12345678901234567890"); //$NON-NLS-1$
     // spring-test's mock servlet classes are javax-based; use Mockito mocks of the Jakarta interfaces instead
-    byte[] content = "--boundary--\r\n".getBytes(); //$NON-NLS-1$
+    StringBuffer content = new StringBuffer();
+    content.append("--boundary\r\n"); //$NON-NLS-1$
+    content
+        .append("Content-Disposition: form-data; name=uploadFormElement; filename=test_file.csv\r\nContent-Type: multipart/form-data\r\n\r\n"); //$NON-NLS-1$ 
+
+    content.append("REGIONC,NWEIGHT,HD65,xdate,Location,charlen,xfactor,Flag\r\n"); //$NON-NLS-1$
+    content.append("3,25677.96525,1231,1/1/10,Afghanistan,11,111.9090909,0\r\n"); //$NON-NLS-1$
+    content.append("4,24261.81026,1663,1/2/10,Albania,7,237.5714286,0\r\n"); //$NON-NLS-1$
+    content.append("2,31806.29502,5221,1/3/10,Algeria,7,745.8571429,1\r\n");//$NON-NLS-1$
+    content.append("4,22345.39749,5261,1/4/10,American Samoa,14,375.7857143,1\r\n");//$NON-NLS-1$
+    content.append("4,22345.39749,5261,1/4/10,American Samoa,14,375.7857143,1\r\n");//$NON-NLS-1$
+    content.append("3,25677.96525,1231,1/1/10,Afghanistan,11,111.9090909,0\r\n");//$NON-NLS-1$
+    content.append("4,24261.81026,1663,1/2/10,Albania,7,237.5714286,0\r\n");//$NON-NLS-1$
+    content.append("2,31806.29502,5221,1/3/10,Algeria,7,745.8571429,1\r\n");//$NON-NLS-1$
+    content.append("4,22345.39749,5261,1/4/10,American Samoa,14,375.7857143,1\r\n");//$NON-NLS-1$
+
+    content.append("--boundary--\r\n"); //$NON-NLS-1$
+    byte[] contentBytes = content.toString().getBytes();
     HttpServletRequest request = Mockito.mock( HttpServletRequest.class );
     Mockito.when( request.getMethod() ).thenReturn( "POST" ); //$NON-NLS-1$
     Mockito.when( request.getSession() ).thenReturn( session );
     Mockito.when( request.getParameter( "file_name" ) ).thenReturn( fileName ); //$NON-NLS-1$
     Mockito.when( request.getParameter( "mark_temporary" ) ).thenReturn( "true" ); //$NON-NLS-1$ //$NON-NLS-2$
     Mockito.when( request.getContentType() ).thenReturn( "multipart/form-data; boundary=boundary" ); //$NON-NLS-1$
-    Mockito.when( request.getContentLength() ).thenReturn( content.length );
-    Mockito.when( request.getContentLengthLong() ).thenReturn( (long) content.length );
-    Mockito.when( request.getInputStream() ).thenReturn( new FakeServletInputStream( content ) );
+    Mockito.when( request.getContentLength() ).thenReturn( contentBytes.length );
+    Mockito.when( request.getContentLengthLong() ).thenReturn( (long) contentBytes.length );
+    Mockito.when( request.getInputStream() ).thenReturn( new FakeServletInputStream( contentBytes ) );
     UploadFileDebugServlet uploadServlet = new UploadFileDebugServlet();
     StringWriter responseContent = new StringWriter();
     PrintWriter responseWriter = new PrintWriter( responseContent );
