@@ -358,6 +358,15 @@ public class JDBCDatasourceResource {
         }
       }
 
+      // CWBA-971: a new address with a connection whose own name is taken (PUT .../connection/test with Healthcare's
+      // settings) would add a second Healthcare, which the repository refuses with an error page: say so instead
+      String name = connection.getName();
+      if ( StringUtils.isNotBlank( name ) && !name.equals( connectionName ) && exists( name ) ) {
+        return Response.status( Response.Status.CONFLICT )
+          .entity( "A connection named \"" + name + "\" already exists; change it at its own address" )
+          .type( "text/plain" ).build();
+      }
+
       return service.addConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
     } catch ( Throwable t ) {
       // CWBA-826: a caller who may not add or change connections gets a 403 with a plain sentence, not an error page
@@ -366,6 +375,15 @@ public class JDBCDatasourceResource {
       }
       logger.error( "Error " + t.getMessage() );
       return Response.serverError().build();
+    }
+  }
+
+  /** Whether a connection of that name exists; the service throws rather than answering null when it doesn't. */
+  private boolean exists( String name ) {
+    try {
+      return service.getConnectionByName( name ) != null;
+    } catch ( ConnectionServiceException | NullPointerException e ) {
+      return false;
     }
   }
 }
