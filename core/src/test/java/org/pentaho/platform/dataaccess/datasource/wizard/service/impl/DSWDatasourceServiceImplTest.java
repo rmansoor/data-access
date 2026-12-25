@@ -80,17 +80,18 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.anyBoolean;
-import static org.mockito.Mockito.anyString;
-import static org.mockito.Mockito.argThat;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.eq;
-import static org.mockito.Mockito.matches;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.matches;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -172,14 +173,14 @@ public class DSWDatasourceServiceImplTest {
         domain2Models.getLogicalModels().remove( modelToRemove );
         return null;
       }
-    } ).when( domainRepository ).removeModel( anyString(), anyString() );
+    } ).when( domainRepository ).removeModel( nullable( String.class ), nullable( String.class ) );
 
     workspace2Models = mock( ModelerWorkspace.class );
     when( workspace2Models.getLogicalModel( ModelerPerspective.ANALYSIS ) ).thenReturn( analysisModel );
     when( workspace2Models.getLogicalModel( ModelerPerspective.REPORTING ) ).thenReturn( reportingModel );
 
     dswService = spy( new DSWDatasourceServiceImpl( mock( ConnectionServiceImpl.class ) ) );
-    doNothing().when( dswService ).checkSqlQueriesSupported( anyString() );
+    doNothing().when( dswService ).checkSqlQueriesSupported( nullable( String.class ) );
     dswService.setMetadataDomainRepository( domainRepository );
 
     Object[][] coumnHeaders = new Object[][]{ columns };
@@ -195,11 +196,11 @@ public class DSWDatasourceServiceImplTest {
     doReturn( nativeConnection ).when( sqlConnection ).getNativeConnection();
 
     MondrianCatalog catalog = mock( MondrianCatalog.class );
-    doReturn( catalog ).when( mondrianService ).getCatalog( anyString(), any( IPentahoSession.class ) );
+    doReturn( catalog ).when( mondrianService ).getCatalog( nullable( String.class ), nullable( IPentahoSession.class ) );
 
     pentahoObjectFactory = mock( IPentahoObjectFactory.class );
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( this.anyClass(), anyString(), any( IPentahoSession.class ) ) )
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( this.anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) )
        .thenAnswer( new Answer<Object>() {
            @Override
            public Object answer( InvocationOnMock invocation ) throws Throwable {
@@ -304,7 +305,7 @@ public class DSWDatasourceServiceImplTest {
     doReturn( true ).when( dswService ).hasDataAccessPermission();
     doReturn( workspace2Models ).when( dswService ).createModelerWorkspace();
     assertTrue( dswService.deleteLogicalModel( DOMAIN_ID_2MODELS, MODEL_NAME ) );
-    verify( mondrianService ).removeCatalog( eq( mondrianName ), any( IPentahoSession.class ) );
+    verify( mondrianService ).removeCatalog( eq( mondrianName ), nullable( IPentahoSession.class ) );
   }
 
   @Test( expected = DatasourceServiceException.class )
@@ -325,7 +326,7 @@ public class DSWDatasourceServiceImplTest {
   private void testDeleteLogicalModel_Exception( Class<? extends Throwable> clazz ) throws Exception {
     doReturn( true ).when( dswService ).hasDataAccessPermission();
     doReturn( workspace2Models ).when( dswService ).createModelerWorkspace();
-    doThrow( clazz ).when( domainRepository ).removeModel( anyString(), anyString() );
+    doThrow( clazz ).when( domainRepository ).removeModel( nullable( String.class ), nullable( String.class ) );
     dswService.deleteLogicalModel( null, MODEL_NAME );
   }
 
@@ -333,14 +334,14 @@ public class DSWDatasourceServiceImplTest {
   public void testSaveLogicalModel__DoNotSaveAnyWithoutPermissions() throws Exception {
     doReturn( false ).when( dswService ).hasDataAccessPermission();
     assertFalse( dswService.saveLogicalModel( domain2Models, false ) );
-    verify( domainRepository, never() ).storeDomain( any( Domain.class ), anyBoolean() );
+    verify( domainRepository, never() ).storeDomain( nullable( Domain.class ), anyBoolean() );
   }
 
   @Test
   public void testSaveLogicalModel() throws Exception {
     doReturn( true ).when( dswService ).hasDataAccessPermission();
     assertTrue( dswService.saveLogicalModel( domain2Models, false ) );
-    verify( domainRepository ).storeDomain( any( Domain.class ), anyBoolean() );
+    verify( domainRepository ).storeDomain( nullable( Domain.class ), anyBoolean() );
   }
 
   @Test( expected = DatasourceServiceException.class )
@@ -360,7 +361,7 @@ public class DSWDatasourceServiceImplTest {
 
   private void testSaveLogicalModel_Exception( Class<? extends Throwable> clazz ) throws Exception {
     doReturn( true ).when( dswService ).hasDataAccessPermission();
-    doThrow( clazz ).when( domainRepository ).storeDomain( any( Domain.class ), anyBoolean() );
+    doThrow( clazz ).when( domainRepository ).storeDomain( nullable( Domain.class ), anyBoolean() );
     dswService.saveLogicalModel( domain2Models, false );
   }
 
@@ -540,13 +541,13 @@ public class DSWDatasourceServiceImplTest {
 
   @Test( expected = DatasourceServiceException.class )
   public void testGenerateQueryDomain_UnableToSerializeCommonCause() throws Exception {
-    doThrow( new Exception() ).when( modelerService ).serializeModels( any( Domain.class ), anyString() );
+    doThrow( new Exception() ).when( modelerService ).serializeModels( nullable( Domain.class ), nullable( String.class ) );
     testGenerateQueryDomain( MODEL_NAME, VALID_QUERY, null, null );
   }
 
   @Test( expected = DatasourceServiceException.class )
   public void testGenerateQueryDomain_UnableToSerialize() throws Exception {
-    when( modelerService.serializeModels( any( Domain.class ), anyString() ) ).thenThrow( new ModelerException() );
+    when( modelerService.serializeModels( nullable( Domain.class ), nullable( String.class ) ) ).thenThrow( new ModelerException() );
     testGenerateQueryDomain( MODEL_NAME, VALID_QUERY, null, null );
   }
 
@@ -594,8 +595,9 @@ public class DSWDatasourceServiceImplTest {
 
 
   private void testGenerateQueryDomain( String modelName, String query, List<String> roleList, List<String> userList ) throws DatasourceServiceException {
-    ModelInfo modelInfo = mock( ModelInfo.class );
-    when( modelInfo.getFileInfo() ).thenReturn( mock( CsvFileInfo.class ) );
+    // real objects: the service round-trips the DTO through XStream, which cannot copy Mockito mocks
+    ModelInfo modelInfo = new ModelInfo();
+    modelInfo.setFileInfo( new CsvFileInfo() );
     DatasourceDTO datasourceDTO = new DatasourceDTO();
     datasourceDTO.setConnectionName( CONNECTION_NAME );
     datasourceDTO.setDatasourceName( CONNECTION_NAME );
@@ -823,10 +825,10 @@ public class DSWDatasourceServiceImplTest {
     return argThat( new AnyClassMatcher() );
   }
 
-  private class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
 
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }

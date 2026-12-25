@@ -11,6 +11,10 @@
   <artifactId>pentaho-data-access-gwt</artifactId>
   <version>10.1.0.0-SNAPSHOT</version>
   <properties>
+    <!-- helix-10.1: GWT 2.9 accepts source levels up to 11 -->
+    <maven.compiler.release>11</maven.compiler.release>
+    <maven.compiler.source>11</maven.compiler.source>
+    <maven.compiler.target>11</maven.compiler.target>
     <gwt.user.agent>safari,ie9,ie8,gecko1_8</gwt.user.agent>
     <gwt.module>org.pentaho.platform.dataaccess.datasource.DatasourceEditor</gwt.module>
     <gwt.style>OBFUSCATED</gwt.style>

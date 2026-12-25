@@ -22,9 +22,10 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.argThat;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -67,8 +68,8 @@ public class DatasourceServiceTest {
     when( authorizationPolicy.isAllowed( RepositoryCreateAction.NAME ) ).thenReturn( true );
 
     IPentahoObjectFactory pentahoObjectFactory = mock( IPentahoObjectFactory.class );
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( anyClass(), anyString(), any( IPentahoSession.class ) ) )
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) )
       .thenAnswer( (Answer<Object>) invocation -> {
         if ( invocation.getArguments()[ 0 ].equals( IAuthorizationPolicy.class ) ) {
           return authorizationPolicy;
@@ -206,9 +207,9 @@ public class DatasourceServiceTest {
     return argThat( new AnyClassMatcher() );
   }
 
-  private static class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private static class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }
@@ -216,7 +217,7 @@ public class DatasourceServiceTest {
   @Test
   public void testGetDatasourceLoadThreadCount() throws IllegalArgumentException {
     String threadCountAsString = "4";
-    when( datasourceService.pluginResourceLoader.getPluginSetting( anyClass(), anyString() ) )
+    when( datasourceService.pluginResourceLoader.getPluginSetting( anyClass(), nullable( String.class ) ) )
         .thenReturn( threadCountAsString );
     int response = datasourceService.getDatasourceLoadThreadCount();
     assertEquals( Integer.parseInt( threadCountAsString ), response );
@@ -225,7 +226,7 @@ public class DatasourceServiceTest {
   @Test( expected = IllegalArgumentException.class )
   public void testGetDatasourceLoadThreadCountError() throws IllegalArgumentException {
     String threadCountAsString = "-4";
-    when( datasourceService.pluginResourceLoader.getPluginSetting( anyClass(), anyString() ) )
+    when( datasourceService.pluginResourceLoader.getPluginSetting( anyClass(), nullable( String.class ) ) )
         .thenReturn( threadCountAsString );
     datasourceService.getDatasourceLoadThreadCount();
   }
@@ -233,7 +234,7 @@ public class DatasourceServiceTest {
   @Test( expected = IllegalArgumentException.class )
   public void testGetDatasourceLoadThreadCountInvalidInput() throws IllegalArgumentException {
     String threadCountAsString = "t";
-    when( datasourceService.pluginResourceLoader.getPluginSetting( anyClass(), anyString() ) )
+    when( datasourceService.pluginResourceLoader.getPluginSetting( anyClass(), nullable( String.class ) ) )
         .thenReturn( threadCountAsString );
     datasourceService.getDatasourceLoadThreadCount();
   }

@@ -19,7 +19,11 @@ package org.pentaho.platform.dataaccess.datasource.wizard.csv;
 
 import static org.junit.Assert.assertTrue;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.io.Serializable;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -27,13 +31,17 @@ import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.Map;
 
-import javax.servlet.ServletContext;
-import javax.servlet.http.HttpSession;
-import javax.servlet.http.HttpSessionBindingEvent;
-import javax.servlet.http.HttpSessionBindingListener;
-import javax.servlet.http.HttpSessionContext;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.HttpSessionBindingEvent;
+import jakarta.servlet.http.HttpSessionBindingListener;
 
 import org.junit.Test;
+import org.mockito.Mockito;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.UploadFileDebugServlet;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.PentahoSystemHelper;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
@@ -41,9 +49,6 @@ import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.core.system.StandaloneSession;
 import org.pentaho.platform.util.UUIDUtil;
 import org.safehaus.uuid.UUID;
-import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.mock.web.MockServletContext;
 import org.springframework.util.Assert;
 
 public class FileUploadServiceTest {
@@ -63,11 +68,7 @@ public class FileUploadServiceTest {
     UUID uuid = UUIDUtil.getUUID();
     String fileName = uuid.toString();
     MockHttpSession session = new MockHttpSession(null, "12345678901234567890"); //$NON-NLS-1$
-    MockHttpServletRequest request = new MockHttpServletRequest("POST", ""); //$NON-NLS-1$ //$NON-NLS-2$
-    request.setSession(session);
-    request.addParameter("file_name", fileName); //$NON-NLS-1$
-    request.addParameter("mark_temporary", "true"); //$NON-NLS-1$ //$NON-NLS-2$
-    request.setContentType("multipart/form-data; boundary=boundary"); //$NON-NLS-1$
+    // spring-test's mock servlet classes are javax-based; use Mockito mocks of the Jakarta interfaces instead
     StringBuffer content = new StringBuffer();
     content.append("--boundary\r\n"); //$NON-NLS-1$
     content
@@ -85,14 +86,26 @@ public class FileUploadServiceTest {
     content.append("4,22345.39749,5261,1/4/10,American Samoa,14,375.7857143,1\r\n");//$NON-NLS-1$
 
     content.append("--boundary--\r\n"); //$NON-NLS-1$
-    request.setContent(content.toString().getBytes());
+    byte[] contentBytes = content.toString().getBytes();
+    HttpServletRequest request = Mockito.mock( HttpServletRequest.class );
+    Mockito.when( request.getMethod() ).thenReturn( "POST" ); //$NON-NLS-1$
+    Mockito.when( request.getSession() ).thenReturn( session );
+    Mockito.when( request.getParameter( "file_name" ) ).thenReturn( fileName ); //$NON-NLS-1$
+    Mockito.when( request.getParameter( "mark_temporary" ) ).thenReturn( "true" ); //$NON-NLS-1$ //$NON-NLS-2$
+    Mockito.when( request.getContentType() ).thenReturn( "multipart/form-data; boundary=boundary" ); //$NON-NLS-1$
+    Mockito.when( request.getContentLength() ).thenReturn( contentBytes.length );
+    Mockito.when( request.getContentLengthLong() ).thenReturn( (long) contentBytes.length );
+    Mockito.when( request.getInputStream() ).thenReturn( new FakeServletInputStream( contentBytes ) );
     UploadFileDebugServlet uploadServlet = new UploadFileDebugServlet();
-    MockHttpServletResponse response = new MockHttpServletResponse();
-    uploadServlet.service(request, response);
-    
-    response.getWriter().flush();
-    response.getWriter().close();
-    fileName = response.getContentAsString();
+    StringWriter responseContent = new StringWriter();
+    PrintWriter responseWriter = new PrintWriter( responseContent );
+    HttpServletResponse response = Mockito.mock( HttpServletResponse.class );
+    Mockito.when( response.getWriter() ).thenReturn( responseWriter );
+    uploadServlet.service( request, response );
+
+    responseWriter.flush();
+    responseWriter.close();
+    fileName = responseContent.toString();
     String path = PentahoSystem.getApplicationContext().getSolutionPath(TMP_FILE_PATH);
     
     String filenameWithPath = path + File.separatorChar + fileName;
@@ -103,6 +116,33 @@ public class FileUploadServiceTest {
     }
   }
   
+  private static class FakeServletInputStream extends ServletInputStream {
+    private final InputStream in;
+
+    FakeServletInputStream( byte[] data ) {
+      this.in = new ByteArrayInputStream( data );
+    }
+
+    @Override public int read() throws java.io.IOException {
+      return in.read();
+    }
+
+    @Override public boolean isFinished() {
+      try {
+        return in.available() == 0;
+      } catch ( java.io.IOException e ) {
+        return true;
+      }
+    }
+
+    @Override public boolean isReady() {
+      return true;
+    }
+
+    @Override public void setReadListener( ReadListener readListener ) {
+    }
+  }
+
   /*
    * Newer version of spring's MockHttpSession includes a MockHttpSession(ServletContext servletContext, String id) constructor.
    * Meanwhile just adding its source code here to be able to set the session id in the MockHttpSession. 
@@ -133,8 +173,7 @@ public class FileUploadServiceTest {
 
 
     /**
-     * Create a new MockHttpSession with a default {@link MockServletContext}.
-     * @see MockServletContext
+     * Create a new MockHttpSession with a default mock ServletContext.
      */
     public MockHttpSession() {
       this(null);
@@ -154,7 +193,7 @@ public class FileUploadServiceTest {
      * @param id a unique identifier for this session
      */
     public MockHttpSession(ServletContext servletContext, String id) {
-      this.servletContext = (servletContext != null ? servletContext : new MockServletContext());
+      this.servletContext = (servletContext != null ? servletContext : Mockito.mock( ServletContext.class ));
       this.id = (id != null ? id : Integer.toString(nextId++));
     }
 
@@ -186,10 +225,6 @@ public class FileUploadServiceTest {
 
     public int getMaxInactiveInterval() {
       return this.maxInactiveInterval;
-    }
-
-    public HttpSessionContext getSessionContext() {
-      throw new UnsupportedOperationException("getSessionContext");
     }
 
     public Object getAttribute(String name) {

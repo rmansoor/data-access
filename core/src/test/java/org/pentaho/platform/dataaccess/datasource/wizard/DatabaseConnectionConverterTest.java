@@ -22,8 +22,13 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 
+import com.google.gwt.junit.GWTMockUtilities;
+import com.google.gwt.xml.client.Document;
+import com.google.gwt.xml.client.XMLParser;
 import org.junit.Test;
-import org.junit.runner.RunWith;
+import org.mockito.Answers;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 import org.pentaho.database.model.DatabaseAccessType;
 import org.pentaho.database.model.DatabaseConnection;
 import org.pentaho.database.model.DatabaseType;
@@ -31,9 +36,7 @@ import org.pentaho.database.model.IDatabaseType;
 import org.pentaho.database.model.PartitionDatabaseMeta;
 import org.pentaho.database.util.DatabaseTypeHelper;
 
-import com.google.gwtmockito.GwtMockitoTestRunner;
 
-@RunWith( GwtMockitoTestRunner.class )
 public class DatabaseConnectionConverterTest {
 
   @Test
@@ -85,6 +88,14 @@ public class DatabaseConnectionConverterTest {
     databaseTypes.add( dbType );
     DatabaseTypeHelper dbh = new DatabaseTypeHelper( databaseTypes );
     DatabaseConnectionConverter dbcc = new DatabaseConnectionConverter( dbh );
-    String xmlCOnnection = dbcc.convertToXml( dbConnection );
+    // GwtMockitoTestRunner (Mockito 1 only) used to stub the GWT client XML classes; mock them statically instead
+    GWTMockUtilities.disarm(); // GWT.create() returns null instead of throwing, so XMLParser can be initialised
+    try ( MockedStatic<XMLParser> xmlParser = Mockito.mockStatic( XMLParser.class ) ) {
+      xmlParser.when( XMLParser::createDocument )
+        .thenReturn( Mockito.mock( Document.class, Answers.RETURNS_DEEP_STUBS ) );
+      String xmlCOnnection = dbcc.convertToXml( dbConnection );
+    } finally {
+      GWTMockUtilities.restore();
+    }
   }
 }

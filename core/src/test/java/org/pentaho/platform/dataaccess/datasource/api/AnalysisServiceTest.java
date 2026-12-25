@@ -18,7 +18,7 @@
 package org.pentaho.platform.dataaccess.datasource.api;
 
 import com.google.common.collect.Sets;
-import com.sun.jersey.core.header.FormDataContentDisposition;
+import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.apache.commons.io.IOUtils;
 import org.hamcrest.BaseMatcher;
 import org.hamcrest.Description;
@@ -63,10 +63,11 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.Assert.*;
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.argThat;
-import static org.mockito.Matchers.eq;
-import static org.mockito.Matchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.hamcrest.MockitoHamcrest.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 public class AnalysisServiceTest {
@@ -111,12 +112,12 @@ public class AnalysisServiceTest {
   }
 
   private void policyAccess() {
-    when( policy.isAllowed( any( String.class ) ) ).thenReturn( true );
+    when( policy.isAllowed( nullable( String.class ) ) ).thenReturn( true );
   }
 
   private void allAccess() {
     policyAccess();
-    when( permissionHandler.hasDataAccessPermission( any( IPentahoSession.class ) ) ).thenReturn( true );
+    when( permissionHandler.hasDataAccessPermission( nullable( IPentahoSession.class ) ) ).thenReturn( true );
   }
 
   private InputStream getSchemaAsStream() {
@@ -127,34 +128,34 @@ public class AnalysisServiceTest {
   public void testImportingSchemaRemovesExistingAnnotationsByDefault() throws Exception {
     MondrianCatalog otherCatalog = new MondrianCatalog( "other", "", "", null );
     MondrianCatalog salesCatalog = new MondrianCatalog( "sales", "", "", null );
-    when( catalogService.getCatalog( eq( "sales" ), any( IPentahoSession.class ) ) ).thenReturn( salesCatalog );
+    when( catalogService.getCatalog( eq( "sales" ), nullable( IPentahoSession.class ) ) ).thenReturn( salesCatalog );
     putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true" );
     verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
-    verify( catalogService ).removeCatalog( eq( "sales" ), any( IPentahoSession.class ) );
+    verify( catalogService ).removeCatalog( eq( "sales" ), nullable( IPentahoSession.class ) );
   }
 
   @Test
   public void testImportingSkipsRemoveWhenNotPresent() throws Exception {
     MondrianCatalog otherCatalog = new MondrianCatalog( "other", "", "", null );
-    when( catalogService.listCatalogs( any( IPentahoSession.class ), eq( false ) ) )
+    when( catalogService.listCatalogs( nullable( IPentahoSession.class ), eq( false ) ) )
         .thenReturn( Collections.singletonList( otherCatalog ) );
     putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true" );
     verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
-    verify( catalogService, never() ).removeCatalog( eq( "sales" ), any( IPentahoSession.class ) );
+    verify( catalogService, never() ).removeCatalog( eq( "sales" ), nullable( IPentahoSession.class ) );
   }
 
   @Test
   public void testImportingSchemaCanRetainAnnotations() throws Exception {
     putMondrianSchemaWithSchemaFileName( "stubFileName" );
     verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
-    verify( catalogService, Mockito.times( 0 ) ).removeCatalog( eq( "sales" ), any( IPentahoSession.class ) );
+    verify( catalogService, Mockito.times( 0 ) ).removeCatalog( eq( "sales" ), nullable( IPentahoSession.class ) );
   }
 
   @Test
   public void testImportingSchemaWillNotOverwrite() throws Exception {
     putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=false;retainInlineAnnotations=true" );
     verify( importer ).importFile( argThat( matchBundle( false, acl ) ) );
-    verify( catalogService, never() ).removeCatalog( eq( "sales" ), any( IPentahoSession.class ) );
+    verify( catalogService, never() ).removeCatalog( eq( "sales" ), nullable( IPentahoSession.class ) );
   }
 
   @Test
@@ -173,7 +174,7 @@ public class AnalysisServiceTest {
       // expected
     }
     verify( importer, never() ).importFile( any() );
-    verify( catalogService, never() ).removeCatalog( anyString(), any( IPentahoSession.class ) );
+    verify( catalogService, never() ).removeCatalog( nullable( String.class ), nullable( IPentahoSession.class ) );
   }
 
   private BaseMatcher<IPlatformImportBundle> matchBundle( final boolean overwrite, final RepositoryFileAclDto acl ) {
@@ -202,8 +203,8 @@ public class AnalysisServiceTest {
 
   @Test( expected = PentahoAccessControlException.class )
   public void testDoGetAnalysisFilesAsDownloadError() throws Exception {
-    when( policy.isAllowed( any( String.class ) ) ).thenReturn( true );
-    when( permissionHandler.hasDataAccessPermission( any( IPentahoSession.class ) ) ).thenReturn( false );
+    when( policy.isAllowed( nullable( String.class ) ) ).thenReturn( true );
+    when( permissionHandler.hasDataAccessPermission( nullable( IPentahoSession.class ) ) ).thenReturn( false );
     analysisService.doGetAnalysisFilesAsDownload( "SampleData" );
   }
 
@@ -224,12 +225,12 @@ public class AnalysisServiceTest {
     when( policy.isAllowed( RepositoryCreateAction.NAME ) ).thenReturn( hasCreate );
     when( policy.isAllowed( AdministerSecurityAction.NAME ) ).thenReturn( hasAdmin );
     if ( hasRead && hasCreate && hasAdmin ) {
-      when( policy.isAllowed( any( String.class ) ) ).thenReturn( true );
+      when( policy.isAllowed( nullable( String.class ) ) ).thenReturn( true );
     }
     try {
       analysisService.removeAnalysis( "analysisId" );
       if ( hasRead && hasCreate && hasAdmin ) {
-        verify( catalogService ).removeCatalog( eq( "analysisId" ), any( IPentahoSession.class ) );
+        verify( catalogService ).removeCatalog( eq( "analysisId" ), nullable( IPentahoSession.class ) );
       } else {
         fail( "should have got exception" );
       }
@@ -237,7 +238,7 @@ public class AnalysisServiceTest {
       if ( hasRead && hasCreate && hasAdmin ) {
         fail( "should not have got exception" );
       } else {
-        verify( catalogService, never() ).removeCatalog( any( String.class ), any( IPentahoSession.class ) );
+        verify( catalogService, never() ).removeCatalog( nullable( String.class ), nullable( IPentahoSession.class ) );
       }
     }
     Mockito.reset( policy, catalogService );
@@ -255,7 +256,7 @@ public class AnalysisServiceTest {
     final MondrianCatalog foodmartCatalog3 = new MondrianCatalog( "foodmart3", "info", "file:///place",
       new MondrianSchema( "foodmart3", Collections.emptyList() ) );
     final List<MondrianCatalog> catalogs = Arrays.asList( foodmartCatalog, foodmartCatalog2, foodmartCatalog3 );
-    doReturn( catalogs ).when( catalogService ).listCatalogs( any( IPentahoSession.class ), eq( false ) );
+    doReturn( catalogs ).when( catalogService ).listCatalogs( nullable( IPentahoSession.class ), eq( false ) );
     final HashSet<String> domainIds = Sets.newHashSet( "foodmart.xmi", "foodmart2.xmi", "sample.xmi" );
     doReturn( domainIds ).when( metadataRepository ).getDomainIds();
 
@@ -282,7 +283,7 @@ public class AnalysisServiceTest {
     final RepositoryFileAcl expectedAcl = new RepositoryFileAcl.Builder( "owner" ).build();
     when( catalogService.getAclFor( catalogName ) ).thenReturn( expectedAcl );
     final MondrianCatalog mondrianCatalog = mock( MondrianCatalog.class );
-    when( catalogService.getCatalog( eq( catalogName ), any( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
+    when( catalogService.getCatalog( eq( catalogName ), nullable( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
     final RepositoryFileAclDto actualAcl = analysisService.getAnalysisDatasourceAcl( catalogName );
     assertEquals( expectedAcl, new RepositoryFileAclAdapter().unmarshal( actualAcl ) );
   }
@@ -292,7 +293,7 @@ public class AnalysisServiceTest {
     allAccess();
     final String catalogName = "catalogName";
     final MondrianCatalog mondrianCatalog = mock( MondrianCatalog.class );
-    when( catalogService.getCatalog( eq( catalogName ), any( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
+    when( catalogService.getCatalog( eq( catalogName ), nullable( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
     when( catalogService.getAclFor( catalogName ) ).thenReturn( null );
     final RepositoryFileAclDto aclDto = analysisService.getAnalysisDatasourceAcl( catalogName );
     assertNull( aclDto );
@@ -306,7 +307,7 @@ public class AnalysisServiceTest {
     aclDto.setOwner( "owner" );
     aclDto.setOwnerType( RepositoryFileSid.Type.USER.ordinal() );
     final MondrianCatalog mondrianCatalog = mock( MondrianCatalog.class );
-    when( catalogService.getCatalog( eq( catalogName ), any( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
+    when( catalogService.getCatalog( eq( catalogName ), nullable( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
     analysisService.setAnalysisDatasourceAcl( catalogName, aclDto );
     verify( catalogService ).setAclFor( eq( catalogName ), eq( new RepositoryFileAclAdapter().unmarshal( aclDto ) ) );
   }
@@ -316,7 +317,7 @@ public class AnalysisServiceTest {
     allAccess();
     String catalogName = "catalogName";
     final MondrianCatalog mondrianCatalog = mock( MondrianCatalog.class );
-    when( catalogService.getCatalog( eq( catalogName ), any( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
+    when( catalogService.getCatalog( eq( catalogName ), nullable( IPentahoSession.class ) ) ).thenReturn( mondrianCatalog );
     analysisService.setAnalysisDatasourceAcl( catalogName, null );
     verify( catalogService ).setAclFor( eq( catalogName ), (RepositoryFileAcl) isNull() );
   }

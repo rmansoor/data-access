@@ -25,9 +25,10 @@ import org.pentaho.di.core.exception.KettlePluginException;
 import org.pentaho.di.core.plugins.DatabasePluginType;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ModelInfo;
 
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.eq;
-import static org.mockito.Matchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -91,6 +92,6 @@ public class StagingTransformGeneratorTest {
 
     stagingTransformGenerator.dropTable( nonExistingTable );
 
-    verify( database, never() ).execStatement( anyString() );
+    verify( database, never() ).execStatement( nullable( String.class ) );
   }
 }

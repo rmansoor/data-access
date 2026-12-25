@@ -45,7 +45,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
-import static org.mockito.Matchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -91,7 +92,7 @@ public class CsvDatasourceServiceImplTest {
     existingContext = PentahoSystem.getApplicationContext();
 
     mockContext = mock( IApplicationContext.class );
-    when( mockContext.getSolutionPath( anyString() ) ).thenReturn( TMP_DIR + '/' );
+    when( mockContext.getSolutionPath( nullable( String.class ) ) ).thenReturn( TMP_DIR + '/' );
     PentahoSystem.setApplicationContext( mockContext );
 
     service = new CsvDatasourceServiceImpl();

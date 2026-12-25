@@ -24,8 +24,8 @@ import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
 
-import javax.ws.rs.WebApplicationException;
-import javax.ws.rs.core.Response;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.Response;
 
 import java.io.FileNotFoundException;
 import java.io.InputStream;
@@ -34,6 +34,7 @@ import java.util.Map;
 
 import static junit.framework.Assert.fail;
 import static org.junit.Assert.assertEquals;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.*;
 import static org.mockito.Mockito.times;
 
@@ -155,7 +156,7 @@ public class DataSourceWizardResourceTest {
     boolean overwrite = false;
     boolean checkConnection = false;
     Response mockResponse = mock( Response.class );
-    doReturn( "dswId" ).when( dataSourceWizardResource.service ).publishDswFromTemp( eq(domainId), anyObject(), eq(overwrite), eq(checkConnection), eq(null ) );
+    doReturn( "dswId" ).when( dataSourceWizardResource.service ).publishDswFromTemp( eq(domainId), any(), eq(overwrite), eq(checkConnection), eq(null ) );
     doReturn( mockResponse ).when( dataSourceWizardResource ).buildOkResponse( "dswId" );
 
     Response response = dataSourceWizardResource.publishDswFromTemp( domainId, fileList, overwrite, checkConnection, null );
@@ -183,7 +184,7 @@ public class DataSourceWizardResourceTest {
     //Test 2
     IllegalArgumentException mockIllegalArgumentException = mock( IllegalArgumentException.class );
     doThrow( mockIllegalArgumentException ).when( dataSourceWizardResource.service ).publishDsw( domainId, metadataFile, overwrite, checkConnection, null );
-    doReturn( mockResponse ).when( dataSourceWizardResource ).buildBadRequestResponse( anyString() );
+    doReturn( mockResponse ).when( dataSourceWizardResource ).buildBadRequestResponse( nullable( String.class ) );
 
     response = dataSourceWizardResource.publishDsw( domainId, metadataFile, overwrite, checkConnection, null );
     assertEquals( mockResponse, response );
@@ -191,7 +192,7 @@ public class DataSourceWizardResourceTest {
     //Test 3
     DataSourceWizardService.DswPublishValidationException mockDataSourceWizardServiceDswPublishValidationException = mock( DataSourceWizardService.DswPublishValidationException.class );
     doThrow( mockDataSourceWizardServiceDswPublishValidationException ).when( dataSourceWizardResource.service ).publishDsw( domainId, metadataFile, overwrite, checkConnection, null );
-    doReturn( mockResponse ).when( dataSourceWizardResource ).buildConfilictResponse( anyString() );
+    doReturn( mockResponse ).when( dataSourceWizardResource ).buildConfilictResponse( nullable( String.class ) );
 
     response = dataSourceWizardResource.publishDsw( domainId, metadataFile, overwrite, checkConnection, null );
     assertEquals( mockResponse, response );

@@ -13,48 +13,70 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
-import javax.ws.rs.ext.ContextResolver;
-import javax.ws.rs.ext.Provider;
-import javax.xml.bind.JAXBContext;
-import javax.xml.bind.JAXBException;
+import jakarta.ws.rs.ext.ContextResolver;
+import jakarta.ws.rs.ext.Provider;
 
 import org.pentaho.database.model.DatabaseConnection;
+import org.pentaho.database.model.DatabaseConnectionPoolParameter;
 import org.pentaho.database.model.DatabaseType;
+import org.pentaho.database.model.IDatabaseConnection;
+import org.pentaho.database.model.IDatabaseConnectionPoolParameter;
+import org.pentaho.database.model.IDatabaseType;
 import org.pentaho.ui.database.event.DefaultDatabaseConnectionList;
 import org.pentaho.ui.database.event.DefaultDatabaseConnectionPoolParameterList;
 import org.pentaho.ui.database.event.DefaultDatabaseDialectList;
 import org.pentaho.ui.database.event.DefaultDatabaseTypesList;
 
-import com.sun.jersey.api.json.JSONConfiguration;
-import com.sun.jersey.api.json.JSONJAXBContext;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 
 /**
+ * helix-10.1: on Jersey 3 this provider resolves a Jackson {@link ObjectMapper} (it resolved a Jersey 1
+ * JSONJAXBContext before). The mapper reproduces the former "natural" JSON notation: numbers and booleans stay
+ * JSON numbers and booleans, lists are always arrays, the root element is not wrapped, and null values are omitted.
+ * Property names follow the java.beans naming that the former JAXB context and the GWT autobeans use.
+ *
  * @author wseyler
  */
 @Provider
-public class PentahoJAXBContextResolver implements ContextResolver<JAXBContext> {
-  private JAXBContext context;
-  private Class[] types = { DatabaseConnection.class,
+public class PentahoJAXBContextResolver implements ContextResolver<ObjectMapper> {
+  private final ObjectMapper mapper;
+  private final Class<?>[] types = { DatabaseConnection.class,
     DefaultDatabaseConnectionList.class,
     DefaultDatabaseDialectList.class,
     DatabaseType.class,
     DefaultDatabaseTypesList.class,
     DefaultDatabaseConnectionPoolParameterList.class };
 
-  public PentahoJAXBContextResolver() throws JAXBException {
-    this.context = new JSONJAXBContext( JSONConfiguration.natural().build(), types );
+  public PentahoJAXBContextResolver() {
+    // The model types declare their concrete element types with javax @XmlElement(type=...) annotations, which
+    // Jackson's Jakarta module does not read, so the interface-to-class mappings are declared here.
+    SimpleModule module = new SimpleModule( "pentaho-data-access-types" );
+    module.addAbstractTypeMapping( IDatabaseConnection.class, DatabaseConnection.class );
+    module.addAbstractTypeMapping( IDatabaseType.class, DatabaseType.class );
+    module.addAbstractTypeMapping( IDatabaseConnectionPoolParameter.class, DatabaseConnectionPoolParameter.class );
+    this.mapper = JsonMapper.builder()
+      .enable( MapperFeature.USE_STD_BEAN_NAMING )
+      .disable( DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES )
+      .serializationInclusion( JsonInclude.Include.NON_NULL )
+      .addModule( module )
+      .build();
   }
 
   /* (non-Javadoc)
-   * @see javax.ws.rs.ext.ContextResolver#getContext(java.lang.Class)
+   * @see jakarta.ws.rs.ext.ContextResolver#getContext(java.lang.Class)
    */
   @Override
-  public JAXBContext getContext( Class<?> objectType ) {
-    for ( Class c : types ) {
+  public ObjectMapper getContext( Class<?> objectType ) {
+    for ( Class<?> c : types ) {
       if ( c.equals( objectType ) ) {
-        return ( context );
+        return mapper;
       }
     }
-    return ( null );
+    return null;
   }
 }

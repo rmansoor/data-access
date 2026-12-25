@@ -22,7 +22,7 @@
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils;
 
 import static org.junit.Assert.*;
-import static org.mockito.Matchers.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import org.junit.After;
@@ -55,7 +55,7 @@ public class ConnectionServiceHelperTest {
 
   @Before
   public void setUp() throws Exception {
-    when( service.getDatasourceByName( anyString() ) ).thenAnswer( new Answer<IDatabaseConnection>() {
+    when( service.getDatasourceByName( nullable( String.class ) ) ).thenAnswer( new Answer<IDatabaseConnection>() {
       @Override
       public IDatabaseConnection answer( InvocationOnMock invocation ) throws Throwable {
         if ( invocation.getArguments()[0].equals( VALID_CONNECTION ) ) {
@@ -69,8 +69,8 @@ public class ConnectionServiceHelperTest {
       }
     } );
     pentahoObjectFactory = mock( IPentahoObjectFactory.class );
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( this.anyClass(), anyString(), any( IPentahoSession.class ) ) )
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( this.anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) )
        .thenAnswer( new Answer<Object>() {
            @Override
            public Object answer( InvocationOnMock invocation ) throws Throwable {
@@ -155,9 +155,9 @@ public class ConnectionServiceHelperTest {
     return argThat( new AnyClassMatcher() );
   }
 
-  private class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }

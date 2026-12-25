@@ -27,11 +27,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.anyInt;
-import static org.mockito.Matchers.argThat;
-import static org.mockito.Matchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
@@ -163,7 +164,7 @@ public class DatasourceInMemoryServiceHelperTest {
     attributesWithClass.put( GenericDatabaseDialect.ATTRIBUTE_CUSTOM_DRIVER_CLASS,  TestSQLDriver.class.getName() );
     when( genericConnWithClass.getAttributes() ).thenReturn( attributesWithClass );
     when( genericConnWithClass.getDatabaseType() ).thenReturn( genericDBType );
-    when( service.getDatasourceByName( anyString() ) ).thenAnswer( new Answer<IDatabaseConnection>() {
+    when( service.getDatasourceByName( nullable( String.class ) ) ).thenAnswer( new Answer<IDatabaseConnection>() {
       @Override
       public IDatabaseConnection answer( InvocationOnMock invocation ) throws Throwable {
         if ( invocation.getArguments()[0].equals( GENERIC_CONN_PRIVATE_DRIVER ) ) {
@@ -189,12 +190,12 @@ public class DatasourceInMemoryServiceHelperTest {
       }
     } );
 
-    when( resLoader.getPluginSetting( this.anyClass(), anyString(), anyString() ) )
+    when( resLoader.getPluginSetting( this.anyClass(), nullable( String.class ), nullable( String.class ) ) )
       .thenReturn( SimpleDataAccessPermissionHandler.class.getName() );
-    when( policy.isAllowed( anyString() ) ).thenReturn( true );
+    when( policy.isAllowed( nullable( String.class ) ) ).thenReturn( true );
     pentahoObjectFactory = mock( IPentahoObjectFactory.class );
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( this.anyClass(), anyString(), any( IPentahoSession.class ) ) ).thenAnswer(
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( this.anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) ).thenAnswer(
         new Answer<Object>() {
           @Override
           public Object answer( InvocationOnMock invocation ) throws Throwable {
@@ -328,9 +329,9 @@ public class DatasourceInMemoryServiceHelperTest {
     return argThat( new AnyClassMatcher() );
   }
 
-  private class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }
