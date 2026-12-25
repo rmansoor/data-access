@@ -25,6 +25,22 @@
       <version>${jaxb-api.version}</version>
       <scope>provided</scope>
     </dependency>
+    <!-- helix-10.1: JSON for the database-connection types (Apache-2.0) -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>${jackson2.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-core</artifactId>
+      <version>${jackson2.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-annotations</artifactId>
+      <version>${jackson2.version}</version>
+    </dependency>
     <!-- helix-10.1: file upload for Jakarta servlets (Apache-2.0) -->
     <dependency>
       <groupId>org.apache.commons</groupId>
