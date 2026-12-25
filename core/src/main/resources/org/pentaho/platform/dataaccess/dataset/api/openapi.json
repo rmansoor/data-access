@@ -1153,7 +1153,7 @@
         "tags": ["Datasets"],
         "operationId": "getAssistantSettings",
         "summary": "The modeling assistant's settings",
-        "description": "Whether the assistant is offered and which language model it uses. The API key is never returned, only whether one is saved. Anyone who may see datasets reads it.",
+        "description": "Whether the assistant is offered, and the AI provider and model shared by all assistants (set under `ai-providers`). No address and no key are returned. Anyone who may see datasets reads it.",
         "responses": {
           "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
           "403": { "$ref": "#/components/responses/Forbidden" }
@@ -1162,8 +1162,8 @@
       "put": {
         "tags": ["Datasets"],
         "operationId": "setAssistantSettings",
-        "summary": "Change the modeling assistant's settings",
-        "description": "Administrators only. `apiKey` left out keeps the saved key; an empty one removes it. OPENAI and GEMINI need a key and a `model`; AZURE_OPENAI needs an https `endpoint`, a `deployment`, an `apiVersion` and a key; ON_PREM (shown as \"Other OpenAI-compatible endpoint\") needs an http(s) `endpoint` serving OpenAI-compatible chat completions. A key left out is kept only when the provider is unchanged.",
+        "summary": "Turn the modeling assistant on or off",
+        "description": "Administrators only. Only `enabled` may be sent: a provider, model or key is refused (422), because they are set for all assistants under `ai-providers`.",
         "requestBody": {
           "required": true,
           "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
@@ -1176,21 +1176,47 @@
         }
       }
     },
-    "/data-access/api/v2/settings/assistant/test": {
-      "post": {
+    "/data-access/api/v2/settings/ai-providers": {
+      "get": {
         "tags": ["Datasets"],
-        "operationId": "testAssistantSettings",
-        "summary": "Test the modeling assistant's language model",
-        "description": "Administrators only. Makes one small call with the settings as sent (a key left out: the saved one, for the same provider) on a made-up one-column dataset. Nothing is saved. A failure is an answer, not an error: `ok` false with the provider's message, the key removed.",
+        "operationId": "getAiProviders",
+        "summary": "The AI provider of all assistants",
+        "description": "Administrators only. The provider, model and connection details used by the Datasets, Studio Pipelines and Studio Dashboards assistants. Keys, secret access keys and session tokens are never returned, only whether one is saved. The first time it is read and no setting exists, the first assistant with its own provider set up is imported (Datasets, then Studio Pipelines, then Studio Dashboards); their own settings are left as they are. Imports, changes and tests are recorded in the audit log (`org.pentaho.platform.ai.audit`).",
+        "responses": {
+          "200": { "description": "The setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProviders" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setAiProviders",
+        "summary": "Change the AI provider of all assistants",
+        "description": "Administrators only. A key left out is kept while the provider stays the same; changing the provider never carries a saved key over. Fields that don't belong to the provider are cleared.",
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProvidersChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProviders" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/ai-providers/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testAiProviders",
+        "summary": "Test the AI provider",
+        "description": "Administrators only. Makes one small call with the setting as sent (applied as a change to the saved one; a key left out is the saved one, for the same provider). Nothing is saved. A failure is an answer, not an error: `ok` false with the provider's message, without any key.",
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProvidersChange" } } }
         },
         "responses": {
           "200": { "description": "The result", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantTest" } } } },
           "400": { "$ref": "#/components/responses/InvalidRequest" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "422": { "$ref": "#/components/responses/ValidationFailed" }
+          "403": { "$ref": "#/components/responses/Forbidden" }
         }
       }
     },
@@ -2013,13 +2039,11 @@
         "required": ["enabled", "provider", "apiKeySet", "sendsData"],
         "properties": {
           "enabled": { "type": "boolean" },
-          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "ON_PREM"], "description": "NONE: rules on the server only. CLAUDE: Anthropic's API. OPENAI: OpenAI's API. AZURE_OPENAI: an Azure OpenAI deployment. GEMINI: Google's Gemini API. ON_PREM: any other OpenAI-compatible endpoint (Mistral, Groq, OpenRouter, Ollama, vLLM)." },
-          "model": { "type": "string" },
-          "endpoint": { "type": "string" },
-          "deployment": { "type": "string", "description": "AZURE_OPENAI only." },
-          "apiVersion": { "type": "string", "description": "AZURE_OPENAI only." },
-          "apiKeySet": { "type": "boolean" },
-          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (Claude, OpenAI, Azure OpenAI, Gemini)." }
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "BEDROCK", "ON_PREM"], "description": "The AI provider shared by all assistants, NONE while it isn't set up. ON_PREM: any other OpenAI-compatible endpoint." },
+          "providerLabel": { "type": "string", "description": "The provider's name as shown to administrators, such as AWS Bedrock." },
+          "model": { "type": "string", "description": "The model; for AZURE_OPENAI, the deployment." },
+          "apiKeySet": { "type": "boolean", "description": "Whether the shared AI provider is set up completely." },
+          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (every provider but ON_PREM)." }
         }
       },
       "AssistantTest": {
@@ -2027,27 +2051,76 @@
         "required": ["ok"],
         "properties": {
           "ok": { "type": "boolean" },
-          "error": { "type": "string", "description": "When it failed: the provider's own words, without the key." }
+          "error": { "type": "string", "description": "When it failed: the provider's own words, without any key." }
         }
       },
       "AssistantSettingsChange": {
         "type": "object",
-        "required": ["enabled", "provider"],
+        "required": ["enabled"],
+        "additionalProperties": false,
         "properties": {
-          "enabled": { "type": "boolean" },
-          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "ON_PREM"] },
-          "model": { "type": "string", "description": "For CLAUDE (default claude-opus-5-5), OPENAI, GEMINI and ON_PREM." },
-          "endpoint": { "type": "string", "description": "For ON_PREM, such as http://llm.internal:11434/v1; for AZURE_OPENAI, https://NAME.openai.azure.com." },
-          "deployment": { "type": "string", "description": "For AZURE_OPENAI: the deployment name." },
-          "apiVersion": { "type": "string", "description": "For AZURE_OPENAI, such as 2024-10-21." },
-          "apiKey": { "type": "string", "description": "Left out keeps the saved key; empty removes it." }
+          "enabled": { "type": "boolean" }
+        }
+      },
+      "AiProviders": {
+        "type": "object",
+        "required": ["provider", "keySaved", "ready", "missing", "providers"],
+        "properties": {
+          "provider": { "type": ["string", "null"], "enum": ["claude", "openai", "azure-openai", "gemini", "bedrock", "openai-compatible", null], "description": "null while none is chosen." },
+          "model": { "type": "string" },
+          "endpoint": { "type": "string", "description": "For azure-openai (https) and openai-compatible." },
+          "deployment": { "type": "string", "description": "For azure-openai." },
+          "apiVersion": { "type": "string", "description": "For azure-openai, such as 2024-10-21." },
+          "keySaved": { "type": "boolean", "description": "Whether an API key (for bedrock, a secret access key) is saved." },
+          "region": { "type": "string", "description": "For bedrock, such as us-east-1." },
+          "accessKeyId": { "type": "string", "description": "For bedrock." },
+          "sessionTokenSaved": { "type": "boolean", "description": "For bedrock: whether a session token is saved." },
+          "ready": { "type": "boolean" },
+          "missing": { "type": "array", "items": { "type": "string" }, "description": "What the provider still needs." },
+          "updatedBy": { "type": ["string", "null"] },
+          "updatedAt": { "type": "integer", "format": "int64" },
+          "problem": { "type": "string", "description": "Why the saved setting can't be used, if so." },
+          "providers": {
+            "type": "array",
+            "description": "The providers to choose from and the fields each one uses.",
+            "items": {
+              "type": "object",
+              "required": ["id", "label", "usesModel", "usesEndpoint", "usesDeployment", "needsKey", "usesAws"],
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "usesModel": { "type": "boolean" },
+                "usesEndpoint": { "type": "boolean" },
+                "usesDeployment": { "type": "boolean" },
+                "needsKey": { "type": "boolean" },
+                "usesAws": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "AiProvidersChange": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string", "enum": ["claude", "openai", "azure-openai", "gemini", "bedrock", "openai-compatible", ""], "description": "Empty for none." },
+          "model": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "deployment": { "type": "string" },
+          "apiVersion": { "type": "string" },
+          "apiKey": { "type": "string", "description": "Left out or empty keeps the saved key (for the same provider)." },
+          "clearApiKey": { "type": "boolean", "description": "Removes the saved key (and a Bedrock session token)." },
+          "region": { "type": "string" },
+          "accessKeyId": { "type": "string" },
+          "secretAccessKey": { "type": "string", "description": "For bedrock, in place of apiKey." },
+          "sessionToken": { "type": "string" },
+          "clearSessionToken": { "type": "boolean" }
         }
       },
       "Suggestions": {
         "type": "object",
         "required": ["provider", "sentData", "suggestions", "warnings"],
         "properties": {
-          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "ON_PREM"], "description": "The model that described the dataset; NONE for the rules alone." },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "BEDROCK", "ON_PREM"], "description": "The AI provider that described the dataset; NONE for the rules alone." },
           "sentData": { "type": "boolean", "description": "Whether anything about the dataset left the server." },
           "explanation": { "type": "string" },
           "suggestions": {

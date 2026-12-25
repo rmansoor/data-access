@@ -128,6 +128,10 @@ jobs:
           PACKAGES_READ_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
         run: mvn -B -ntp install
 
+      # CWBA-969: studio-common only in the plugin's own lib, and one version of the AI providers' HTTP client.
+      - name: Check the plugin's libraries
+        run: .github/scripts/check-plugin-libs.sh assemblies/data-access-plugin/target/data-access-plugin-*.zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: data-access-plugin-${{ github.sha }}

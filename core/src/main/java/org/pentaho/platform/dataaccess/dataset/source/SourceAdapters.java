@@ -71,6 +71,15 @@ public final class SourceAdapters {
     adapters.history = new org.pentaho.platform.dataaccess.dataset.service.RefreshHistory.InRepository();
     adapters.versions = new org.pentaho.platform.dataaccess.dataset.service.DatasetVersions.InRepository();
     adapters.assistant = new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InRepository();
+    // CWBA-969: the AI provider of all assistants; the first time, imported from Datasets, Pipelines or Dashboards
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store own = adapters.assistant;
+    adapters.ai = new org.pentaho.platform.dataaccess.dataset.ai.AiProviders( org.pentaho.platform.dataaccess.dataset.ai.AiProviders.repository(),
+      List.of( org.pentaho.platform.dataaccess.dataset.ai.LegacySettings.datasets( own::get ),
+        org.pentaho.platform.dataaccess.dataset.ai.LegacySettings.pipelines( () -> org.pentaho.platform.engine.core.system.PentahoSystem.get(
+          org.pentaho.platform.api.repository2.unified.IUnifiedRepository.class ),
+          () -> org.pentaho.studio.common.secrets.Secrets.forPlugin( "studio-pipelines" ) ),
+        org.pentaho.platform.dataaccess.dataset.ai.LegacySettings.dashboards(
+          org.pentaho.platform.dataaccess.dataset.ai.LegacySettings::dashboardsFile ) ) );
     adapters.lineage = new org.pentaho.platform.dataaccess.dataset.lineage.Lineage(
       new org.pentaho.platform.dataaccess.dataset.lineage.LineageFiles.InRepository(),
       new org.pentaho.platform.dataaccess.dataset.lineage.LineageIndex.InRepository() );
@@ -560,10 +569,14 @@ public final class SourceAdapters {
 
   private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant =
     new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.InMemory();
-  private java.util.function.Function<org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings,
-    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models = SourceAdapters::defaultModel;
+  private java.util.function.Function<org.pentaho.studio.common.ai.AiSettings,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models;
+  private org.pentaho.platform.dataaccess.dataset.ai.AiProviders ai = org.pentaho.platform.dataaccess.dataset.ai.AiProviders.inMemory();
 
-  /** The modeling assistant's settings (CWBA-79); in memory unless set (the platform keeps them in the repository). */
+  /**
+   * The modeling assistant's own settings (CWBA-79): since CWBA-968 only whether it is on; in memory unless set (the
+   * platform keeps them in the repository). The provider, model and key are the shared ones, {@link #ai()}.
+   */
   public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Store assistant() {
     return assistant;
   }
@@ -573,41 +586,29 @@ public final class SourceAdapters {
     return this;
   }
 
-  /** The language model the settings name, or null for none. */
-  public org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model(
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings settings ) {
-    return models.apply( settings );
+  /** The AI provider shared by all assistants (CWBA-969); in memory unless set. */
+  public org.pentaho.platform.dataaccess.dataset.ai.AiProviders ai() {
+    return ai;
   }
 
-  /** Sets how a model is made from the settings; for tests. */
-  public SourceAdapters withModels( java.util.function.Function<org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings,
-    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models ) {
-    this.models = models;
+  public SourceAdapters withAi( org.pentaho.platform.dataaccess.dataset.ai.AiProviders ai ) {
+    this.ai = ai;
     return this;
   }
 
-  private static org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel defaultModel(
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings s ) {
-    String key = blank( s.getApiKey() ) ? null : s.getApiKey();
-    switch ( s.getProvider() ) {
-      case CLAUDE:
-        return key == null ? null : new org.pentaho.platform.dataaccess.dataset.assistant.ClaudeDescriptionModel( key, s.getModel() );
-      case ON_PREM:
-        return blank( s.getEndpoint() ) ? null
-          : new org.pentaho.platform.dataaccess.dataset.assistant.OnPremDescriptionModel( s.getEndpoint(), s.getModel(), key );
-      case OPENAI:
-        return key == null || blank( s.getModel() ) ? null
-          : org.pentaho.platform.dataaccess.dataset.assistant.ChatCompletionsModel.openAi( null, key, s.getModel().trim() );
-      case AZURE_OPENAI:
-        return key == null || blank( s.getEndpoint() ) || blank( s.getDeployment() ) || blank( s.getApiVersion() ) ? null
-          : org.pentaho.platform.dataaccess.dataset.assistant.ChatCompletionsModel.azure( s.getEndpoint(), s.getDeployment(),
-          s.getApiVersion(), key );
-      case GEMINI:
-        return key == null || blank( s.getModel() ) ? null
-          : new org.pentaho.platform.dataaccess.dataset.assistant.GeminiDescriptionModel( null, key, s.getModel() );
-      default:
-        return null;
+  /** The language model for the shared AI provider, or null while it isn't set up. */
+  public org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model( org.pentaho.studio.common.ai.AiSettings settings ) {
+    if ( models != null ) {
+      return models.apply( settings );
     }
+    return settings == null || !settings.ready() ? null : new org.pentaho.platform.dataaccess.dataset.assistant.SharedModel( ai.open( settings ) );
+  }
+
+  /** Sets how a model is made from the shared setting; for tests. */
+  public SourceAdapters withModels( java.util.function.Function<org.pentaho.studio.common.ai.AiSettings,
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel> models ) {
+    this.models = models;
+    return this;
   }
 
   private static boolean blank( String v ) {

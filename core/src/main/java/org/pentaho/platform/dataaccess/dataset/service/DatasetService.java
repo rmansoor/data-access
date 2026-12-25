@@ -1820,136 +1820,65 @@ public class DatasetService {
   // ------------------------------------------------------------------------------------------------
   // Modeling assistant (CWBA-79)
 
-  /** The assistant's settings as anyone who may see datasets sees them (the API key left out), so the console knows. */
+  /**
+   * The assistant's settings as anyone who may see datasets sees them, so the console knows: whether it is on, and the
+   * shared AI provider and model (CWBA-968), never an address or a key.
+   */
   public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View assistantSettings() {
     requireView();
-    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get(), sources.ai().current() );
   }
+
+  /** Why a change to Datasets' own settings that names a provider, model or key is refused. */
+  public static final String SHARED_PROVIDER = "The AI provider, model and key are set for all assistants in the Console, under "
+    + "Administration, AI providers.";
 
   /**
-   * Administrators: turns the assistant on or off and chooses its language model. An API key left out keeps the saved
-   * one; an empty one removes it.
+   * Administrators: turns the modeling assistant on or off. Its provider, model and key are the shared ones (CWBA-968);
+   * those saved here before are left as they were, for going back to an earlier version.
    */
-  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View setAssistantSettings( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings merged = mergedAssistant( incoming );
-    sources.assistant().set( merged );
-    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get() );
+  public org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View setAssistantEnabled( boolean enabled ) {
+    requireAdminister( "Only administrators may turn the modeling assistant on or off" );
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings own = sources.assistant().get();
+    own.setEnabled( enabled );
+    sources.assistant().set( own );
+    LOG.info( "Modeling assistant turned " + ( enabled ? "on" : "off" ) + " by " + currentUser.get() );
+    return new org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.View( sources.assistant().get(), sources.ai().current() );
   }
 
-  /** The outcome of the Test button (CWBA-751): whether the model answered, and the provider's words when it didn't. */
-  @com.fasterxml.jackson.annotation.JsonInclude( com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL )
-  public static final class AssistantTest {
-    private final boolean ok;
-    private final String error;
-
-    AssistantTest( boolean ok, String error ) {
-      this.ok = ok;
-      this.error = error;
-    }
-
-    public boolean isOk() {
-      return ok;
-    }
-
-    public String getError() {
-      return error;
-    }
+  /** Administrators: the AI provider of all assistants (CWBA-969), without its keys. */
+  public java.util.Map<String, Object> aiProviders() {
+    requireAdminister( "Only administrators may see the AI provider setting" );
+    return sources.ai().view();
   }
 
-  /**
-   * Administrators: tries the settings as entered (not yet saved; a key left out is the saved one) with one small call
-   * describing a one-column dataset. Saves nothing; the provider's error text comes back, the key never.
-   */
-  public AssistantTest testAssistant( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings merged = mergedAssistant( incoming );
-    if ( merged.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE ) {
-      return new AssistantTest( false, "Choose a language model to test" );
-    }
-    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( merged );
-    if ( model == null ) {
-      return new AssistantTest( false, "The language model isn't set up completely (" + missing( merged ) + ")" );
-    }
+  /** Administrators: changes the AI provider of all assistants; a key left out is kept while the provider stays. */
+  public java.util.Map<String, Object> setAiProviders( com.fasterxml.jackson.databind.JsonNode change ) {
+    requireAdminister( "Only administrators may change the AI provider" );
     try {
-      model.describe( org.pentaho.platform.dataaccess.dataset.assistant.Models.TEST_INPUT );
-      LOG.info( "Modeling assistant: " + merged.getProvider() + " answered a test call" );
-      return new AssistantTest( true, null );
-    } catch ( RuntimeException e ) {
-      // never the key, nor the header that carried it (CWBA-811)
-      String error = org.pentaho.platform.dataaccess.dataset.assistant.Models.safeMessage( e, merged.getApiKey() );
-      LOG.info( "Modeling assistant: " + merged.getProvider() + " failed a test call: " + error );
-      return new AssistantTest( false, error );
+      return sources.ai().save( change, currentUser.get() );
+    } catch ( IllegalArgumentException e ) {
+      throw new DatasetApiException( Code.VALIDATION_FAILED, e.getMessage() );
+    } catch ( DatasetApiException e ) {
+      throw e;
+    } catch ( Exception e ) {
+      LOG.warn( "The AI provider setting couldn't be saved: " + e.getMessage() );
+      throw new IllegalStateException( "The AI provider setting couldn't be saved; the server's log says why" );
     }
   }
 
-  /** What a provider still needs, in a few words. */
-  private static String missing( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings s ) {
-    List<String> m = new ArrayList<>();
-    if ( s.getProvider().needsKey() && ( s.getApiKey() == null || s.getApiKey().isBlank() ) ) {
-      m.add( "no API key" );
-    }
-    boolean endpoint = s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM
-      || s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.AZURE_OPENAI;
-    if ( endpoint && ( s.getEndpoint() == null || s.getEndpoint().isBlank() ) ) {
-      m.add( "no endpoint" );
-    }
-    if ( ( s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.OPENAI || s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.GEMINI )
-      && ( s.getModel() == null || s.getModel().isBlank() ) ) {
-      m.add( "no model" );
-    }
-    if ( s.getProvider() == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.AZURE_OPENAI ) {
-      if ( s.getDeployment() == null || s.getDeployment().isBlank() ) {
-        m.add( "no deployment" );
-      }
-      if ( s.getApiVersion() == null || s.getApiVersion().isBlank() ) {
-        m.add( "no API version" );
-      }
-    }
-    return m.isEmpty() ? "incomplete" : String.join( ", ", m );
+  /**
+   * Administrators: tries the AI provider as entered (not saved; a key left out is the saved one) with one small call.
+   * Saves nothing; the provider's words come back when it fails, never a key.
+   */
+  public org.pentaho.platform.dataaccess.dataset.ai.AiProviders.Test testAiProviders( com.fasterxml.jackson.databind.JsonNode change ) {
+    requireAdminister( "Only administrators may test the AI provider" );
+    return sources.ai().test( change, currentUser.get() );
   }
 
-  /** Administrators only: the incoming settings with the saved key where none was sent, checked. */
-  private org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings mergedAssistant( org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings incoming ) {
+  private void requireAdminister( String message ) {
     if ( !permissions.canAdminister() ) {
-      throw new DatasetApiException( Code.FORBIDDEN, "Only administrators may change the modeling assistant" );
-    }
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings saved = sources.assistant().get();
-    if ( incoming.getApiKey() == null ) {
-      // The saved key is for the saved provider: switching to another one doesn't hand it over.
-      incoming.setApiKey( saved.getProvider() == incoming.getProvider() ? saved.getApiKey() : null );
-    } else if ( incoming.getApiKey().isBlank() ) {
-      incoming.setApiKey( null );
-    } else {
-      // CWBA-811: a key sent is trimmed, and one with spaces or line breaks inside (pasted with the text around it) is
-      // refused before it is saved or tried. The message names the problem, never the key.
-      String key = incoming.getApiKey().strip();
-      if ( !org.pentaho.platform.dataaccess.dataset.assistant.Models.looksLikeKey( key ) ) {
-        throw new DatasetApiException( Code.VALIDATION_FAILED, "apiKey", org.pentaho.platform.dataaccess.dataset.assistant.Models.NOT_A_KEY,
-          List.of( new DatasetProblem( "apiKey", "has spaces or line breaks" ) ), null );
-      }
-      incoming.setApiKey( key );
-    }
-    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider p = incoming.getProvider();
-    if ( p == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.ON_PREM ) {
-      requireUrl( incoming.getEndpoint(), "http://llm.internal:11434/v1", false );
-    }
-    if ( p == org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.AZURE_OPENAI ) {
-      requireUrl( incoming.getEndpoint(), "https://NAME.openai.azure.com", true );
-      for ( String[] f : new String[][] { { "deployment", incoming.getDeployment() }, { "apiVersion", incoming.getApiVersion() } } ) {
-        if ( f[1] != null && !f[1].isBlank() && !f[1].trim().matches( "[A-Za-z0-9._-]+" ) ) {
-          throw new DatasetApiException( Code.VALIDATION_FAILED, f[0], "Use letters, digits, dots, dashes and underscores only",
-            List.of( new DatasetProblem( f[0], "letters, digits, dots, dashes and underscores only" ) ), null );
-        }
-      }
-    }
-    return incoming;
-  }
-
-  private static void requireUrl( String value, String example, boolean httpsOnly ) {
-    String e = value == null ? "" : value.trim();
-    if ( !e.matches( httpsOnly ? "(?i)https://.+" : "(?i)https?://.+" ) ) {
-      String what = httpsOnly ? "an https URL" : "an http(s) URL";
-      throw new DatasetApiException( Code.VALIDATION_FAILED, "endpoint", "The endpoint must be " + what + ", such as " + example,
-        List.of( new DatasetProblem( "endpoint", "must be " + what ) ), null );
+      throw new DatasetApiException( Code.FORBIDDEN, message );
     }
   }
 
@@ -2067,25 +1996,29 @@ public class DatasetService {
     // Business words, from the language model an administrator chose.
     String explanation = null;
     boolean sent = false;
-    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( settings );
-    if ( model == null && settings.getProvider() != org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE ) {
-      warnings.add( "The language model isn't set up completely (" + missing( settings ) + "): descriptions weren't suggested" );
+    org.pentaho.studio.common.ai.AiSettings ai = sources.ai().current();
+    org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider provider =
+      org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.of( ai );
+    org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel model = sources.model( ai );
+    if ( model == null && ai.provider() != null ) {
+      warnings.add( "The AI provider isn't set up completely (" + String.join( ", ", ai.missing() ) + " missing): descriptions weren't suggested" );
     }
     if ( model != null ) {
       try {
-        sent = settings.getProvider().sendsData();
+        sent = provider.sendsData();
         org.pentaho.platform.dataaccess.dataset.assistant.DescriptionModel.Output described = model.describe( facts( d, profiles, out ) );
         explanation = described.explanation();
         out.addAll( descriptions( d, described ) );
       } catch ( RuntimeException e ) {
         // the text only: the exception and its causes can quote the key or its header (CWBA-811)
-        String error = org.pentaho.platform.dataaccess.dataset.assistant.Models.safeMessage( e, settings.getApiKey() );
+        String error = org.pentaho.platform.dataaccess.dataset.ai.AiProviders.withoutSecrets(
+          org.pentaho.platform.dataaccess.dataset.assistant.Models.safeMessage( e, ai.apiKey() ), ai );
         LOG.warn( "The modeling assistant's language model failed for dataset " + id + ": " + error );
         warnings.add( "The language model couldn't describe the dataset: " + error );
       }
     }
     return new Suggestions( model == null ? org.pentaho.platform.dataaccess.dataset.assistant.AssistantSettings.Provider.NONE
-      : settings.getProvider(), sent, explanation, out, warnings );
+      : provider, sent, explanation, out, warnings );
   }
 
   /**
