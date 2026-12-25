@@ -11,11 +11,17 @@ import org.pentaho.platform.dataaccess.dataset.source.ConnectionProvider;
 import org.pentaho.platform.dataaccess.dataset.source.CsvStager;
 import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 
+import java.lang.reflect.Proxy;
+import java.math.BigDecimal;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -482,6 +488,126 @@ public class StagingMoveTest {
       } catch ( DatasetApiException e ) {
         assertEquals( DatasetApiException.Code.CONFLICT, e.getCode() );
       }
+    }
+  }
+
+  /** CWBA-505: large text is copied as text, so it moves whole between any two products (here HSQLDB to H2). */
+  @Test
+  public void largeTextMovesWholeToAnotherProduct() throws Exception {
+    largeTextMovesWhole( hibernate, h2 );
+  }
+
+  @Test
+  public void largeTextMovesWholeToTheSameProduct() throws Exception {
+    largeTextMovesWhole( hibernate, datasets );
+  }
+
+  /** As some drivers do (Oracle's, for one): the target refuses a Clob object that another driver made. */
+  @Test
+  public void largeTextMovesWholeToADriverThatRefusesOtherDriversClobs() throws Exception {
+    largeTextMovesWhole( hibernate, refusesForeignClobs( h2 ) );
+  }
+
+  private static Connection refusesForeignClobs( Connection real ) {
+    return wrap( Connection.class, real, ( method, result ) -> result instanceof PreparedStatement
+      ? wrap( PreparedStatement.class, result, ( m, r ) -> r, ( m, args ) -> {
+          if ( m.getName().equals( "setObject" ) && args != null && args.length > 1 && args[ 1 ] instanceof Clob ) {
+            throw new SQLException( "Another driver's Clob can't be bound" );
+          }
+        } )
+      : result );
+  }
+
+  private interface ThenWith {
+    Object apply( java.lang.reflect.Method method, Object result ) throws Exception;
+  }
+
+  private interface Check {
+    void run( java.lang.reflect.Method method, Object[] args ) throws SQLException;
+  }
+
+  private static <T> T wrap( Class<T> type, Object real, ThenWith after ) {
+    return wrap( type, real, after, ( method, args ) -> { } );
+  }
+
+  @SuppressWarnings( "unchecked" )
+  private static <T> T wrap( Class<T> type, Object real, ThenWith after, Check before ) {
+    return (T) Proxy.newProxyInstance( StagingMoveTest.class.getClassLoader(), new Class<?>[] { type }, ( proxy, method, args ) -> {
+      if ( method.getDeclaringClass() != Object.class ) {
+        before.run( method, args );
+      }
+      try {
+        return after.apply( method, method.invoke( real, args ) );
+      } catch ( java.lang.reflect.InvocationTargetException e ) {
+        throw e.getCause();
+      }
+    } );
+  }
+
+  private void largeTextMovesWhole( Connection source, Connection target ) throws Exception {
+    StringBuilder big = new StringBuilder( 200_000 );
+    for ( int i = 0; big.length() < 200_000; i++ ) {
+      big.append( "line " ).append( i ).append( " \u00e9\u4e2d\n" );
+    }
+    String large = big.substring( 0, 200_000 );
+    String medium = large.substring( 0, StagingMove.SET_STRING_MAX + 1 );
+    try ( Statement st = hibernate.createStatement() ) {
+      st.execute( "CREATE TABLE NOTES (ID INTEGER NOT NULL, NAME VARCHAR(40), AMOUNT DECIMAL(10,2), BODY CLOB)" );
+    }
+    // more rows than one batch, so the last rows' values are bound after the cursor has moved on
+    int rows = StagingMove.BATCH + 3;
+    try ( PreparedStatement ins = hibernate.prepareStatement( "INSERT INTO NOTES VALUES (?, ?, ?, ?)" ) ) {
+      for ( int i = 1; i <= rows; i++ ) {
+        ins.setInt( 1, i );
+        ins.setString( 2, "n" + i );
+        ins.setBigDecimal( 3, new BigDecimal( i + ".25" ) );
+        String body = i == 1 ? large : i == 2 ? null : i == 3 ? medium : i == rows ? large : "short " + i;
+        if ( body == null ) {
+          ins.setNull( 4, Types.CLOB );
+        } else {
+          ins.setString( 4, body );
+        }
+        ins.executeUpdate();
+      }
+    }
+
+    assertEquals( rows, StagingMove.copy( source, "NOTES", target, "NOTES_COPY" ) );
+
+    try ( Statement st = target.createStatement();
+          ResultSet r = st.executeQuery( "SELECT ID, NAME, AMOUNT, BODY FROM NOTES_COPY ORDER BY ID" ) ) {
+      int n = 0;
+      while ( r.next() ) {
+        int i = r.getInt( 1 );
+        assertEquals( ++n, i );
+        assertEquals( "n" + i, r.getString( 2 ) );
+        assertEquals( 0, new BigDecimal( i + ".25" ).compareTo( r.getBigDecimal( 3 ) ) );
+        String expected = i == 1 ? large : i == 2 ? null : i == 3 ? medium : i == rows ? large : "short " + i;
+        String got = r.getString( 4 );
+        if ( expected == null ) {
+          assertNull( got );
+        } else {
+          assertEquals( "row " + i + " length", expected.length(), got.length() );
+          assertEquals( "row " + i, expected, got );
+        }
+      }
+      assertEquals( rows, n );
+    }
+  }
+
+  @Test
+  public void onlyLargeTextColumnsAreCopiedAsText() throws Exception {
+    int[] reported = { Types.INTEGER, Types.VARCHAR, Types.CLOB, Types.NCLOB, Types.LONGVARCHAR, Types.LONGNVARCHAR, Types.DATE, Types.BLOB };
+    ResultSetMetaData m = (ResultSetMetaData) Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { ResultSetMetaData.class },
+      ( proxy, method, args ) -> {
+        if ( method.getName().equals( "getColumnType" ) ) {
+          return reported[ (Integer) args[ 0 ] - 1 ];
+        }
+        throw new UnsupportedOperationException( method.getName() );
+      } );
+    int[] types = StagingMove.largeTextTypes( m, reported.length );
+    int[] expected = { 0, 0, Types.CLOB, Types.NCLOB, Types.LONGVARCHAR, Types.LONGNVARCHAR, 0, 0 };
+    for ( int i = 0; i < expected.length; i++ ) {
+      assertEquals( "column " + ( i + 1 ), expected[ i ], types[ i ] );
     }
   }
 }
