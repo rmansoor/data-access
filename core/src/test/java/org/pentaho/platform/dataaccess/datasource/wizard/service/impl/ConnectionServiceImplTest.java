@@ -53,6 +53,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.*;
 
 public class ConnectionServiceImplTest {
@@ -85,10 +86,10 @@ public class ConnectionServiceImplTest {
   public void setUp() throws ConnectionServiceException, ObjectFactoryException, DBDatasourceServiceException, java.sql.SQLException {
     doReturn( dmd ).when( nativeConnection ).getMetaData();
     doReturn( nativeConnection ).when( sqlConnection ).getNativeConnection();
-    doReturn( SimpleDataAccessPermissionHandler.class.getName() ).when( loader ).getPluginSetting( this.anyClass(), anyString(), anyString() );
+    doReturn( SimpleDataAccessPermissionHandler.class.getName() ).when( loader ).getPluginSetting( this.anyClass(), nullable( String.class ), nullable( String.class ) );
 
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( this.anyClass(), anyString(), any( IPentahoSession.class ) ) ).thenAnswer(
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( this.anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) ).thenAnswer(
         new Answer<Object>() {
           @Override
           public Object answer( InvocationOnMock invocation ) throws Throwable {
@@ -112,7 +113,7 @@ public class ConnectionServiceImplTest {
     doReturn( databaseType ).when( mockDBConnection ).getDatabaseType();
     doReturn( CONN_NAME ).when( mockDBConnection ).getName();
     doReturn( CONN_NAME ).when( mockDBConnection ).getDatabaseName();
-    doNothing().when( mockDBConnection ).setPassword( anyString() );
+    doNothing().when( mockDBConnection ).setPassword( nullable( String.class ) );
 
     connectionServiceImpl = spy( new ConnectionServiceImpl() );
     connectionServiceImpl.datasourceMgmtSvc = mock( IDatasourceMgmtService.class );
@@ -305,7 +306,7 @@ public class ConnectionServiceImplTest {
     assertTrue( connectionServiceImpl.addConnection( mockDBConnection ) );
     doReturn( DatabaseAccessType.JNDI ).when( mockDBConnection ).getAccessType();
     assertTrue( connectionServiceImpl.addConnection( mockDBConnection ) );
-    verify( mockDBConnection ).setUsername( anyString() );
+    verify( mockDBConnection ).setUsername( nullable( String.class ) );
   }
 
   @Test
@@ -332,7 +333,7 @@ public class ConnectionServiceImplTest {
   @Test
   public void testUpdateConnection() throws Exception {
     doNothing().when( connectionServiceImpl ).ensureDataAccessPermission();
-    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( anyString(), anyString() );
+    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( nullable( String.class ), nullable( String.class ) );
 
     assertTrue( connectionServiceImpl.updateConnection( mockDBConnection ) );
 
@@ -352,7 +353,7 @@ public class ConnectionServiceImplTest {
 
   private void testUpdateConnectionError( Exception ex ) throws Exception {
     doNothing().when( connectionServiceImpl ).ensureDataAccessPermission();
-    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( anyString(), anyString() );
+    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( nullable( String.class ), nullable( String.class ) );
     doThrow( ex ).when( connectionServiceImpl.datasourceMgmtSvc ).updateDatasourceByName( CONN_NAME,  mockDBConnection );
     try {
       connectionServiceImpl.updateConnection( mockDBConnection );
@@ -390,11 +391,11 @@ public class ConnectionServiceImplTest {
 
   private void testTestConnection( DatabaseAccessType accessType, IDatabaseConnection connection, String database, boolean isPool ) throws Exception {
     doNothing().when( connectionServiceImpl ).ensureDataAccessPermission();
-    doReturn( "connectionPassword" ).when( connectionServiceImpl ).getConnectionPassword( anyString(), anyString() );
+    doReturn( "connectionPassword" ).when( connectionServiceImpl ).getConnectionPassword( nullable( String.class ), nullable( String.class ) );
 
     IDatabaseDialect dialect = mock( IDatabaseDialect.class );
     doReturn( "NativeDriver" ).when( dialect ).getNativeDriver();
-    doReturn( dialect ).when( connectionServiceImpl.dialectService ).getDialect( any( IDatabaseConnection.class ) );
+    doReturn( dialect ).when( connectionServiceImpl.dialectService ).getDialect( nullable( IDatabaseConnection.class ) );
     doReturn( database ).when( databaseType ).getShortName();
     doReturn( accessType ).when( mockDBConnection ).getAccessType();
     doReturn( "DATABASENAME" ).when( mockDBConnection ).getDatabaseName();
@@ -433,10 +434,10 @@ public class ConnectionServiceImplTest {
     return argThat( new AnyClassMatcher() );
   }
 
-  private class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
 
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }

@@ -22,11 +22,12 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.argThat;
-import static org.mockito.Matchers.eq;
-import static org.mockito.Matchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -197,7 +198,7 @@ public class MetadataServiceTest {
     metadataService.dataSourceAwareMetadataDomainRepository = null;
     when( metadataService.metadataDomainRepository.getDomainIds() ).thenReturn( mockSet );
     when( metadataService.metadataDomainRepository.getDomain( id ) ).thenReturn( domain );
-    when( metadataService.pluginResourceLoader.getPluginSetting( anyClass(), anyString() ) )
+    when( metadataService.pluginResourceLoader.getPluginSetting( anyClass(), nullable( String.class ) ) )
         .thenReturn( threadCountAsString );
 
     // EXECUTE
@@ -241,7 +242,7 @@ public class MetadataServiceTest {
     InputStream metadataFile = new ByteArrayInputStream( bytes );
 
     FileResource mockFileResource = mock( FileResource.class );
-    Response mockResponse = mock( Response.class );
+    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
 
     doNothing().when( metadataService ).accessValidation();
@@ -265,7 +266,7 @@ public class MetadataServiceTest {
     FormDataContentDisposition mockFormDataContentDisposition = mock( FormDataContentDisposition.class );
     localeFilesInfo.add( mockFormDataContentDisposition );
     FileResource mockFileResource = mock( FileResource.class );
-    Response mockResponse = mock( Response.class );
+    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -275,7 +276,7 @@ public class MetadataServiceTest {
     ByteArrayInputStream mockByteArrayInputStream = mock( ByteArrayInputStream.class );
 
     doNothing().when( metadataService ).accessValidation();
-    doReturn( metadataFile ).when( metadataService ).validateFileSize( any( InputStream.class ), anyString() );
+    doReturn( metadataFile ).when( metadataService ).validateFileSize( nullable( InputStream.class ), nullable( String.class ) );
     doReturn( mockFileResource ).when( metadataService ).createNewFileResource();
     doReturn( mockResponse ).when( mockFileResource ).doGetReservedChars();
     doReturn( null ).when( mockResponse ).getEntity();
@@ -284,7 +285,7 @@ public class MetadataServiceTest {
       .createNewRepositoryFileImportBundleBuilder(
         metadataFile, false, domainId, null );
     doReturn( "fileName" ).when( mockFormDataContentDisposition ).getFileName();
-    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( any( byte[].class ) );
+    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( nullable( byte[].class ) );
     //    doReturn( mockRepositoryFileImportBundle ).when( metadataService ).createNewRepositoryFileImportBundle(
     //        mockByteArrayInputStream, "fileName", domainId );
     doReturn( mockRepositoryFileImportBundle ).when( mockRepositoryFileImportBundleBuilder ).build();
@@ -320,7 +321,7 @@ public class MetadataServiceTest {
     FormDataContentDisposition mockFormDataContentDisposition = mock( FormDataContentDisposition.class );
     localeFilesInfo.add( mockFormDataContentDisposition );
     FileResource mockFileResource = mock( FileResource.class );
-    Response mockResponse = mock( Response.class );
+    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
 
     doNothing().when( metadataService ).accessValidation();
     when( metadataFile.read( any() ) ).thenReturn( -1 );
@@ -358,7 +359,7 @@ public class MetadataServiceTest {
     FormDataContentDisposition mockFormDataContentDisposition = mock( FormDataContentDisposition.class );
     localeFilesInfo.add( mockFormDataContentDisposition );
     FileResource mockFileResource = mock( FileResource.class );
-    Response mockResponse = mock( Response.class );
+    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -368,7 +369,7 @@ public class MetadataServiceTest {
     ByteArrayInputStream mockByteArrayInputStream = mock( ByteArrayInputStream.class );
 
     doNothing().when( metadataService ).accessValidation();
-    doReturn( metadataFile ).when( metadataService ).validateFileSize( any( InputStream.class ), anyString() );
+    doReturn( metadataFile ).when( metadataService ).validateFileSize( nullable( InputStream.class ), nullable( String.class ) );
     doReturn( mockFileResource ).when( metadataService ).createNewFileResource();
     doReturn( mockResponse ).when( mockFileResource ).doGetReservedChars();
     doReturn( null ).when( mockResponse ).getEntity();
@@ -377,7 +378,7 @@ public class MetadataServiceTest {
       .createNewRepositoryFileImportBundleBuilder(
         metadataFile, false, domainId, null );
     doReturn( "fileName" ).when( mockFormDataContentDisposition ).getFileName();
-    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( any( byte[].class ) );
+    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( nullable( byte[].class ) );
     //    doReturn( mockRepositoryFileImportBundle ).when( metadataService ).createNewRepositoryFileImportBundle(
     //        mockByteArrayInputStream, "fileName", domainId );
     doReturn( mockRepositoryFileImportBundle ).when( mockRepositoryFileImportBundleBuilder ).build();
@@ -398,7 +399,7 @@ public class MetadataServiceTest {
       localeFiles, localeFilesInfo, acl );
 
     verify( metadataService.getImporter() ).importFile( argThat( new ArgumentMatcher<IPlatformImportBundle>() {
-      @Override public boolean matches( Object argument ) {
+      @Override public boolean matches( IPlatformImportBundle argument ) {
         IPlatformImportBundle bundle = (IPlatformImportBundle) argument;
         return new RepositoryFileAclAdapter().unmarshal( acl ).equals( bundle.getAcl() );
       }
@@ -416,7 +417,7 @@ public class MetadataServiceTest {
     List<String> localeFilesInfo = new ArrayList<>();
     localeFilesInfo.add( "fileName" );
     FileResource mockFileResource = mock( FileResource.class );
-    Response mockResponse = mock( Response.class );
+    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -426,7 +427,7 @@ public class MetadataServiceTest {
     ByteArrayInputStream mockByteArrayInputStream = mock( ByteArrayInputStream.class );
 
     doNothing().when( metadataService ).accessValidation();
-    doReturn( metadataFile ).when( metadataService ).validateFileSize( any( InputStream.class ), anyString() );
+    doReturn( metadataFile ).when( metadataService ).validateFileSize( nullable( InputStream.class ), nullable( String.class ) );
     doReturn( mockFileResource ).when( metadataService ).createNewFileResource();
     doReturn( mockResponse ).when( mockFileResource ).doGetReservedChars();
     doReturn( null ).when( mockResponse ).getEntity();
@@ -434,7 +435,7 @@ public class MetadataServiceTest {
     doReturn( mockRepositoryFileImportBundleBuilder ).when( metadataService )
       .createNewRepositoryFileImportBundleBuilder(
         metadataFile, false, domainId, null );
-    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( any( byte[].class ) );
+    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( nullable( byte[].class ) );
     //    doReturn( mockRepositoryFileImportBundle ).when( metadataService ).createNewRepositoryFileImportBundle(
     //        mockByteArrayInputStream, "fileName", domainId );
     doReturn( mockRepositoryFileImportBundle ).when( mockRepositoryFileImportBundleBuilder ).build();
@@ -455,7 +456,7 @@ public class MetadataServiceTest {
       localeFiles, localeFilesInfo, acl );
 
     verify( metadataService.getImporter() ).importFile( argThat( new ArgumentMatcher<IPlatformImportBundle>() {
-      @Override public boolean matches( Object argument ) {
+      @Override public boolean matches( IPlatformImportBundle argument ) {
         IPlatformImportBundle bundle = (IPlatformImportBundle) argument;
         return new RepositoryFileAclAdapter().unmarshal( acl ).equals( bundle.getAcl() );
       }
@@ -592,8 +593,8 @@ public class MetadataServiceTest {
     InputStream metadataFile = getClass().getClassLoader().getResourceAsStream( TEST_XMI_FILE_PATH );
 
     fillServiceMock( DOMAIN_ID, metadataFile );
-    doReturn( isContainsValue ).when( metadataService ).isContainsModel( any( Domain.class ) );
-    doReturn( metadataFile ).when( metadataService ).createInputStreamFromFile( any( String.class ) );
+    doReturn( isContainsValue ).when( metadataService ).isContainsModel( nullable( Domain.class ) );
+    doReturn( metadataFile ).when( metadataService ).createInputStreamFromFile( nullable( String.class ) );
 
     MetadataTempFilesListDto fileList = new MetadataTempFilesListDto();
     fileList.setXmiFileName( XMI_TEMP_FILE_NAME );
@@ -611,8 +612,8 @@ public class MetadataServiceTest {
     when( metadataFile.read( any() ) ).thenReturn( -1 );
 
     fillServiceMock( DOMAIN_ID, metadataFile );
-    doReturn( IS_CONTAINS_MODEL ).when( metadataService ).isContainsModel( any( Domain.class ) );
-    doReturn( metadataFile ).when( metadataService ).createInputStreamFromFile( anyString() );
+    doReturn( IS_CONTAINS_MODEL ).when( metadataService ).isContainsModel( nullable( Domain.class ) );
+    doReturn( metadataFile ).when( metadataService ).createInputStreamFromFile( nullable( String.class ) );
 
     MetadataTempFilesListDto fileList = new MetadataTempFilesListDto();
     fileList.setXmiFileName( XMI_TEMP_FILE_NAME );
@@ -631,8 +632,8 @@ public class MetadataServiceTest {
     InputStream metadataFile = mock( InputStream.class );
     fillServiceMock( DOMAIN_ID, metadataFile );
     FormDataContentDisposition schemaFileInfo = mock( FormDataContentDisposition.class );
-    doReturn( new StringInputStream( "" ) ).when( metadataService ).createInputStreamFromFile( any( String.class ) );
-    doReturn( XMI_TEMP_FILE_NAME ).when( metadataService ).uploadFile( any( InputStream.class ) );
+    doReturn( new StringInputStream( "" ) ).when( metadataService ).createInputStreamFromFile( nullable( String.class ) );
+    doReturn( XMI_TEMP_FILE_NAME ).when( metadataService ).uploadFile( nullable( InputStream.class ) );
 
     MetadataTempFilesListDto res = metadataService.uploadMetadataFilesToTempDir( metadataFile, schemaFileInfo, null );
 
@@ -642,7 +643,7 @@ public class MetadataServiceTest {
 
   private void fillServiceMock( String domainId, InputStream metadataFile ) throws Exception {
     FileResource mockFileResource = mock( FileResource.class );
-    Response mockResponse = mock( Response.class );
+    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -660,7 +661,7 @@ public class MetadataServiceTest {
       .createNewRepositoryFileImportBundleBuilder(
         metadataFile, false, domainId, null );
     doReturn( UPLOAD_DIR ).when( metadataService ).internalGetUploadDir();
-    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( any( byte[].class ) );
+    doReturn( mockByteArrayInputStream ).when( metadataService ).createNewByteArrayInputStream( nullable( byte[].class ) );
     //    doReturn( mockRepositoryFileImportBundle ).when( metadataService ).createNewRepositoryFileImportBundle(
     //        mockByteArrayInputStream, "fileName", domainId );
     doReturn( mockRepositoryFileImportBundle ).when( mockRepositoryFileImportBundleBuilder ).build();

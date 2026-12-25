@@ -19,9 +19,10 @@ package org.pentaho.platform.dataaccess.metadata.service;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.Assert.fail;
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.anyInt;
-import static org.mockito.Matchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 import org.junit.After;
@@ -90,19 +91,19 @@ public class MetadataServiceTest {
     LogicalColumn logicalColumn = mock( LogicalColumn.class );
     when( logicalColumn.getId() ).thenReturn( COLUMN_ID );
     when( logicalColumn.getDataType() ).thenReturn( DataType.STRING );
-    when( category.findLogicalColumn( anyString() ) ).thenReturn( logicalColumn );
+    when( category.findLogicalColumn( nullable( String.class ) ) ).thenReturn( logicalColumn );
 
     logicalModel = mock( LogicalModel.class );
     when( logicalModel.getId() ).thenReturn( LOGICAL_MODEL_ID );
-    when( logicalModel.getName( anyString() ) ).thenReturn( LOGICAL_MODEL_NAME );
+    when( logicalModel.getName( nullable( String.class ) ) ).thenReturn( LOGICAL_MODEL_NAME );
     when( logicalModel.getCategories() ).thenReturn( categoryList );
-    when( logicalModel.findLogicalColumn( anyString() ) ).thenReturn( logicalColumn );
-    when( logicalModel.getProperty( anyString() ) ).thenReturn( null );
+    when( logicalModel.findLogicalColumn( nullable( String.class ) ) ).thenReturn( logicalColumn );
+    when( logicalModel.getProperty( nullable( String.class ) ) ).thenReturn( null );
 
     logicalModel2 = mock( LogicalModel.class );
     when( logicalModel2.getId() ).thenReturn( LOGICAL_MODEL_2_ID );
-    when( logicalModel2.getName( anyString() ) ).thenReturn( LOGICAL_MODEL_2_NAME );
-    when( logicalModel2.getProperty( anyString() ) ).thenReturn( null );
+    when( logicalModel2.getName( nullable( String.class ) ) ).thenReturn( LOGICAL_MODEL_2_NAME );
+    when( logicalModel2.getProperty( nullable( String.class ) ) ).thenReturn( null );
 
     Domain domainOnlyReportingModel = new Domain();
     domainOnlyReportingModel.setId( DOMAIN_ID );
@@ -119,7 +120,7 @@ public class MetadataServiceTest {
 
     metadataServiceUtil = mock( MetadataServiceUtil.class );
     when( metadataServiceUtil.getMetadataRepository() ).thenReturn( iMetadataDomainRepository );
-    when( metadataServiceUtil.createThinModel( any( LogicalModel.class ), anyString() ) ).thenCallRealMethod();
+    when( metadataServiceUtil.createThinModel( nullable( LogicalModel.class ), nullable( String.class ) ) ).thenCallRealMethod();
     when( metadataService.getMetadataServiceUtil() ).thenReturn( metadataServiceUtil );
   }
 
@@ -157,7 +158,7 @@ public class MetadataServiceTest {
   public void testListBusinessModels() {
 
     try {
-      when( metadataService.listBusinessModels( anyString() ) ).thenCallRealMethod();
+      when( metadataService.listBusinessModels( nullable( String.class ) ) ).thenCallRealMethod();
 
       ModelInfo[] businessModels = metadataService.listBusinessModels( DOMAIN_ID );
       //Test business models array length
@@ -188,8 +189,8 @@ public class MetadataServiceTest {
       + "\"modelName\":\"" + LOGICAL_MODEL_2_NAME + "\"}]";
 
     try {
-      when( metadataService.listBusinessModels( anyString() ) ).thenCallRealMethod();
-      when( metadataService.listBusinessModelsJson( anyString() ) ).thenCallRealMethod();
+      when( metadataService.listBusinessModels( nullable( String.class ) ) ).thenCallRealMethod();
+      when( metadataService.listBusinessModelsJson( nullable( String.class ) ) ).thenCallRealMethod();
 
       String businessModelsJson = metadataService.listBusinessModelsJson( DOMAIN_ID );
 
@@ -203,7 +204,7 @@ public class MetadataServiceTest {
   @Test
   public void testLoadModel() {
 
-    when( metadataService.loadModel( anyString(), anyString() ) ).thenCallRealMethod();
+    when( metadataService.loadModel( nullable( String.class ), nullable( String.class ) ) ).thenCallRealMethod();
 
     Model model = metadataService.loadModel( DOMAIN_ID, LOGICAL_MODEL_ID );
     //Test if the name of the model returned is correct
@@ -218,8 +219,8 @@ public class MetadataServiceTest {
       + ".dataaccess.metadata.model.impl.Model\",\"description\":null,\"domainId\":\"" + DOMAIN_ID + "\",\"id\":\"" + LOGICAL_MODEL_ID
       + "\",\"name\":\"" + LOGICAL_MODEL_NAME + "\"}";
 
-    when( metadataService.loadModel( anyString(), anyString() ) ).thenCallRealMethod();
-    when( metadataService.loadModelJson( anyString(), anyString() ) ).thenCallRealMethod();
+    when( metadataService.loadModel( nullable( String.class ), nullable( String.class ) ) ).thenCallRealMethod();
+    when( metadataService.loadModelJson( nullable( String.class ), nullable( String.class ) ) ).thenCallRealMethod();
 
     String modelJson = metadataService.loadModelJson( DOMAIN_ID, LOGICAL_MODEL_ID );
 
@@ -229,10 +230,10 @@ public class MetadataServiceTest {
   @Test
   public void testDoQuery() {
 
-    when( metadataService.doQuery( any( Query.class ), anyInt() ) ).thenCallRealMethod();
-    when( metadataService.doXmlQuery( anyString(), any( Integer.class ) ) ).thenCallRealMethod();
-    when( metadataServiceUtil.convertQuery( any( Query.class ) ) ).thenCallRealMethod();
-    when( metadataServiceUtil.getCategory( anyString(), any( LogicalModel.class ) ) ).thenCallRealMethod();
+    when( metadataService.doQuery( nullable( Query.class ), anyInt() ) ).thenCallRealMethod();
+    when( metadataService.doXmlQuery( nullable( String.class ), nullable( Integer.class ) ) ).thenCallRealMethod();
+    when( metadataServiceUtil.convertQuery( nullable( Query.class ) ) ).thenCallRealMethod();
+    when( metadataServiceUtil.getCategory( nullable( String.class ), nullable( LogicalModel.class ) ) ).thenCallRealMethod();
 
     MarshallableResultSet marshallableResultSet = getMarshallableResultSet();
     when( metadataService.getMarshallableResultSet() ).thenReturn( marshallableResultSet );
@@ -267,7 +268,7 @@ public class MetadataServiceTest {
       + "><aggregation>NONE</aggregation></selection></selections><constraints><constraint><operator>AND</operator"
       + "><condition>[" + CATEGORY_NAME + "." + COLUMN_NAME + "] = " + VALUE + "</condition></constraint></constraints><orders/></mql>";
 
-    when( metadataService.doXmlQuery( anyString(), any( Integer.class ) ) ).thenCallRealMethod();
+    when( metadataService.doXmlQuery( nullable( String.class ), nullable( Integer.class ) ) ).thenCallRealMethod();
 
     MarshallableResultSet marshallableResultSet = getMarshallableResultSet();
     when( metadataService.getMarshallableResultSet() ).thenReturn( marshallableResultSet );
@@ -306,10 +307,10 @@ public class MetadataServiceTest {
       + "><condition>[" + CATEGORY_NAME + "." + COLUMN_NAME + "] = " + VALUE + "</condition></constraint></constraints><orders/></mql>";
 
     try {
-      when( metadataService.doXmlQuery( anyString(), any( Integer.class ) ) ).thenCallRealMethod();
-      when( metadataService.doXmlQueryToCdaJson( anyString(), anyInt() ) ).thenCallRealMethod();
-      when( metadataServiceUtil.createCdaJson( any( IPentahoResultSet.class ), anyString() ) ).thenCallRealMethod();
-      when( metadataServiceUtil.getDomainObject( anyString() ) ).thenCallRealMethod();
+      when( metadataService.doXmlQuery( nullable( String.class ), nullable( Integer.class ) ) ).thenCallRealMethod();
+      when( metadataService.doXmlQueryToCdaJson( nullable( String.class ), anyInt() ) ).thenCallRealMethod();
+      when( metadataServiceUtil.createCdaJson( nullable( IPentahoResultSet.class ), nullable( String.class ) ) ).thenCallRealMethod();
+      when( metadataServiceUtil.getDomainObject( nullable( String.class ) ) ).thenCallRealMethod();
 
       MarshallableResultSet marshallableResultSet = getMarshallableResultSet();
       when( metadataService.getMarshallableResultSet() ).thenReturn( marshallableResultSet );
@@ -331,7 +332,7 @@ public class MetadataServiceTest {
     Object[] values = new Object[ 1 ];
     values[ 0 ] = RESULT;
     LocalizedString localizedString = mock( LocalizedString.class );
-    when( localizedString.getString( anyString() ) ).thenReturn( COLUMN_NAME );
+    when( localizedString.getString( nullable( String.class ) ) ).thenReturn( COLUMN_NAME );
     IPentahoMetaData iPentahoMetaData = mock( IPentahoMetaData.class );
     when( iPentahoMetaData.getColumnHeaders() ).thenReturn( result );
     when( iPentahoMetaData.getAttribute( anyInt(), anyInt(), eq( IPhysicalColumn.DATATYPE_PROPERTY ) ) ).thenReturn( DataType.STRING );
@@ -341,11 +342,11 @@ public class MetadataServiceTest {
     when( iPentahoResultSet.getColumnCount() ).thenReturn( COLUMNS );
     when( iPentahoResultSet.getMetaData() ).thenReturn( iPentahoMetaData );
     when( iPentahoResultSet.next() ).thenReturn( values ).thenReturn( null );
-    when( metadataService.executeQuery( anyString(), any( Integer.class ) ) ).thenReturn( iPentahoResultSet );
+    when( metadataService.executeQuery( nullable( String.class ), nullable( Integer.class ) ) ).thenReturn( iPentahoResultSet );
 
     //Build the MarshallableResultSet
     MarshallableResultSet marshallableResultSet = mock( MarshallableResultSet.class );
-    doCallRealMethod().when( marshallableResultSet ).setResultSet( any( IPentahoResultSet.class ) );
+    doCallRealMethod().when( marshallableResultSet ).setResultSet( nullable( IPentahoResultSet.class ) );
     when( marshallableResultSet.getRows() ).thenCallRealMethod();
     when( marshallableResultSet.getColumnNames() ).thenCallRealMethod();
     return marshallableResultSet;
@@ -368,7 +369,7 @@ public class MetadataServiceTest {
     Condition condition = mock( Condition.class );
     when( condition.getCombinationType() ).thenReturn( combinationType.name() );
     when( condition.getColumn() ).thenReturn( COLUMN_NAME );
-    when( condition.getCondition( anyString(), anyString() ) ).thenReturn( "[" + CATEGORY_NAME + "." + COLUMN_NAME + "] = " + VALUE );
+    when( condition.getCondition( nullable( String.class ), nullable( String.class ) ) ).thenReturn( "[" + CATEGORY_NAME + "." + COLUMN_NAME + "] = " + VALUE );
     conditions[0] = condition;
 
     //Build the query Parameters

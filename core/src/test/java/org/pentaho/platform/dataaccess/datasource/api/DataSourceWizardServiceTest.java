@@ -22,9 +22,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.eq;
-import static org.mockito.Matchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -332,7 +333,7 @@ public class DataSourceWizardServiceTest {
     dataSourceWizardService.dataSourceAwareMetadataDomainRepository = null;
     when( dataSourceWizardService.metadataDomainRepository.getDomainIds() ).thenReturn( mockSet );
     when( dataSourceWizardService.metadataDomainRepository.getDomain( id ) ).thenReturn( domain );
-    when( dataSourceWizardService.pluginResourceLoader.getPluginSetting( anyClass(), anyString() ) )
+    when( dataSourceWizardService.pluginResourceLoader.getPluginSetting( anyClass(), nullable( String.class ) ) )
         .thenReturn( threadCountAsString );
 
     // EXECUTE
@@ -385,7 +386,7 @@ public class DataSourceWizardServiceTest {
     aclDto.setOwnerType( RepositoryFileSid.Type.USER.ordinal() );
 
     doReturn( true ).when( dataSourceWizardService ).hasManageAccessCheck();
-    doReturn( true ).when( dataSourceWizardService ).endsWith( anyString(), anyString() );
+    doReturn( true ).when( dataSourceWizardService ).endsWith( nullable( String.class ), nullable( String.class ) );
     doReturn( mockXmiParser ).when( dataSourceWizardService ).createXmiParser();
     doReturn( mockDomain ).when( mockXmiParser ).parseXmi( metadataFile );
     doReturn( mockInputStream ).when( dataSourceWizardService ).toInputStreamWrapper( mockDomain, mockXmiParser );
@@ -403,7 +404,7 @@ public class DataSourceWizardServiceTest {
     checkConnection = true;
     String testName = "クイズ";
     doReturn( testName ).when( dataSourceWizardService ).getMondrianDatasourceWrapper( mockDomain );
-    doReturn( mock( IDatabaseConnection.class ) ).when( dataSourceWizardService.datasourceMgmtSvc ).getDatasourceByName( anyString() );
+    doReturn( mock( IDatabaseConnection.class ) ).when( dataSourceWizardService.datasourceMgmtSvc ).getDatasourceByName( nullable( String.class ) );
 
     dataSourceWizardService.publishDsw( domainId, metadataFile, overwrite, checkConnection, aclDto );
 
@@ -431,7 +432,7 @@ public class DataSourceWizardServiceTest {
     aclDto.setOwnerType( RepositoryFileSid.Type.USER.ordinal() );
 
     doReturn( true ).when( dataSourceWizardService ).hasManageAccessCheck();
-    doReturn( true ).when( dataSourceWizardService ).endsWith( anyString(), anyString() );
+    doReturn( true ).when( dataSourceWizardService ).endsWith( nullable( String.class ), nullable( String.class ) );
     doReturn( mockXmiParser ).when( dataSourceWizardService ).createXmiParser();
     doReturn( mockDomain ).when( mockXmiParser ).parseXmi( metadataFile );
     doReturn( mockInputStream ).when( dataSourceWizardService ).toInputStreamWrapper( mockDomain, mockXmiParser );
@@ -440,7 +441,7 @@ public class DataSourceWizardServiceTest {
     doReturn( mockMondrianBundle ).when( dataSourceWizardService ).createMondrianDswBundle( mockDomain, aclDto );
     doReturn( mockIPlatformImporter ).when( dataSourceWizardService ).getIPlatformImporter();
     doReturn( mockIPentahoSession ).when( dataSourceWizardService ).getSession();
-    doReturn( metadataFile ).when( dataSourceWizardService ).createInputStreamFromFile( anyString() );
+    doReturn( metadataFile ).when( dataSourceWizardService ).createInputStreamFromFile( nullable( String.class ) );
 
     MetadataTempFilesListDto fileList = new MetadataTempFilesListDto();
     fileList.setXmiFileName( XMI_TEMP_FILE_NAME );
@@ -480,7 +481,7 @@ public class DataSourceWizardServiceTest {
 
     //Test 2
     doReturn( true ).when( dataSourceWizardService ).hasManageAccessCheck();
-    doReturn( false ).when( dataSourceWizardService ).endsWith( anyString(), anyString() );
+    doReturn( false ).when( dataSourceWizardService ).endsWith( nullable( String.class ), nullable( String.class ) );
 
     try {
       dataSourceWizardService.publishDsw( domainId, metadataFile, overwrite, checkConnection, null );
@@ -490,7 +491,7 @@ public class DataSourceWizardServiceTest {
     }
 
     //Test 3
-    doReturn( true ).when( dataSourceWizardService ).endsWith( anyString(), anyString() );
+    doReturn( true ).when( dataSourceWizardService ).endsWith( nullable( String.class ), nullable( String.class ) );
     try {
       dataSourceWizardService.publishDsw( domainId, null, overwrite, checkConnection, null );
       fail();
@@ -547,7 +548,7 @@ public class DataSourceWizardServiceTest {
         acl );
     final IUnifiedRepository repository = mock( IUnifiedRepository.class );
     final RepositoryFile repositoryFile = mock( RepositoryFile.class );
-    when( repository.getFileById( anyString() ) ).thenReturn( repositoryFile );
+    when( repository.getFileById( nullable( String.class ) ) ).thenReturn( repositoryFile );
     doReturn( new HashMap<String, InputStream>() ).when( dataSourceWizardService ).doGetDSWFilesAsDownload( domainId );
 
     final RepositoryFileAclDto aclDto = dataSourceWizardService.getDSWAcl( domainId );

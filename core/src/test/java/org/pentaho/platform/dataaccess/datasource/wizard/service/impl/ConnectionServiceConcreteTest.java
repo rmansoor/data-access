@@ -36,10 +36,11 @@ import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.services.connection.datasource.dbcp.PooledDatasourceHelper;
 import org.pentaho.platform.plugin.services.connections.sql.SQLConnection;
 
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.anyString;
-import static org.mockito.Matchers.argThat;
-import static org.mockito.Matchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -70,9 +71,9 @@ public class ConnectionServiceConcreteTest {
 
   @Before
   public void setUp() throws ObjectFactoryException {
-    doReturn( SimpleDataAccessPermissionHandler.class.getName() ).when( loader ).getPluginSetting( this.anyClass(), anyString(), anyString() );
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( this.anyClass(), anyString(), any( IPentahoSession.class ) ) ).thenAnswer(
+    doReturn( SimpleDataAccessPermissionHandler.class.getName() ).when( loader ).getPluginSetting( this.anyClass(), nullable( String.class ), nullable( String.class ) );
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( this.anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) ).thenAnswer(
             (Answer<Object>) invocation -> {
               if ( invocation.getArguments()[0].equals( IPluginResourceLoader.class ) ) {
                 return loader;
@@ -103,8 +104,8 @@ public class ConnectionServiceConcreteTest {
 
     when( iConnection.getPassword() ).thenReturn( pass );
 
-    when( service.updateConnection( any( IDatabaseConnection.class ) ) ).thenReturn( true );
-    when( service.getConnectionById( anyString() ) ).thenReturn( iConnection );
+    when( service.updateConnection( nullable( IDatabaseConnection.class ) ) ).thenReturn( true );
+    when( service.getConnectionById( nullable( String.class ) ) ).thenReturn( iConnection );
 
     when( connection.getPassword() ).thenReturn( "" );
     when( connection.getId() ).thenReturn( "" );
@@ -118,10 +119,10 @@ public class ConnectionServiceConcreteTest {
     return argThat( new ConnectionServiceConcreteTest.AnyClassMatcher() );
   }
 
-  private class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
 
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }

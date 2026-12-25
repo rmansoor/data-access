@@ -20,9 +20,10 @@ package org.pentaho.platform.dataaccess.datasource.api.resources;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.junit.Before;
+import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.runner.RunWith;
 import org.pentaho.database.model.DatabaseConnection;
 import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.di.core.KettleEnvironment;
@@ -31,11 +32,9 @@ import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.api.DatasourceService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
+import org.mockito.MockedConstruction;
+import org.mockito.MockedStatic;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
-import org.powermock.api.mockito.PowerMockito;
-import org.powermock.core.classloader.annotations.PowerMockIgnore;
-import org.powermock.core.classloader.annotations.PrepareForTest;
-import org.powermock.modules.junit4.PowerMockRunner;
 
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
@@ -44,21 +43,19 @@ import java.util.Arrays;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
-import static org.mockito.Mockito.any;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockConstruction;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.powermock.api.mockito.PowerMockito.mockStatic;
-import static org.powermock.api.mockito.PowerMockito.whenNew;
 
-@PowerMockIgnore( "jdk.internal.reflect.*" )
-@RunWith( PowerMockRunner.class )
-@PrepareForTest( { JDBCDatasourceResource.class, DatasourceService.class, LogFactory.class, PentahoSystem.class } )
 public class JDBCDatasourceResourceTest {
 
   private JDBCDatasourceResource resource;
@@ -67,27 +64,45 @@ public class JDBCDatasourceResourceTest {
   private static Log logger = mock( Log.class );
   private IPluginResourceLoader pluginResourceLoader = mock( IPluginResourceLoader.class );
 
+  private static MockedStatic<LogFactory> logFactoryMock;
+  private MockedStatic<DatasourceService> datasourceServiceMock;
+  private MockedStatic<PentahoSystem> pentahoSystemMock;
+  private MockedConstruction<ConnectionServiceImpl> connectionServiceConstruction;
+
   @BeforeClass
   public static void once() {
-    mockStatic( LogFactory.class );
-    when( LogFactory.getLog( JDBCDatasourceResource.class ) ).thenReturn( logger );
+    logFactoryMock = mockStatic( LogFactory.class );
+    logFactoryMock.when( () -> LogFactory.getLog( JDBCDatasourceResource.class ) ).thenReturn( logger );
+  }
+
+  @AfterClass
+  public static void afterAll() {
+    logFactoryMock.close();
   }
 
   @Before
   public void setup() throws Exception {
-    mockStatic( DatasourceService.class );
+    datasourceServiceMock = mockStatic( DatasourceService.class );
 
-    service = mock( ConnectionServiceImpl.class );
-    whenNew( ConnectionServiceImpl.class ).withAnyArguments().thenReturn( service );
+    connectionServiceConstruction = mockConstruction( ConnectionServiceImpl.class );
 
     resource = spy( new JDBCDatasourceResource() );
+    service = connectionServiceConstruction.constructed().get( 0 );
 
     connection = new DatabaseConnection();
     connection.setName( "Name" );
     connection.setPassword( "Password!" );
 
-    mockStatic( PentahoSystem.class );
-    when( PentahoSystem.get( IPluginResourceLoader.class, null ) ).thenReturn( pluginResourceLoader );
+    pentahoSystemMock = mockStatic( PentahoSystem.class );
+    pentahoSystemMock.when( () -> PentahoSystem.get( IPluginResourceLoader.class, null ) )
+      .thenReturn( pluginResourceLoader );
+  }
+
+  @After
+  public void tearDown() {
+    pentahoSystemMock.close();
+    connectionServiceConstruction.close();
+    datasourceServiceMock.close();
   }
 
   @Test
@@ -171,7 +186,7 @@ public class JDBCDatasourceResourceTest {
   @Test
   public void testAddNotModified() throws Exception {
     doThrow( mock( ConnectionServiceException.class ) ).when( service ).getConnectionByName( "Name" );
-    doReturn( false ).when( service ).addConnection( any( DatabaseConnection.class ) );
+    doReturn( false ).when( service ).addConnection( nullable( DatabaseConnection.class ) );
 
     Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
 
@@ -229,7 +244,7 @@ public class JDBCDatasourceResourceTest {
 
   @Test
   public void testAddOrUpdateNoPublishPermission() throws Exception {
-    PowerMockito.doThrow( new PentahoAccessControlException() ).when( DatasourceService.class, "validateAccess" );
+    datasourceServiceMock.when( DatasourceService::validateAccess ).thenThrow( new PentahoAccessControlException() );
 
     Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
 

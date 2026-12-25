@@ -18,8 +18,9 @@
 package org.pentaho.platform.dataaccess;
 
 import static org.hamcrest.CoreMatchers.is;
-import static org.mockito.Matchers.any;
-import static org.mockito.Matchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -52,7 +53,7 @@ public class ConditionTest {
     when( icondition.getCategory() ).thenReturn( categoryName );
     when( icondition.getColumn() ).thenReturn( columnName );
     when( icondition.getValue() ).thenReturn( values );
-    when( icondition.getCondition( anyString(), anyString() ) ).thenCallRealMethod();
+    when( icondition.getCondition( nullable( String.class ), nullable( String.class ) ) ).thenCallRealMethod();
 
     condition = mock( Condition.class );
   }
@@ -66,7 +67,7 @@ public class ConditionTest {
   @Test
   public void testSetAndGetColumn() {
 
-    doCallRealMethod().when( condition ).setColumn( anyString() );
+    doCallRealMethod().when( condition ).setColumn( nullable( String.class ) );
     when( condition.getColumn() ).thenCallRealMethod();
     condition.setColumn( columnName );
 
@@ -76,7 +77,7 @@ public class ConditionTest {
   @Test
   public void testSetAndGetCombinationType() {
 
-    doCallRealMethod().when( condition ).setCombinationType( anyString() );
+    doCallRealMethod().when( condition ).setCombinationType( nullable( String.class ) );
     when( condition.getCombinationType() ).thenCallRealMethod();
     condition.setCombinationType( comboName );
 
@@ -86,7 +87,7 @@ public class ConditionTest {
   @Test
   public void testSetAndGetOperator() {
 
-    doCallRealMethod().when( condition ).setOperator( anyString() );
+    doCallRealMethod().when( condition ).setOperator( nullable( String.class ) );
     when( condition.getOperator() ).thenCallRealMethod();
     condition.setOperator( operator );
 

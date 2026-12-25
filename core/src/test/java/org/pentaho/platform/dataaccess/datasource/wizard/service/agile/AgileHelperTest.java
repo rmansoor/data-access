@@ -17,6 +17,7 @@
 package org.pentaho.platform.dataaccess.datasource.wizard.service.agile;
 
 import static org.junit.Assert.*;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.*;
 
 import java.sql.Connection;
@@ -49,12 +50,12 @@ public class AgileHelperTest {
     when( dataSource.getConnection() ).thenReturn( connection );
 
     final ICacheManager manager = mock( ICacheManager.class );
-    when( manager.cacheEnabled( anyString() ) ).thenReturn( true );
-    when( manager.getFromRegionCache( anyString(), any() ) ).thenReturn( dataSource );
+    when( manager.cacheEnabled( nullable( String.class ) ) ).thenReturn( true );
+    when( manager.getFromRegionCache( nullable( String.class ), any() ) ).thenReturn( dataSource );
 
     pentahoObjectFactory = mock( IPentahoObjectFactory.class );
-    when( pentahoObjectFactory.objectDefined( anyString() ) ).thenReturn( true );
-    when( pentahoObjectFactory.get( this.anyClass(), anyString(), any( IPentahoSession.class ) ) ).thenAnswer(
+    when( pentahoObjectFactory.objectDefined( nullable( String.class ) ) ).thenReturn( true );
+    when( pentahoObjectFactory.get( this.anyClass(), nullable( String.class ), nullable( IPentahoSession.class ) ) ).thenAnswer(
         new Answer<Object>() {
           @Override
           public Object answer( InvocationOnMock invocation ) throws Throwable {
@@ -64,7 +65,7 @@ public class AgileHelperTest {
     PentahoSystem.registerObjectFactory( pentahoObjectFactory );
 
     IApplicationContext context = mock( IApplicationContext.class );
-    when( context.getSolutionPath( anyString() ) ).thenAnswer( new Answer<String>() {
+    when( context.getSolutionPath( nullable( String.class ) ) ).thenAnswer( new Answer<String>() {
       @Override
       public String answer( InvocationOnMock invocation ) throws Throwable {
         return (String) invocation.getArguments()[0];
@@ -90,7 +91,7 @@ public class AgileHelperTest {
     assertEquals( defaultRowSize, AgileHelper.getCsvSampleRowSize() );
 
     ISystemSettings systemSettings = mock( ISystemSettings.class );
-    when( systemSettings.getSystemSetting( anyString(), anyString(), anyString() ) ).thenReturn( null ).thenReturn(
+    when( systemSettings.getSystemSetting( nullable( String.class ), nullable( String.class ), nullable( String.class ) ) ).thenReturn( null ).thenReturn(
         String.valueOf( expected ) );
     PentahoSystem.setSystemSettingsService( systemSettings );
     assertEquals( defaultRowSize, AgileHelper.getCsvSampleRowSize() );
@@ -103,7 +104,7 @@ public class AgileHelperTest {
     assertEquals( "admin", AgileHelper.getDatasourceSolutionStorage() );
 
     ISystemSettings systemSettings = mock( ISystemSettings.class );
-    when( systemSettings.getSystemSetting( anyString(), anyString(), anyString() ) ).thenReturn( null );
+    when( systemSettings.getSystemSetting( nullable( String.class ), nullable( String.class ), nullable( String.class ) ) ).thenReturn( null );
     PentahoSystem.setSystemSettingsService( systemSettings );
     assertNull( AgileHelper.getDatasourceSolutionStorage() );
   }
@@ -114,7 +115,7 @@ public class AgileHelperTest {
     assertNull( AgileHelper.getSchemaName() );
 
     ISystemSettings systemSettings = mock( ISystemSettings.class );
-    when( systemSettings.getSystemSetting( anyString(), anyString(), anyString() ) ).thenReturn( null );
+    when( systemSettings.getSystemSetting( nullable( String.class ), nullable( String.class ), nullable( String.class ) ) ).thenReturn( null );
     PentahoSystem.setSystemSettingsService( systemSettings );
     assertNull( AgileHelper.getSchemaName() );
   }
@@ -127,7 +128,7 @@ public class AgileHelperTest {
     String sampleProject = AgileHelper.PLUGIN_NAME;
     String sampleFolderPath = "/etc/";
     ISystemSettings systemSettings = mock( ISystemSettings.class );
-    when( systemSettings.getSystemSetting( anyString(), anyString(), anyString() ) ).thenReturn( null ).thenReturn(
+    when( systemSettings.getSystemSetting( nullable( String.class ), nullable( String.class ), nullable( String.class ) ) ).thenReturn( null ).thenReturn(
         sampleFolderPath );
     PentahoSystem.setSystemSettingsService( systemSettings );
 
@@ -143,7 +144,7 @@ public class AgileHelperTest {
     String sampleProject = AgileHelper.PLUGIN_NAME;
     String sampleFolderPath = "/etc/";
     ISystemSettings systemSettings = mock( ISystemSettings.class );
-    when( systemSettings.getSystemSetting( anyString(), anyString(), anyString() ) )
+    when( systemSettings.getSystemSetting( nullable( String.class ), nullable( String.class ), nullable( String.class ) ) )
       .thenReturn( null )
       .thenReturn( sampleFolderPath );
     PentahoSystem.setSystemSettingsService( systemSettings );
@@ -163,9 +164,9 @@ public class AgileHelperTest {
     return argThat( new AnyClassMatcher() );
   }
 
-  private class AnyClassMatcher extends ArgumentMatcher<Class<?>> {
+  private class AnyClassMatcher implements ArgumentMatcher<Class<?>> {
     @Override
-    public boolean matches( final Object arg ) {
+    public boolean matches( final Class<?> arg ) {
       return true;
     }
   }
