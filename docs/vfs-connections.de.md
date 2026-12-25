@@ -22,6 +22,13 @@ Bei data-access bleiben:
 - **Die Übernahme der Cloud-Verbindungen.** Beim Start von data-access werden, wenn `vfs-connections.json` noch fehlt,
   die Verbindungen der früheren Datei (`cloud-connections.json`) einmal dorthin geschrieben: IDs, Freigaben und
   Geheimnisse bleiben erhalten. Die frühere Datei und der Schlüssel werden nie verändert.
+- **Die frühere Datei entfernen (CWBA-542).** Die Übernahme behält `cloud-connections.json`, damit die vorherige Version
+  wieder eingesetzt werden kann; sie enthält noch die verschlüsselten Geheimnisse inzwischen gelöschter Verbindungen.
+  Nach bestätigtem Upgrade kann ein Administrator sie unter **Verwaltung › Daten & Pipelines › Verbindungen** entfernen: Die
+  Karte *Frühere Cloud-Verbindungsdatei* zeigt die letzte Änderung und den Inhalt (Name und Typ jeder Verbindung und ob
+  sie noch eine VFS-Verbindung ist; nie ein Geheimnis). **Frühere Datei entfernen…** fragt zuerst und löscht sie dann
+  endgültig, nicht in den Papierkorb. Abgelehnt wird das, solange die Verbindungen noch nicht in
+  `vfs-connections.json` übernommen sind oder eine der Dateien nicht gelesen werden kann.
 - **Alte Adressen** antworten mit `308` und der Adresse des Plugins (Methode, Inhalt und Query bleiben erhalten).
 - **Namen.** Eine VFS-Verbindung kann nicht den Namen einer PDI-Dateiverbindung tragen (ohne Groß-/Kleinschreibung);
   bestehende Verbindungen mit einem solchen Namen bleiben erhalten.

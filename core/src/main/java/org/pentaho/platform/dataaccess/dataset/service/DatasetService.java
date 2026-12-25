@@ -610,6 +610,48 @@ public class DatasetService {
   // ------------------------------------------------------------------------------------------------
   // Who may run which transformation (review of #31): running one is running code on the server.
 
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-542: the former cloud connections file, after the upgrade to VFS connections.
+
+  private volatile org.pentaho.platform.dataaccess.vfs.FormerCloudConnections formerCloud;
+
+  private org.pentaho.platform.dataaccess.vfs.FormerCloudConnections formerCloud() {
+    if ( formerCloud == null ) {
+      formerCloud = new org.pentaho.platform.dataaccess.vfs.FormerCloudConnections(
+        new org.pentaho.platform.dataaccess.vfs.FormerCloudConnections.InRepository() );
+    }
+    return formerCloud;
+  }
+
+  /** For tests. */
+  void setFormerCloudConnections( org.pentaho.platform.dataaccess.vfs.FormerCloudConnections former ) {
+    this.formerCloud = former;
+  }
+
+  /** Administrators: whether the former file is there, when it changed and what it holds (no secret). */
+  public org.pentaho.platform.dataaccess.vfs.FormerCloudConnections.Status formerCloudConnections() {
+    requireAdministrator( "Only administrators see the former cloud connections file" );
+    return formerCloud().status();
+  }
+
+  /**
+   * Administrators: deletes the former file permanently, after the checks of {@link #formerCloudConnections()}; 409
+   * with the reason when it may not go yet. One audit line, with the user and how many connections it held.
+   */
+  public org.pentaho.platform.dataaccess.vfs.FormerCloudConnections.Status removeFormerCloudConnections() {
+    requireAdministrator( "Only administrators may remove the former cloud connections file" );
+    org.pentaho.platform.dataaccess.vfs.FormerCloudConnections.Status removed;
+    try {
+      removed = formerCloud().remove();
+    } catch ( org.pentaho.platform.dataaccess.vfs.FormerCloudConnections.Refused r ) {
+      throw new DatasetApiException( Code.CONFLICT, r.getMessage() );
+    }
+    org.apache.commons.logging.LogFactory.getLog( StagingMove.AUDIT_LOGGER ).info( String.format(
+      "former cloud connections file removed by=%s connections=%d earlierVersions=%d", currentUser.get(),
+      removed.connections().size(), removed.versions() ) );
+    return formerCloud().status();
+  }
+
   private void requireAdministrator( String why ) {
     if ( !permissions.canAdminister() ) {
       throw new DatasetApiException( Code.FORBIDDEN, why );

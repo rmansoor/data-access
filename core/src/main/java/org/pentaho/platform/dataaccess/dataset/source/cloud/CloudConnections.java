@@ -71,7 +71,7 @@ public final class CloudConnections {
    * reads the file itself but administrators.
    */
   public static final class InRepository implements Store {
-    static final String NAME = "cloud-connections.json";
+    public static final String NAME = "cloud-connections.json";
     private final Supplier<IUnifiedRepository> repository;
 
     public InRepository() {
