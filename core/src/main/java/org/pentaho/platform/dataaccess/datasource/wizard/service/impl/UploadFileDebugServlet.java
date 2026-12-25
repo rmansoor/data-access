@@ -23,17 +23,16 @@ import java.io.IOException;
 import java.util.Iterator;
 import java.util.List;
 
-import javax.servlet.Servlet;
-import javax.servlet.ServletException;
-import javax.servlet.http.HttpServlet;
-import javax.servlet.http.HttpServletRequest;
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.Servlet;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
-import org.apache.commons.fileupload.FileItem;
-import org.apache.commons.fileupload.FileItemFactory;
-import org.apache.commons.fileupload.FileUploadException;
-import org.apache.commons.fileupload.disk.DiskFileItemFactory;
-import org.apache.commons.fileupload.servlet.ServletFileUpload;
+import org.apache.commons.fileupload2.core.DiskFileItem;
+import org.apache.commons.fileupload2.core.DiskFileItemFactory;
+import org.apache.commons.fileupload2.core.FileItem;
+import org.apache.commons.fileupload2.jakarta.servlet6.JakartaServletDiskFileUpload;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.PentahoSystemHelper;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
@@ -135,18 +134,16 @@ public class UploadFileDebugServlet extends HttpServlet implements Servlet {
   }
 
   private FileItem getFileItem( HttpServletRequest request ) {
-    FileItemFactory factory = new DiskFileItemFactory();
-    ServletFileUpload upload = new ServletFileUpload( factory );
+    // helix-10.1: commons-fileupload2 for Jakarta servlets (the 1.x API takes javax requests)
+    JakartaServletDiskFileUpload upload = new JakartaServletDiskFileUpload( DiskFileItemFactory.builder().get() );
     try {
-      List items = upload.parseRequest( request );
-      Iterator it = items.iterator();
-      while ( it.hasNext() ) {
-        FileItem item = (FileItem) it.next();
+      List<DiskFileItem> items = upload.parseRequest( request );
+      for ( DiskFileItem item : items ) {
         if ( !item.isFormField() && "uploadFormElement".equals( item.getFieldName() ) ) { //$NON-NLS-1$
           return item;
         }
       }
-    } catch ( FileUploadException e ) {
+    } catch ( java.io.IOException e ) {
       return null;
     }
     return null;

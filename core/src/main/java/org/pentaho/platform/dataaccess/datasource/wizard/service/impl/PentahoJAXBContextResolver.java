@@ -13,10 +13,10 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
-import javax.ws.rs.ext.ContextResolver;
-import javax.ws.rs.ext.Provider;
-import javax.xml.bind.JAXBContext;
-import javax.xml.bind.JAXBException;
+import jakarta.ws.rs.ext.ContextResolver;
+import jakarta.ws.rs.ext.Provider;
+import jakarta.xml.bind.JAXBContext;
+import jakarta.xml.bind.JAXBException;
 
 import org.pentaho.database.model.DatabaseConnection;
 import org.pentaho.database.model.DatabaseType;
@@ -46,7 +46,7 @@ public class PentahoJAXBContextResolver implements ContextResolver<JAXBContext> 
   }
 
   /* (non-Javadoc)
-   * @see javax.ws.rs.ext.ContextResolver#getContext(java.lang.Class)
+   * @see jakarta.ws.rs.ext.ContextResolver#getContext(java.lang.Class)
    */
   @Override
   public JAXBContext getContext( Class<?> objectType ) {
