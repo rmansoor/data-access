@@ -4,6 +4,7 @@ package org.pentaho.platform.dataaccess.dataset.api;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
@@ -217,6 +218,25 @@ public class DatasetSettingsResource {
       }
       return Response.ok( DatasetsResource.MAPPER.writeValueAsString( service.get().setFileConnectionAccess( list ) ) ).build();
     } );
+  }
+
+  /**
+   * Administrators (CWBA-542): the former cloud connections file left by the upgrade to VFS connections:
+   * {@code {present, changed, connections: [{name, type, stillThere}], versions, removable, refusal}}. No secret.
+   */
+  @GET
+  @Path( "former-cloud-connections" )
+  public Response getFormerCloudConnections() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      service.get().formerCloudConnections() ) ).build() );
+  }
+
+  /** Administrators: deletes it permanently; 409 with the reason while it may not go yet. Answers the new status. */
+  @DELETE
+  @Path( "former-cloud-connections" )
+  public Response removeFormerCloudConnections() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      service.get().removeFormerCloudConnections() ) ).build() );
   }
 
   /**

@@ -671,6 +671,17 @@ What stays with data access:
   secrets kept. Everyone a connection was shared with can still read it. If scheduled output was allowed, each of those
   shares also gets Scheduled output, and the Administrator role gets a Scheduled output share. Nobody gets Write,
   which is new. The former file and the key are never changed.
+- **Removing the former file (CWBA-542).** The upgrade leaves `cloud-connections.json`, so that the previous version
+  can be put back, and it still holds the encrypted secrets of connections deleted since. Once the upgrade is
+  confirmed, an administrator can remove it under **Administration › Data & pipelines › Connections**: the card *Former cloud
+  connections file* shows when it last changed and what it holds (each connection's name and type, and whether it is
+  still a VFS connection; never a secret). **Remove the former file…** asks first, then deletes it permanently, not to
+  the trash. Going back to the previous version then no longer brings those connections back. Data access writes the
+  file without versions, so no earlier version stays. Removal is refused while the connections haven't been copied to
+  `vfs-connections.json` yet, or when either file can't be read or trusted. REST: `GET` and `DELETE`
+  `/plugin/data-access/api/v2/settings/former-cloud-connections` (administrators only; `409` with the reason when
+  refused). Each removal writes an audit line (`org.pentaho.platform.datasets.audit`) with the user and how many
+  connections the file held.
 - **Old addresses.** `/plugin/data-access/api/v2/settings/vfs-connections[/...]` and
   `/settings/cloud-connections[/...]` answer `308` with `/plugin/helix-cloud-storage/api/v1/connections[/...]`.
   `/plugin/data-access/api/v2/cloud-output/targets[/...]` answers `308` with
