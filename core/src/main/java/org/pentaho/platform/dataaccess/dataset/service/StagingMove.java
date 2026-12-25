@@ -13,6 +13,7 @@ import org.pentaho.platform.dataaccess.dataset.model.PublishedIds;
 import org.pentaho.platform.dataaccess.dataset.source.CsvStager;
 import org.pentaho.platform.dataaccess.dataset.source.StagingDefault;
 
+import java.io.StringReader;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
@@ -514,10 +515,15 @@ public class StagingMove {
         read.setFetchSize( BATCH );
         try ( ResultSet r = read.executeQuery( select.toString() ) ) {
           int width = names.size();
+          int[] largeText = largeTextTypes( r.getMetaData(), width );
           int pending = 0;
           while ( r.next() ) {
             for ( int c = 1; c <= width; c++ ) {
-              write.setObject( c, r.getObject( c ) );
+              if ( largeText[ c - 1 ] != 0 ) {
+                copyText( r, write, c, largeText[ c - 1 ] );
+              } else {
+                write.setObject( c, r.getObject( c ) );
+              }
             }
             write.addBatch();
             rows++;
@@ -546,6 +552,37 @@ public class StagingMove {
   }
 
   /** The column's type as the database names it, with its length or precision where the type takes one. */
+  /** Up to this length large text is bound with setString; longer values go as a character stream. */
+  static final int SET_STRING_MAX = 4000;
+
+  /**
+   * For each column, its JDBC type if it holds large text (CLOB, NCLOB, LONGVARCHAR, LONGNVARCHAR), else 0 (CWBA-505).
+   * Those are copied as text: {@code getObject} would give the source driver's own {@code Clob}, which another
+   * product's driver may refuse, or read after the source cursor has moved on (rows are written in batches).
+   */
+  static int[] largeTextTypes( ResultSetMetaData m, int width ) throws SQLException {
+    int[] types = new int[ width ];
+    for ( int i = 1; i <= width; i++ ) {
+      int type = m.getColumnType( i );
+      if ( type == Types.CLOB || type == Types.NCLOB || type == Types.LONGVARCHAR || type == Types.LONGNVARCHAR ) {
+        types[ i - 1 ] = type;
+      }
+    }
+    return types;
+  }
+
+  /** Copies one large-text value as a string, read now, so nothing depends on the source cursor afterwards. */
+  static void copyText( ResultSet r, PreparedStatement write, int c, int type ) throws SQLException {
+    String value = r.getString( c );
+    if ( value == null ) {
+      write.setNull( c, type );
+    } else if ( value.length() <= SET_STRING_MAX ) {
+      write.setString( c, value );
+    } else {
+      write.setCharacterStream( c, new StringReader( value ), value.length() );
+    }
+  }
+
   static String type( ResultSetMetaData m, int i ) throws SQLException {
     String name = m.getColumnTypeName( i );
     int p = m.getPrecision( i );
