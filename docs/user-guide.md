@@ -450,6 +450,11 @@ itself. An administrator with **Manage Plugins** installs it:
    | MariaDB | `mariadb-java-client-*.jar` | 3.x and 4.x | https://mariadb.com/downloads/connectors/ |
    | SingleStore | `singlestore-jdbc-client-*.jar` | 1.x | https://github.com/memsql/S2-JDBC-Connector/releases |
 
+   MonetDB's driver (`monetdb-jdbc-*.jar`, https://www.monetdb.org/downloads/Java/) is customer-installed too: Helix
+   1.0 shipped it in the server, Helix 1.1 doesn't. There is no MonetDB connector yet, so it can't be uploaded here
+   until one exists. A saved MonetDB connection is kept with its settings and says "The connection [ <name> ] needs the
+   JDBC driver nl.cwi.monetdb.jdbc.MonetDriver, which isn't installed on this server".
+
 2. Open **Administration › Plugins › Connector drivers**. Each connector that needs a driver is listed with
    **Expects:** (the file names), **Accepts versions …** or **Accepts … known builds**, and **Vendor download page**. Its
    state is **Waiting for its driver** or **In use**.
