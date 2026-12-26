@@ -294,7 +294,7 @@ public class ApiConnectionMoveTest {
     assertEquals( State.PLAN, plan.getState() );
     assertTrue( calls.isEmpty() );
     assertEquals( 4, plan.getDatasets().size() );
-    assertEquals( 4, plan.getCalls() ); // two datasets, two reads each
+    assertEquals( 6, plan.getCalls() ); // two datasets: the old read, then the REST columns and rows
     assertEquals( Result.CANT_MAP, item( plan, "other" ).getResult() );
     assertTrue( item( plan, "other" ).getDetail().contains( "2 headers" ) );
     assertTrue( item( plan, "csv" ).getDetail().contains( "JSON only" ) );
@@ -453,6 +453,56 @@ public class ApiConnectionMoveTest {
     assertEquals( List.of( "Mixed" ), apis.stream().map( ApiConnection::getName ).toList() );
     assertNull( store.load( "orders" ).get().getDefinition().getSource().getFile().getApiMove() );
     assertEquals( 0, move.undo() ); // nothing left to undo
+  }
+
+  /** CWBA-1066: the report read after a move says what finishing would remove, not what it said before the move. */
+  @Test
+  public void theStatusAfterAMoveSaysWhatFinishingWouldRemove() {
+    apis.add( api( "Shop", "https://api.example.com" ) );
+    apis.add( api( "Mixed", "https://mixed.example.com" ) );
+    dataset( "orders", "ann", "Shop", "/orders", null );
+    dataset( "good", "ann", "Mixed", "/good", null );
+    dataset( "bad", "ann", "Mixed", "/bad", null );
+    oldRows.put( "/orders", rows( "id", "1" ) );
+    newRows.put( "/orders", rows( "id", "1" ) );
+    oldRows.put( "/good", rows( "id", "1" ) );
+    newRows.put( "/good", rows( "id", "1" ) );
+    oldRows.put( "/bad", rows( "id", "1" ) );
+    newRows.put( "/bad", rows( "id", "2" ) );
+
+    Report r = move.runNow( State.MOVING );
+    assertEquals( State.DONE, r.getState() );
+    assertEquals( List.of( "Shop" ), r.getFinishRemoves() ); // the run's own report, once done
+    assertEquals( 2, r.getPending() );
+    Report status = move.status().get();
+    assertEquals( List.of( "Shop" ), status.getFinishRemoves() );
+    assertEquals( 2, status.getPending() );
+
+    // what the status says is what finish does
+    List<String> said = move.status().get().getFinishRemoves();
+    move.finish();
+    List<String> gone = new ArrayList<>( List.of( "Shop", "Mixed" ) );
+    gone.removeAll( apis.stream().map( ApiConnection::getName ).toList() );
+    assertEquals( said, gone );
+
+    // and afterwards it says nothing is left
+    assertTrue( move.status().get().getFinishRemoves().isEmpty() );
+    assertEquals( 0, move.status().get().getPending() );
+  }
+
+  /** CWBA-1066: an undo after the run is seen too. */
+  @Test
+  public void theStatusAfterAnUndoSaysNothingIsLeftToFinish() {
+    apis.add( api( "Shop", "https://api.example.com" ) );
+    dataset( "orders", "ann", "Shop", "/orders", null );
+    oldRows.put( "/orders", rows( "id", "1" ) );
+    newRows.put( "/orders", rows( "id", "1" ) );
+    move.runNow( State.MOVING );
+    assertEquals( List.of( "Shop" ), move.status().get().getFinishRemoves() );
+
+    move.undo();
+    assertTrue( move.status().get().getFinishRemoves().isEmpty() );
+    assertEquals( 0, move.status().get().getPending() );
   }
 
   @Test
