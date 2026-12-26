@@ -268,6 +268,9 @@ public class ApiConnectionMove {
     }
   }
 
+  /** Outside calls a check makes per dataset: the old read, then the REST connector's columns and rows (CWBA-1066). */
+  static final int CALLS_PER_DATASET = 3;
+
   public static final class Report {
     private State state;
     private final String by;
@@ -318,9 +321,12 @@ public class ApiConnectionMove {
       return datasets;
     }
 
-    /** How many outside calls a check makes: two reads for each dataset that can be checked. */
+    /**
+     * How many outside calls a check makes: for each dataset that can be checked, one for the old read and two for the
+     * REST connector's (it reads a page to learn the columns, then the rows).
+     */
     public long getCalls() {
-      return 2 * datasets.stream().filter( d -> d.result == Result.NOT_CHECKED || d.result == Result.SAME
+      return CALLS_PER_DATASET * datasets.stream().filter( d -> d.result == Result.NOT_CHECKED || d.result == Result.SAME
         || d.result == Result.DIFFERS || d.result == Result.FAILS ).count();
     }
 
@@ -565,8 +571,24 @@ public class ApiConnectionMove {
     return report( State.PLAN );
   }
 
+  /**
+   * The check or move running now, or the last one. What finishing would do ({@code pending}, {@code finishRemoves}) is
+   * worked out again from the datasets as they are now, with the helper {@link #finish} itself uses (CWBA-1066).
+   */
   public Optional<Report> status() {
-    return Optional.ofNullable( last.get() );
+    Report r = last.get();
+    if ( r != null ) {
+      refreshFinish( r );
+    }
+    return Optional.ofNullable( r );
+  }
+
+  /** What {@link #finish} would do now: the moved datasets it would settle and the API connections it would remove. */
+  private void refreshFinish( Report r ) {
+    List<StoredDataset> all = env.list();
+    r.pending = (int) all.stream().map( sd -> file( sd.getDefinition() ) ).filter( f -> f != null && f.getApiMove() != null )
+      .count();
+    r.finishRemoves = finishRemoves( all, env.apiConnections() );
   }
 
   /** Starts the check in a thread of its own; one check or move at a time. */
@@ -624,14 +646,12 @@ public class ApiConnectionMove {
       items.put( c.getName(), item );
     }
     List<DatasetItem> datasets = new ArrayList<>();
-    int pending = 0;
     for ( StoredDataset sd : env.list() ) {
       FileSource f = file( sd.getDefinition() );
       if ( f == null ) {
         continue;
       }
       if ( f.getApiMove() != null ) {
-        pending++;
         continue;
       }
       RemoteSource r = f.getRemote();
@@ -673,8 +693,7 @@ public class ApiConnectionMove {
     }
     Report report = new Report( state, env.user(), Instant.ofEpochMilli( env.now() ), rest,
       new ArrayList<>( items.values() ), datasets );
-    report.pending = pending;
-    report.finishRemoves = finishRemoves( env.list(), apis );
+    refreshFinish( report );
     return report;
   }
 
@@ -716,6 +735,11 @@ public class ApiConnectionMove {
       env.audit( "user=" + report.by + " action=api-connection-" + ( report.state == State.MOVING ? "move" : "check" )
         + " result=stopped reason=" + e.getClass().getSimpleName() );
     } finally {
+      try {
+        refreshFinish( report );
+      } catch ( RuntimeException e ) {
+        // the next status read works it out again
+      }
       report.finished = Instant.ofEpochMilli( env.now() ).toString();
       State was = report.state;
       report.state = State.DONE;

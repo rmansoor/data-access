@@ -1969,10 +1969,10 @@
           "started": { "type": "string" },
           "finished": { "type": "string" },
           "restInstalled": { "type": "boolean" },
-          "calls": { "type": "integer", "description": "Outside calls a check makes: two reads per dataset that can be checked" },
+          "calls": { "type": "integer", "description": "Outside calls a check makes per run: three for each dataset that can be checked (the old read; the REST connector reads a page to learn the columns, then the rows)" },
           "stoppedEarly": { "type": "boolean", "description": "The run reached its time limit; datasets not reached are NOT_CHECKED" },
-          "pending": { "type": "integer", "description": "Datasets moved earlier and not yet undone or finished" },
-          "finishRemoves": { "type": "array", "items": { "type": "string" }, "description": "The API connections finishing now would remove: moved from, and read by no dataset any more" },
+          "pending": { "type": "integer", "description": "Datasets moved earlier and not yet undone or finished, worked out again at each read" },
+          "finishRemoves": { "type": "array", "items": { "type": "string" }, "description": "The API connections finishing now would remove: moved from, and read by no dataset any more. Worked out again at each read, with the same rule finish uses" },
           "moved": { "type": "integer" },
           "connections": {
             "type": "array",
