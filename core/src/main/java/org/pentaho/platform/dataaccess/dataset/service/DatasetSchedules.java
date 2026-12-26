@@ -27,6 +27,17 @@ public interface DatasetSchedules {
   /** Creates the dataset's job, or replaces it; as {@code user}, who then owns it. */
   DatasetSchedule set( String datasetId, String jobName, String user, DatasetSchedule schedule );
 
+  /**
+   * The job parameter naming the engine plugin a refresh needs (CWBA-1034): {@code pipelines} for a dataset read from a
+   * transformation. The scheduler pauses the schedule while that engine isn't installed, instead of failing each run.
+   */
+  String NEEDS_ENGINE = "helix.needsEngine";
+
+  /** As {@link #set}, for a dataset whose refresh needs an engine plugin ({@code pipelines}), or null for none. */
+  default DatasetSchedule set( String datasetId, String jobName, String user, DatasetSchedule schedule, String needsEngine ) {
+    return set( datasetId, jobName, user, schedule );
+  }
+
   void remove( String datasetId );
 
   /** Checks a cron expression's shape: six or seven fields, seconds first. The scheduler checks the rest. */
@@ -109,6 +120,11 @@ public interface DatasetSchedules {
 
     @Override
     public DatasetSchedule set( String datasetId, String jobName, String user, DatasetSchedule schedule ) {
+      return set( datasetId, jobName, user, schedule, null );
+    }
+
+    @Override
+    public DatasetSchedule set( String datasetId, String jobName, String user, DatasetSchedule schedule, String needsEngine ) {
       requireCron( schedule );
       String cron = withYear( schedule.getCron() );
       IScheduler s = scheduler();
@@ -132,6 +148,9 @@ public interface DatasetSchedules {
         Map<String, Object> params = new HashMap<>();
         params.put( DATASET_ID, datasetId );
         params.put( IScheduler.RESERVEDMAPKEY_ACTIONUSER, user );
+        if ( needsEngine != null ) {
+          params.put( NEEDS_ENGINE, needsEngine );
+        }
         Optional<IJob> existing = job( datasetId );
         IJob created = s.createJob( jobName, ACTION_ID, params, trigger );
         if ( existing.isPresent() ) {

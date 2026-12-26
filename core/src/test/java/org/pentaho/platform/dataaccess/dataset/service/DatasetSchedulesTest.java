@@ -141,6 +141,19 @@ public class DatasetSchedulesTest {
     schedules.remove( "nothing" );
   }
 
+  /** CWBA-1034: a transformation dataset's refresh says it needs Pipelines, so the scheduler pauses it while that's missing. */
+  @Test
+  public void aRefreshThatNeedsAnEngineSaysWhich() {
+    Fake fake = new Fake();
+    DatasetSchedules schedules = new DatasetSchedules.InScheduler( fake::scheduler );
+    DatasetSchedule s = new DatasetSchedule();
+    s.setCron( "0 0 6 * * ?" );
+    schedules.set( "orders", "Refresh Orders", "suzy", s, "pipelines" );
+    assertEquals( "pipelines", fake.jobs.get( 0 ).getJobParams().get( DatasetSchedules.NEEDS_ENGINE ) );
+    schedules.set( "sales", "Refresh Sales", "suzy", s );
+    assertFalse( fake.jobs.get( 1 ).getJobParams().containsKey( DatasetSchedules.NEEDS_ENGINE ) );
+  }
+
   @Test
   public void aCronTheSchedulerCantReadIsRefusedBeforeAJobExists() {
     Fake fake = new Fake();
