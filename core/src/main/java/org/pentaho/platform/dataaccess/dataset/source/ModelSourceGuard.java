@@ -13,6 +13,7 @@ import org.pentaho.metadata.model.IPhysicalModel;
 import org.pentaho.metadata.model.SqlDataSource;
 import org.pentaho.metadata.model.SqlPhysicalModel;
 import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
+import org.pentaho.platform.util.ConnectString;
 
 import java.util.Locale;
 import java.util.function.Function;
@@ -86,9 +87,9 @@ public final class ModelSourceGuard {
     if ( parameters == null || parameters.isBlank() ) {
       return null;
     }
-    mondrian.olap.Util.PropertyList sent;
+    ConnectString sent;
     try {
-      sent = mondrian.olap.Util.parseConnectString( parameters );
+      sent = ConnectString.parse( parameters );
     } catch ( RuntimeException e ) {
       return "The schema's connection settings can't be read: " + e.getMessage();
     }
@@ -96,9 +97,9 @@ public final class ModelSourceGuard {
     if ( why != null || !parameters.contains( QUOTE ) ) {
       return why;
     }
-    mondrian.olap.Util.PropertyList replaced;
+    ConnectString replaced;
     try {
-      replaced = mondrian.olap.Util.parseConnectString( parameters.replace( QUOTE, "\"" ) );
+      replaced = ConnectString.parse( parameters.replace( QUOTE, "\"" ) );
     } catch ( RuntimeException e ) {
       return null; // only a reading: the settings as they were sent decide
     }
@@ -107,15 +108,15 @@ public final class ModelSourceGuard {
 
   private static final String QUOTE = "&quot;";
 
-  private static String settingsReason( mondrian.olap.Util.PropertyList list ) {
+  private static String settingsReason( ConnectString list ) {
     boolean quotes = false;
     boolean semicolons = false;
-    for ( mondrian.util.Pair<String, String> p : list ) {
+    for ( java.util.Map.Entry<String, String> p : list ) {
       // "a=b;;c=d" gives the key ";c": some dialogs send a separator too many
-      String key = p.left == null ? "" : p.left.replaceAll( "^[;\\s]+", "" ).trim().toLowerCase( Locale.ROOT );
-      java.util.Set<String> readings = readings( p.right == null ? "" : p.right );
+      String key = p.getKey() == null ? "" : p.getKey().replaceAll( "^[;\\s]+", "" ).trim().toLowerCase( Locale.ROOT );
+      java.util.Set<String> readings = readings( p.getValue() == null ? "" : p.getValue() );
       for ( String value : readings ) {
-        String why = settingReason( key, p.left, value.trim() );
+        String why = settingReason( key, p.getKey(), value.trim() );
         if ( why != null ) {
           return why;
         }
