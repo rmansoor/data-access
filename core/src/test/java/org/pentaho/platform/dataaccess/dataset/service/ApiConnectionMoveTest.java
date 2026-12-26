@@ -52,6 +52,7 @@ public class ApiConnectionMoveTest {
   private final List<ApiConnection> apis = new ArrayList<>();
   private final Map<String, NativeConnectionService.Request> created = new LinkedHashMap<>();
   private final List<String> deleted = new ArrayList<>();
+  private final List<String> deletedFiles = new ArrayList<>();
   private final List<String> audit = new ArrayList<>();
   private final List<String> calls = new ArrayList<>();
   private final List<Long> pauses = new ArrayList<>();
@@ -147,6 +148,11 @@ public class ApiConnectionMoveTest {
       public void delete( String connection ) {
         deleted.add( connection );
         created.remove( connection );
+      }
+
+      @Override
+      public void deleteFile( String path ) {
+        deletedFiles.add( path );
       }
 
       @Override
@@ -411,6 +417,76 @@ public class ApiConnectionMoveTest {
     assertEquals( "Shop", store.load( "prices" ).get().getDefinition().getSource().getFile().getRemote()
       .getApiConnection() );
     assertEquals( 1, move.plan().getPending() );
+  }
+
+  /** CWBA-1065: a moved dataset holds no file until the REST connection fetches one; the API connection's is kept. */
+  @Test
+  public void theMoveSetsTheApiConnectionsFileAsideAndUndoPutsItBack() {
+    apis.add( api( "Shop", "https://api.example.com" ) );
+    fetched( dataset( "orders", "ann", "Shop", "/orders", "orders[*]" ), "orders-1-api.json" );
+    oldRows.put( "/orders", rows( "id", "1" ) );
+    newRows.put( "/orders", rows( "id", "1" ) );
+    move.runNow( State.MOVING );
+
+    FileSource f = store.load( "orders" ).get().getDefinition().getSource().getFile();
+    assertNull( f.getPath() ); // nothing reads the API's answer without its JSON path
+    assertNull( f.getOriginalName() );
+    assertNull( f.getRemote().getLastFile() );
+    assertEquals( "orders-1-api.json", f.getApiMove().getFile() );
+    assertEquals( "/orders", f.getApiMove().getLastFile().getName() );
+
+    assertEquals( 1, move.undo() );
+    f = store.load( "orders" ).get().getDefinition().getSource().getFile();
+    assertEquals( "orders-1-api.json", f.getPath() );
+    assertEquals( "orders.json", f.getOriginalName() );
+    assertEquals( "/orders", f.getRemote().getLastFile().getName() );
+    assertEquals( "orders[*]", f.getJsonPath() );
+    assertTrue( deletedFiles.isEmpty() );
+  }
+
+  /** CWBA-1065: a file fetched through REST after the move doesn't fit the JSON path undo puts back. */
+  @Test
+  public void undoAfterAFetchThroughRestDeletesThatFile() {
+    apis.add( api( "Shop", "https://api.example.com" ) );
+    fetched( dataset( "orders", "ann", "Shop", "/orders", "orders[*]" ), "orders-1-api.json" );
+    oldRows.put( "/orders", rows( "id", "1" ) );
+    newRows.put( "/orders", rows( "id", "1" ) );
+    move.runNow( State.MOVING );
+    fetched( store.load( "orders" ).get(), "orders-2-rest.json" ); // the owner fetched through REST
+
+    move.undo();
+    FileSource f = store.load( "orders" ).get().getDefinition().getSource().getFile();
+    assertEquals( "orders-1-api.json", f.getPath() );
+    assertEquals( List.of( "orders-2-rest.json" ), deletedFiles );
+  }
+
+  /** CWBA-1065: finishing deletes the API connection's file, never the one the dataset reads now. */
+  @Test
+  public void finishDeletesTheApiConnectionsFile() {
+    apis.add( api( "Shop", "https://api.example.com" ) );
+    fetched( dataset( "orders", "ann", "Shop", "/orders", "orders[*]" ), "orders-1-api.json" );
+    oldRows.put( "/orders", rows( "id", "1" ) );
+    newRows.put( "/orders", rows( "id", "1" ) );
+    move.runNow( State.MOVING );
+    fetched( store.load( "orders" ).get(), "orders-2-rest.json" );
+
+    move.finish();
+    FileSource f = store.load( "orders" ).get().getDefinition().getSource().getFile();
+    assertEquals( "orders-2-rest.json", f.getPath() );
+    assertNull( f.getApiMove() );
+    assertEquals( List.of( "orders-1-api.json" ), deletedFiles );
+  }
+
+  /** As a fetch leaves a dataset: its stored file, the file's name and when it was fetched. */
+  private StoredDataset fetched( StoredDataset sd, String stored ) {
+    DatasetDefinition d = sd.getDefinition();
+    FileSource f = d.getSource().getFile();
+    f.setPath( stored );
+    f.setOriginalName( "orders.json" );
+    RemoteSource r = f.getRemote();
+    r.setLastFile( new DatasetDefinition.RemoteFile( r.getUrl() != null ? r.getUrl() : "Shop: orders", "2026-12-26T12:00:00Z",
+      100L, "2026-12-26T12:00:00Z" ) );
+    return store.update( d, sd.getVersion() );
   }
 
   @Test

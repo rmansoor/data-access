@@ -100,6 +100,9 @@ public class ApiConnectionMove {
     /** Deletes the native connection named so, if there is one. */
     void delete( String connection );
 
+    /** Deletes a dataset's stored file, if this server stored it (CWBA-1065). */
+    void deleteFile( String path );
+
     String user();
 
     void audit( String line );
@@ -807,8 +810,17 @@ public class ApiConnectionMove {
     DatasetDefinition def = now.get().getDefinition();
     FileSource f = file( def );
     RemoteSource r = f.getRemote();
-    f.setApiMove( new ApiMove( r.getApiConnection(), r.getUrl(), f.getJsonPath(), c.moveTo, d.resource,
-      Instant.ofEpochMilli( env.now() ).toString(), report.by ) );
+    ApiMove m = new ApiMove( r.getApiConnection(), r.getUrl(), f.getJsonPath(), c.moveTo, d.resource,
+      Instant.ofEpochMilli( env.now() ).toString(), report.by );
+    // CWBA-1065: the file the API connection fetched holds its answer, read with its JSON path. The REST connection
+    // reads differently, so until it fetches, the dataset has no file (as before its first fetch); undo puts it back.
+    m.setFile( f.getPath() );
+    m.setFileName( f.getOriginalName() );
+    m.setLastFile( r.getLastFile() );
+    f.setApiMove( m );
+    f.setPath( null );
+    f.setOriginalName( null );
+    r.setLastFile( null );
     r.setApiConnection( null );
     r.setUrl( null );
     r.setNativeConnection( c.moveTo );
@@ -905,6 +917,14 @@ public class ApiConnectionMove {
 
   // ---- undo, finish --------------------------------------------------------------------------------------------------
 
+  private void deleteQuietly( String path ) {
+    try {
+      env.deleteFile( path );
+    } catch ( RuntimeException e ) {
+      // a file left behind costs only room; the dataset is right either way
+    }
+  }
+
   /** Switches every moved dataset back to its API connection and deletes the REST connections nothing else uses. */
   public int undo() {
     Set<String> made = new LinkedHashSet<>();
@@ -917,16 +937,28 @@ public class ApiConnectionMove {
       ApiMove m = f.getApiMove();
       made.add( m.getConnection() );
       RemoteSource r = f.getRemote();
+      List<String> deleteAfter = new ArrayList<>();
       if ( r != null && m.getConnection().equals( r.getNativeConnection() ) ) {
         r.setNativeConnection( null );
         r.setNativeTable( null );
         r.setApiConnection( m.getApiConnection() );
         r.setUrl( m.getUrl() );
         f.setJsonPath( m.getJsonPath() );
+        // CWBA-1065: the file fetched through REST since doesn't fit the JSON path; the API connection's file does
+        String fetchedSince = f.getPath();
+        f.setPath( m.getFile() );
+        f.setOriginalName( m.getFileName() );
+        r.setLastFile( m.getLastFile() );
+        if ( fetchedSince != null && !fetchedSince.equals( m.getFile() ) ) {
+          deleteAfter.add( fetchedSince );
+        }
         back++;
+      } else if ( m.getFile() != null && !m.getFile().equals( f.getPath() ) ) {
+        deleteAfter.add( m.getFile() ); // changed by hand since: the API connection's file is no use any more
       }
       f.setApiMove( null );
       env.update( sd.getDefinition(), sd.getVersion() );
+      deleteAfter.forEach( this::deleteQuietly );
       env.audit( "user=" + env.user() + " action=api-connection-undo dataset=" + sd.getDefinition().getId() );
     }
     Set<String> used = new HashSet<>();
@@ -958,8 +990,12 @@ public class ApiConnectionMove {
       if ( f == null || f.getApiMove() == null ) {
         continue;
       }
+      String old = f.getApiMove().getFile();
       f.setApiMove( null );
       env.update( sd.getDefinition(), sd.getVersion() );
+      if ( old != null && !old.equals( f.getPath() ) ) {
+        deleteQuietly( old ); // CWBA-1065: the API connection's last file, kept for undo
+      }
       done++;
     }
     List<ApiConnection> keep = new ArrayList<>();

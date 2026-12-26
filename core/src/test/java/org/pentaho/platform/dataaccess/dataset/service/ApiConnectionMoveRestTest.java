@@ -232,6 +232,10 @@ public class ApiConnectionMoveRestTest {
       }
 
       @Override
+      public void deleteFile( String path ) {
+      }
+
+      @Override
       public String user() {
         return "admin";
       }
