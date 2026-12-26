@@ -83,6 +83,8 @@ abstract class JdbcSourceSupport implements SourceAdapter {
       return c;
     } catch ( NoSuchElementException e ) {
       throw invalid( CONNECTION, "names no connection (\"" + name + "\")" );
+    } catch ( DriverUnavailableException e ) {
+      throw failed( e.getMessage(), e ); // CWBA-1054: the server's message as it is
     }
   }
 

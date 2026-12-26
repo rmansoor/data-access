@@ -5,6 +5,7 @@ package org.pentaho.platform.dataaccess.dataset.source;
 import org.pentaho.platform.api.data.DBDatasourceServiceException;
 import org.pentaho.platform.api.data.IDBDatasourceService;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.DriverNotInitializedException;
 import org.pentaho.platform.engine.services.connection.datasource.dbcp.PooledDatasourceHelper;
 
 import javax.sql.DataSource;
@@ -24,13 +25,48 @@ public class PlatformConnectionProvider implements ConnectionProvider {
     DataSource ds;
     try {
       ds = service.getDataSource( name );
-    } catch ( DBDatasourceServiceException e ) {
+    } catch ( DBDatasourceServiceException | DriverNotInitializedException e ) {
+      // CWBA-1054: a connection that exists but whose driver is missing or fails says so; only a missing connection is
+      // "no connection named", which InternalDatabases and the readers take as such
+      if ( driverProblem( e ) ) {
+        throw new DriverUnavailableException( message( e, name ), e );
+      }
       throw new NoSuchElementException( "No connection named \"" + name + "\"" );
     }
     if ( ds == null ) {
       throw new NoSuchElementException( "No connection named \"" + name + "\"" );
     }
     return ds.getConnection();
+  }
+
+  /** Whether the failure is the connection's driver: missing (ERROR_0013), or there and failing to start (ERROR_0009). */
+  static boolean driverProblem( Throwable failure ) {
+    int depth = 0;
+    for ( Throwable t = failure; t != null && depth < 20; t = t.getCause(), depth++ ) {
+      if ( t instanceof DriverNotInitializedException || t instanceof ClassNotFoundException
+        || t instanceof LinkageError ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The server's message for a driver problem: the driver exception's own, else the outermost one, unless that is only
+   * a wrapped exception's class name and text.
+   */
+  static String message( Throwable failure, String name ) {
+    int depth = 0;
+    for ( Throwable t = failure; t != null && depth < 20; t = t.getCause(), depth++ ) {
+      if ( t instanceof DriverNotInitializedException && t.getMessage() != null ) {
+        return t.getMessage();
+      }
+    }
+    String top = failure.getMessage();
+    if ( top == null || top.isBlank() || top.matches( "(?s)^[\\w.$]+(Exception|Error)(: .*)?$" ) ) {
+      return "The connection \"" + name + "\" can't load its JDBC driver, which may not be installed on this server";
+    }
+    return top;
   }
 
   /**
