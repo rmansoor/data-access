@@ -637,6 +637,53 @@ public class DatasetModelGenerator {
     return f;
   }
 
+  /** CWBA-1051: the format that shows a whole number as it is, without thousands separators. */
+  public static final String AS_IS = "0";
+
+  /**
+   * CWBA-1051: gives whole-number join keys and Year levels without a format the format "0", so reports, dashboards and
+   * analyses show 25722 and 2024 rather than 25,722 and 2,024. A join key is a column a relationship joins on; a Year
+   * level is a time dimension's level of type Year. A column with a format of its own keeps it. Returns the columns
+   * given the format.
+   */
+  public static List<String> showKeysAndYearsAsIs( DatasetDefinition d ) {
+    java.util.Set<String> joined = new java.util.HashSet<>();
+    java.util.Set<String> joinedNames = new java.util.HashSet<>();
+    for ( DatasetDefinition.Relationship r : d.getRelationships() ) {
+      joined.add( joinColumn( r.getFromTable(), r.getFromColumn() ) );
+      joined.add( joinColumn( r.getToTable(), r.getToColumn() ) );
+      joinedNames.add( joinColumn( null, r.getFromColumn() ) );
+      joinedNames.add( joinColumn( null, r.getToColumn() ) );
+    }
+    java.util.Set<String> years = new java.util.HashSet<>();
+    if ( d.getModel() != null ) {
+      for ( Dimension dim : d.getModel().getDimensions() ) {
+        List<TimeRole> roles = dim.isTime() ? timeRoles( d, dim ) : null;
+        for ( int j = 0; roles != null && j < roles.size(); j++ ) {
+          if ( roles.get( j ) == TimeRole.YEARS ) {
+            years.add( dim.getLevels().get( j ) );
+          }
+        }
+      }
+    }
+    List<String> given = new ArrayList<>();
+    for ( Column c : d.getColumns() ) {
+      boolean noFormat = c.getFormat() == null || c.getFormat().trim().isEmpty();
+      String source = c.getSourceName() != null ? c.getSourceName() : c.getName();
+      // a column without a table belongs to the source's only table
+      boolean key = c.getTable() != null ? joined.contains( joinColumn( c.getTable(), source ) ) : joinedNames.contains( joinColumn( null, source ) );
+      if ( noFormat && c.getType() == ColumnType.INTEGER && !c.isCalculated() && ( key || years.contains( c.getName() ) ) ) {
+        c.setFormat( AS_IS );
+        given.add( c.getName() );
+      }
+    }
+    return given;
+  }
+
+  private static String joinColumn( String table, String column ) {
+    return ( table == null ? "" : table ).toLowerCase( java.util.Locale.ROOT ) + "." + ( column == null ? "" : column ).toLowerCase( java.util.Locale.ROOT );
+  }
+
   /**
    * The time type of each level of a time dimension, from its column's name (year, quarter, month…),
    * or days for a date column at the bottom; null when a level can't be told, since Mondrian

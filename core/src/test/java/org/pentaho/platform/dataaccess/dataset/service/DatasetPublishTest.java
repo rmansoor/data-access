@@ -129,6 +129,50 @@ public class DatasetPublishTest {
     return c;
   }
 
+  /** CWBA-1051: a new dataset's first publish gives a Year level "0"; the author can change it, and later publishes keep theirs. */
+  @Test
+  public void theFirstPublishShowsYearsAsTheyAreAndLaterOnesKeepTheAuthorsFormat() {
+    DatasetDefinition d = new DatasetDefinition();
+    d.setName( "Cohorts" );
+    d.setColumns( new ArrayList<>( List.of( column( "year", ColumnType.INTEGER ), column( "amount", ColumnType.DECIMAL ) ) ) );
+    Model m = new Model();
+    Dimension time = new Dimension();
+    time.setName( "Time" );
+    time.setTime( true );
+    time.getLevels().add( "year" );
+    m.getDimensions().add( time );
+    Measure amount = new Measure();
+    amount.setName( "Amount" );
+    amount.setColumn( "amount" );
+    amount.setAggregation( Aggregation.SUM );
+    m.getMeasures().add( amount );
+    d.setModel( m );
+    StoredDataset s = service.create( d );
+    String id = s.getDefinition().getId();
+    s = service.uploadFile( id, s.getVersion(), "cohorts.csv",
+      new ByteArrayInputStream( "year,amount\n2024,2.50\n2025,3.75\n".getBytes( StandardCharsets.UTF_8 ) ) );
+    s = service.stage( id, s.getVersion() ).getDataset();
+
+    DatasetService.Published first = service.publish( id, s.getVersion() );
+    DatasetDefinition stored = service.get( id ).getDefinition();
+    assertEquals( "0", stored.getColumns().get( 0 ).getFormat() );
+    assertNull( stored.getColumns().get( 1 ).getFormat() );
+    assertTrue( published.domains.get( first.getIds().getDomainId() ).contains( "body=\"0\" name=\"mask\"" ) );
+
+    // the author prefers separators; publishing again keeps that
+    stored.getColumns().get( 0 ).setFormat( "#,##0" );
+    s = service.update( id, stored, service.get( id ).getVersion() );
+    service.publish( id, s.getVersion() );
+    assertEquals( "#,##0", service.get( id ).getDefinition().getColumns().get( 0 ).getFormat() );
+
+    // and clearing it doesn't bring "0" back: only a new dataset's first publish adds it
+    stored = service.get( id ).getDefinition();
+    stored.getColumns().get( 0 ).setFormat( null );
+    s = service.update( id, stored, service.get( id ).getVersion() );
+    service.publish( id, s.getVersion() );
+    assertNull( service.get( id ).getDefinition().getColumns().get( 0 ).getFormat() );
+  }
+
   @Test
   public void loadingRecordsTheStagedColumns() {
     DatasetDefinition d = loadedOrders().getDefinition();
