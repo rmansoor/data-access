@@ -295,4 +295,16 @@ public class DatasetsResourceTest {
     assertEquals( "The file is missing", second.get( "warning" ).get( "message" ).asText() );
     assertEquals( "2026-11-28T09:00:00Z", second.get( "warning" ).get( "at" ).asText() );
   }
+
+  // CWBA-1039
+  @Test
+  public void accessSaysWhetherTheCallerMayChangeTheDataset() throws Exception {
+    assertEquals( 201, resource.create( CSV ).getStatus() );
+    Response r = resource.access( "monthly-orders" );
+    assertEquals( 200, r.getStatus() );
+    assertEquals( "{\"canEdit\":true}", body( r ).toString() );
+    canManage = false;
+    assertEquals( "{\"canEdit\":false}", body( resource.access( "monthly-orders" ) ).toString() );
+    assertEquals( "a missing dataset answers as get does", 404, resource.access( "no-such-dataset" ).getStatus() );
+  }
 }

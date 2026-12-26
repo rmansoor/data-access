@@ -26,6 +26,7 @@ public class DatasetSharingTest {
   private String user;
   private List<String> roles;
   private boolean admin;
+  private boolean manage;
   private DatasetService service;
 
   @Before
@@ -33,6 +34,7 @@ public class DatasetSharingTest {
     user = "suzy";
     roles = new ArrayList<>();
     admin = false;
+    manage = true;
     InMemoryDatasetSharing sharing = new InMemoryDatasetSharing( () -> user, () -> roles );
     service = new DatasetService( new InMemoryDatasetStore(), new DatasetPermissions() {
       @Override
@@ -42,7 +44,7 @@ public class DatasetSharingTest {
 
       @Override
       public boolean canManage() {
-        return true;
+        return manage;
       }
 
       @Override
@@ -168,6 +170,62 @@ public class DatasetSharingTest {
     } catch ( DatasetApiException e ) {
       assertEquals( e.getMessage(), code, e.getCode() );
       return e;
+    }
+  }
+
+  // CWBA-1039: whether the caller may change a dataset, by the same checks as saving it
+
+  @Test
+  public void theOwnerWithManageDatasetsMayChangeIt() {
+    assertTrue( service.canEdit( "orders" ) );
+  }
+
+  @Test
+  public void manageDatasetsAndWriteAccessMayChangeIt() {
+    share( only( new Entry( "joe", RecipientType.USER, Access.WRITE ) ) );
+    user = "joe";
+    assertTrue( service.canEdit( "orders" ) );
+  }
+
+  @Test
+  public void manageDatasetsWithReadAccessOnlyMayNotChangeIt() {
+    share( only( new Entry( "joe", RecipientType.USER, Access.READ ) ) );
+    user = "joe";
+    assertFalse( service.canEdit( "orders" ) );
+  }
+
+  @Test
+  public void withoutManageDatasetsNobodyMayChangeIt() {
+    share( only( new Entry( "joe", RecipientType.USER, Access.WRITE ) ) );
+    manage = false;
+    assertFalse( "not even the owner", service.canEdit( "orders" ) );
+    user = "joe";
+    assertFalse( service.canEdit( "orders" ) );
+  }
+
+  @Test
+  public void someoneWhoCantReadItIsToldItDoesNotExist() {
+    share( only( new Entry( "joe", RecipientType.USER, Access.READ ) ) );
+    user = "bob";
+    expect( Code.NOT_FOUND, () -> service.canEdit( "orders" ) );
+    expect( Code.NOT_FOUND, () -> service.canEdit( "no-such-dataset" ) );
+  }
+
+  @Test
+  public void itAgreesWithSaving() {
+    share( only( new Entry( "joe", RecipientType.USER, Access.READ ), new Entry( "ann", RecipientType.USER, Access.WRITE ) ) );
+    for ( String u : java.util.List.of( "suzy", "joe", "ann" ) ) {
+      user = u;
+      StoredDataset s = service.get( "orders" );
+      boolean saved;
+      try {
+        service.update( "orders", s.getDefinition(), s.getVersion() );
+        saved = true;
+      } catch ( DatasetApiException e ) {
+        assertEquals( Code.FORBIDDEN, e.getCode() );
+        saved = false;
+      }
+      assertEquals( u, saved, service.canEdit( "orders" ) );
     }
   }
 }

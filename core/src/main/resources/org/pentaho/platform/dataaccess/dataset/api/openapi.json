@@ -110,6 +110,32 @@
         }
       }
     },
+    "/data-access/api/v2/datasets/{id}/access": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetAccess",
+        "summary": "Whether the caller may change the dataset",
+        "description": "CWBA-1039. The same checks as saving the dataset: the Manage Datasets permission, then owner, administrator or write access under its sharing. A caller who can't read the dataset gets 404, as for a missing one, so ids can't be probed. Studio's data pickers ask it for a dataset they can't use, to link to its editor only for those who may change it.",
+        "responses": {
+          "200": {
+            "description": "Whether the caller may change the dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["canEdit"],
+                  "properties": { "canEdit": { "type": "boolean" } },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/data-access/api/v2/datasets/{id}/validate": {
       "parameters": [{ "$ref": "#/components/parameters/Id" }],
       "post": {
