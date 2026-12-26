@@ -3270,7 +3270,10 @@ public class DatasetService {
     if ( stagedTable( current.getDefinition() ) == null ) {
       throw new DatasetApiException( Code.VALIDATION_FAILED, "", "Load the dataset once before scheduling it", null, null );
     }
-    return sources.schedules().set( id, "Refresh " + current.getDefinition().getName(), currentUser.get(), schedule );
+    // CWBA-1034: a transformation dataset's refresh needs the Pipelines engine; the scheduler pauses it while it is missing
+    boolean transformation = runsTransformation( remoteOf( current.getDefinition() ) );
+    return sources.schedules().set( id, "Refresh " + current.getDefinition().getName(), currentUser.get(), schedule,
+      transformation ? "pipelines" : null );
   }
 
   /** Stops the dataset's scheduled reloads. */
