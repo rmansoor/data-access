@@ -278,6 +278,7 @@ public class ApiConnectionMove {
     private final List<DatasetItem> datasets;
     private boolean stoppedEarly;
     private int pending;
+    private List<String> finishRemoves = List.of();
 
     Report( State state, String by, Instant started, boolean restInstalled, List<ConnectionItem> connections,
             List<DatasetItem> datasets ) {
@@ -331,6 +332,11 @@ public class ApiConnectionMove {
     /** Datasets moved earlier and not yet finished or undone. */
     public int getPending() {
       return pending;
+    }
+
+    /** The API connections finishing now would remove: moved from, and read by no dataset any more. */
+    public List<String> getFinishRemoves() {
+      return finishRemoves;
     }
 
     public long getMoved() {
@@ -665,6 +671,7 @@ public class ApiConnectionMove {
     Report report = new Report( state, env.user(), Instant.ofEpochMilli( env.now() ), rest,
       new ArrayList<>( items.values() ), datasets );
     report.pending = pending;
+    report.finishRemoves = finishRemoves( env.list(), apis );
     return report;
   }
 
@@ -871,6 +878,31 @@ public class ApiConnectionMove {
       : d.getSource().getFile();
   }
 
+  /** The API connections a moved dataset came from that no dataset reads any more, in the connections' order. */
+  static List<String> finishRemoves( List<StoredDataset> datasets, List<ApiConnection> apis ) {
+    Set<String> movedFrom = new HashSet<>();
+    Set<String> stillRead = new HashSet<>();
+    for ( StoredDataset sd : datasets ) {
+      FileSource f = file( sd.getDefinition() );
+      if ( f == null ) {
+        continue;
+      }
+      if ( f.getApiMove() != null ) {
+        movedFrom.add( f.getApiMove().getApiConnection() );
+      }
+      if ( f.getRemote() != null && f.getRemote().getApiConnection() != null ) {
+        stillRead.add( f.getRemote().getApiConnection() );
+      }
+    }
+    List<String> out = new ArrayList<>();
+    for ( ApiConnection c : apis ) {
+      if ( movedFrom.contains( c.getName() ) && !stillRead.contains( c.getName() ) ) {
+        out.add( c.getName() );
+      }
+    }
+    return out;
+  }
+
   // ---- undo, finish --------------------------------------------------------------------------------------------------
 
   /** Switches every moved dataset back to its API connection and deletes the REST connections nothing else uses. */
@@ -918,31 +950,21 @@ public class ApiConnectionMove {
    * them any more, are removed. API connections other datasets still read stay.
    */
   public int finish() {
-    Set<String> moved = new LinkedHashSet<>();
+    List<ApiConnection> apis = env.apiConnections();
+    List<String> removed = finishRemoves( env.list(), apis );
     int done = 0;
     for ( StoredDataset sd : env.list() ) {
       FileSource f = file( sd.getDefinition() );
       if ( f == null || f.getApiMove() == null ) {
         continue;
       }
-      moved.add( f.getApiMove().getApiConnection() );
       f.setApiMove( null );
       env.update( sd.getDefinition(), sd.getVersion() );
       done++;
     }
-    Set<String> stillRead = new HashSet<>();
-    for ( StoredDataset sd : env.list() ) {
-      FileSource f = file( sd.getDefinition() );
-      if ( f != null && f.getRemote() != null && f.getRemote().getApiConnection() != null ) {
-        stillRead.add( f.getRemote().getApiConnection() );
-      }
-    }
     List<ApiConnection> keep = new ArrayList<>();
-    List<String> removed = new ArrayList<>();
-    for ( ApiConnection c : env.apiConnections() ) {
-      if ( moved.contains( c.getName() ) && !stillRead.contains( c.getName() ) ) {
-        removed.add( c.getName() );
-      } else {
+    for ( ApiConnection c : apis ) {
+      if ( !removed.contains( c.getName() ) ) {
         keep.add( c );
       }
     }

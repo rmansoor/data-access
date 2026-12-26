@@ -447,7 +447,9 @@ public class ApiConnectionMoveTest {
     newRows.put( "/bad", rows( "id", "2" ) );
     move.runNow( State.MOVING );
 
+    assertEquals( List.of( "Shop" ), move.plan().getFinishRemoves() );
     assertEquals( 2, move.finish() );
+    assertTrue( move.plan().getFinishRemoves().isEmpty() );
     assertEquals( List.of( "Mixed" ), apis.stream().map( ApiConnection::getName ).toList() );
     assertNull( store.load( "orders" ).get().getDefinition().getSource().getFile().getApiMove() );
     assertEquals( 0, move.undo() ); // nothing left to undo
