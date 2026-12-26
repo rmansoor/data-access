@@ -231,6 +231,19 @@ public class DatasetsResource {
     } );
   }
 
+  /**
+   * {@code {"canEdit": bool}}: whether the caller may change the dataset, by the same checks as saving it (CWBA-1039:
+   * pickers link to the editor only then). 404 for a caller who can't read the dataset, as for a missing one.
+   */
+  @GET
+  @Path( "{id}/access" )
+  public Response access( @PathParam( "id" ) String id ) {
+    return handle( () -> {
+      ObjectNode body = mapper.createObjectNode().put( "canEdit", service.get().canEdit( id ) );
+      return Response.ok( mapper.writeValueAsString( body ) ).build();
+    } );
+  }
+
   /** Replaces the draft. Requires If-Match with the version last read. */
   @PUT
   @Path( "{id}" )

@@ -298,6 +298,21 @@ public class DatasetService {
   }
 
   /**
+   * Whether the caller may change the dataset (CWBA-1039): the same checks as saving it ({@link #update}): Manage
+   * Datasets, then owner, administrator or write access under its sharing, decided by the repository. Not found
+   * (404) for a caller who can't read it, as for a missing dataset, so ids can't be probed.
+   */
+  public boolean canEdit( String id ) {
+    requireView();
+    StoredDataset s = readable( id );
+    if ( !permissions.canManage() ) {
+      return false;
+    }
+    DatasetDefinition d = s.getDefinition();
+    return isOwnerOrAdmin( d ) || sharing.canWrite( d.getId() );
+  }
+
+  /**
    * Creates a draft. Without an id, one is made from the name ("Monthly orders" -> "monthly-orders",
    * then "monthly-orders-2"…). The owner defaults to the caller.
    */
