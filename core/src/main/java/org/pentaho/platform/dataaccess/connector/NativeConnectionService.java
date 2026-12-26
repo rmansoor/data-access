@@ -87,6 +87,23 @@ public class NativeConnectionService {
     this.clock = clock;
   }
 
+  /** The server's VFS connections (CWBA-652), for connectors with a vfs-connection setting; null when there are none. */
+  private Supplier<org.pentaho.platform.api.vfs.IVfsConnectionService> vfs = NativeConnectionService::platformVfs;
+
+  static org.pentaho.platform.api.vfs.IVfsConnectionService platformVfs() {
+    try {
+      return org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.vfs.IVfsConnectionService.class );
+    } catch ( RuntimeException | LinkageError e ) {
+      return null;
+    }
+  }
+
+  /** Where the VFS connections come from (tests). */
+  public NativeConnectionService withVfs( Supplier<org.pentaho.platform.api.vfs.IVfsConnectionService> vfs ) {
+    this.vfs = vfs;
+    return this;
+  }
+
   /** The names of the datasets that read from a connection, by its name (CWBA-627); none by default. */
   public NativeConnectionService withUsage( Function<String, List<String>> usage ) {
     this.usage = usage;
@@ -246,7 +263,7 @@ public class NativeConnectionService {
       apply( c, r, List.of(), id == null );
     }
     try {
-      return use( c, "test", TEST_TIMEOUT, session -> {
+      return use( c, "test", TEST_TIMEOUT, currentUser.get(), session -> {
         session.test();
         return null;
       } );
@@ -355,7 +372,7 @@ public class NativeConnectionService {
     NativeConnectionRecord c = store.byId( s.id() ).orElseThrow( () -> new DatasetApiException( Code.FORBIDDEN,
       NOT_SHARED ) );
     try {
-      T out = use( c, op, null, work );
+      T out = use( c, op, null, user, work );
       audit.accept( "user=" + clean( user ) + " connection=" + clean( c.name ) + " op=" + op + " result=ok" );
       return out;
     } catch ( DatasetApiException e ) {
@@ -364,7 +381,7 @@ public class NativeConnectionService {
     }
   }
 
-  private <T> T use( NativeConnectionRecord c, String op, Duration timeout, Work<T> work ) {
+  private <T> T use( NativeConnectionRecord c, String op, Duration timeout, String user, Work<T> work ) {
     NativeConnectors.Found found = connectors.find( c.connector ).orElseThrow( () -> new DatasetApiException(
       Code.SOURCE_FAILED, "The connector \"" + clean( c.connector ) + "\" of the connection \"" + c.name
       + "\" isn't installed" ) );
@@ -373,8 +390,10 @@ public class NativeConnectionService {
     Duration t = timeout != null ? timeout : timeout( found.descriptor() );
     ClassLoader before = Thread.currentThread().getContextClassLoader();
     Thread.currentThread().setContextClassLoader( found.source().getClass().getClassLoader() );
+    ConnectorContext context = files( found.descriptor(), c, user ).map( f -> ConnectorContext.of( t, f ) )
+      .orElse( ConnectorContext.of( t ) );
     try ( ConnectorSession session = found.source().open( new ConnectionSettings( c.settings ),
-      name -> clear.get( name ), ConnectorContext.of( t ) ) ) {
+      name -> clear.get( name ), context ) ) {
       return work.run( session );
     } catch ( DatasetApiException e ) {
       throw new DatasetApiException( e.getCode(), e.getPath(), scrubber.scrub( e.getMessage() ), e.getProblems(), null );
@@ -389,6 +408,29 @@ public class NativeConnectionService {
     } finally {
       Thread.currentThread().setContextClassLoader( before );
     }
+  }
+
+  /**
+   * CWBA-652: the files of the one VFS connection the connection's vfs-connection setting names, as {@code user} (the
+   * caller; for a scheduled run, the schedule's owner, as whom the run's session is). Bound here: the connector can't
+   * name another connection or user. Empty when the connector has no such setting, it's empty, or the server has no
+   * VFS connections.
+   */
+  java.util.Optional<org.pentaho.helix.connector.spi.ConnectorFiles> files( ConnectorDescriptor d, NativeConnectionRecord c,
+                                                                            String user ) {
+    java.util.Optional<ConnectorDescriptor.Property> p = d.properties().stream()
+      .filter( x -> x.type() == ConnectorDescriptor.PropertyType.VFS_CONNECTION ).findFirst();
+    String id = p.map( x -> c.settings == null ? null : c.settings.get( x.name() ) ).orElse( null );
+    if ( id == null || id.isBlank() || user == null ) {
+      return java.util.Optional.empty();
+    }
+    org.pentaho.platform.api.vfs.IVfsConnectionService service = vfs.get();
+    if ( service == null ) {
+      return java.util.Optional.empty();
+    }
+    String name = service.usable( user, null ).stream().filter( s -> s.id().equals( id ) )
+      .map( org.pentaho.platform.api.vfs.VfsConnectionSummary::name ).findFirst().orElse( id );
+    return java.util.Optional.of( new VfsConnectorFiles( service, user, id, name ) );
   }
 
   private static Duration timeout( ConnectorDescriptor d ) {
@@ -430,6 +472,22 @@ public class NativeConnectionService {
         if ( e.getValue() != null && !e.getValue().isEmpty() ) {
           settings.put( e.getKey(), e.getValue() );
         }
+      }
+    }
+    // CWBA-652: a vfs-connection setting must name a VFS connection shared with the one who saves it
+    for ( ConnectorDescriptor.Property p : d.properties() ) {
+      String id = settings.get( p.name() );
+      if ( p.type() != ConnectorDescriptor.PropertyType.VFS_CONNECTION || id == null
+        || id.equals( c.settings == null ? null : c.settings.get( p.name() ) ) ) {
+        continue;
+      }
+      org.pentaho.platform.api.vfs.IVfsConnectionService service = vfs.get();
+      if ( service == null ) {
+        throw invalid( "settings." + p.name(), "needs VFS connections, which aren't available on this server (the cloud "
+          + "storage plugin isn't installed or isn't running)" );
+      }
+      if ( service.accessOf( currentUser.get(), id ).isEmpty() ) {
+        throw invalid( "settings." + p.name(), "is not a VFS connection shared with you" );
       }
     }
     Map<String, String> sent = r.secrets == null ? Map.of() : r.secrets;

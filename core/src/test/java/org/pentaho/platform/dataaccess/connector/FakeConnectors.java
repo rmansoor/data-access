@@ -53,9 +53,19 @@ public final class FakeConnectors implements NativeConnectors {
   /** The keys of every UPSERT the connector was asked for. */
   public final List<List<String>> upsertKeys = new java.util.concurrent.CopyOnWriteArrayList<>();
 
+  /** CWBA-652: with a vfs-connection setting "storage". */
+  public volatile boolean withStorage;
+  /** The files each session was given (CWBA-652), in order; null for none. */
+  public final List<org.pentaho.helix.connector.spi.ConnectorFiles> files = new java.util.concurrent.CopyOnWriteArrayList<>();
+
   public ConnectorDescriptor descriptor() {
+    List<Property> props = new ArrayList<>( DESCRIPTOR.properties() );
+    if ( withStorage ) {
+      props.add( new Property( "storage", "Storage", PropertyType.VFS_CONNECTION, false, null, false, null, null, null,
+        null ) );
+    }
     return new ConnectorDescriptor( 1, ID, "Fake", "A connector for tests", ConnectorDescriptor.Category.API,
-      ConnectorDescriptor.Kind.NATIVE, null, DESCRIPTOR.nativeImpl(), null, DESCRIPTOR.properties(), List.of(),
+      ConnectorDescriptor.Kind.NATIVE, null, DESCRIPTOR.nativeImpl(), null, props, List.of(),
       List.copyOf( capabilities ), null );
   }
 
@@ -92,6 +102,7 @@ public final class FakeConnectors implements NativeConnectors {
         opened.add( settings.values() );
       }
       tokens.put( host, token == null ? "" : token );
+      files.add( context.files().orElse( null ) );
       if ( "bad".equals( host ) ) {
         throw new ConnectorException( ConnectorException.Reason.AUTH, "token " + token + " was refused by " + host );
       }

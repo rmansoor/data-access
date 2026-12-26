@@ -403,4 +403,55 @@ public class NativeConnectionServiceTest {
     assertTrue( r.resolve( "Shop", org.pentaho.helix.plugins.connector.runtime.NativeConnectionResolver.Access.READ )
       .isEmpty() );
   }
+
+  // ---- CWBA-652: a vfs-connection setting ------------------------------------------------------------------------------
+
+  private org.pentaho.platform.api.vfs.IVfsConnectionService vfsSharedWith( String who, String id ) {
+    org.pentaho.platform.api.vfs.IVfsConnectionService vfs = org.mockito.Mockito.mock(
+      org.pentaho.platform.api.vfs.IVfsConnectionService.class );
+    org.mockito.Mockito.when( vfs.accessOf( org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString() ) )
+      .thenReturn( java.util.Set.of() );
+    org.mockito.Mockito.when( vfs.accessOf( who, id ) ).thenReturn( java.util.Set.of(
+      org.pentaho.platform.api.vfs.VfsAccess.READ, org.pentaho.platform.api.vfs.VfsAccess.WRITE ) );
+    org.mockito.Mockito.when( vfs.usable( who, null ) ).thenReturn( List.of( new org.pentaho.platform.api.vfs.VfsConnectionSummary(
+      id, "Sales bucket", "s3", java.util.Set.of( org.pentaho.platform.api.vfs.VfsAccess.READ ) ) ) );
+    return vfs;
+  }
+
+  @Test
+  public void aVfsConnectionSettingMustBeSharedWithWhoSavesIt() {
+    connectors.withStorage = true;
+    service.withVfs( () -> vfsSharedWith( "admin", "vfs-1" ) );
+    Request ok = request( "Files", "h", TOKEN );
+    ok.settings.put( "storage", "vfs-1" );
+    service.create( ok );
+    Request other = request( "Files 2", "h", TOKEN );
+    other.settings.put( "storage", "vfs-2" );
+    assertRefused( Code.VALIDATION_FAILED, () -> service.create( other ) );
+    service.withVfs( () -> null );
+    Request none = request( "Files 3", "h", TOKEN );
+    none.settings.put( "storage", "vfs-1" );
+    assertRefused( Code.VALIDATION_FAILED, () -> service.create( none ) );
+  }
+
+  @Test
+  public void aSessionGetsTheFilesOfItsOneVfsConnectionAsTheActingUser() {
+    connectors.withStorage = true;
+    service.withVfs( () -> vfsSharedWith( "admin", "vfs-1" ) );
+    Request r = request( "Files", "h", TOKEN );
+    r.settings.put( "storage", "vfs-1" );
+    NativeConnectionService.View made = service.create( r );
+    service.test( made.id, null );
+    org.pentaho.helix.connector.spi.ConnectorFiles f = connectors.files.get( connectors.files.size() - 1 );
+    assertTrue( "the session has files", f instanceof VfsConnectorFiles );
+    assertEquals( List.of( "admin", "vfs-1" ), ( (VfsConnectorFiles) f ).boundTo() );
+    assertEquals( "the VFS connection \"Sales bucket\"", f.describe() );
+
+    // without the setting, or without VFS connections on the server, a session has no files
+    connectors.files.clear();
+    service.test( null, request( "Plain", "h", TOKEN ) );
+    service.withVfs( () -> null );
+    service.test( made.id, null );
+    assertEquals( java.util.Arrays.asList( null, null ), connectors.files );
+  }
 }
