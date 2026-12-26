@@ -858,8 +858,36 @@ public class DatasetDefinition {
     private String resource;
     private String at;
     private String by;
+    /** The file the API connection fetched last, its name and when: kept for undo, deleted at finish (CWBA-1065). */
+    private String file;
+    private String fileName;
+    private RemoteFile lastFile;
 
     public ApiMove() {
+    }
+
+    public String getFile() {
+      return file;
+    }
+
+    public void setFile( String file ) {
+      this.file = file;
+    }
+
+    public String getFileName() {
+      return fileName;
+    }
+
+    public void setFileName( String fileName ) {
+      this.fileName = fileName;
+    }
+
+    public RemoteFile getLastFile() {
+      return lastFile;
+    }
+
+    public void setLastFile( RemoteFile lastFile ) {
+      this.lastFile = lastFile;
     }
 
     public ApiMove( String apiConnection, String url, String jsonPath, String connection, String resource, String at,

@@ -3029,6 +3029,13 @@ public class DatasetService {
       }
 
       @Override
+      public void deleteFile( String path ) {
+        if ( DatasetFiles.isStored( path ) ) {
+          sources.files().delete( path );
+        }
+      }
+
+      @Override
       public String user() {
         return user;
       }
