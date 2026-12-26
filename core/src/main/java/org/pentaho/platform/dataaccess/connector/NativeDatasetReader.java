@@ -133,6 +133,40 @@ public class NativeDatasetReader {
     return svc.use( actor, name, Access.READ, "load", session -> write( session, ref, r.getNativeTable(), out, maxBytes ) );
   }
 
+  /**
+   * CWBA-1055: the rows of {@code table} on an open session, as a load writes them, keeping the first {@code keep}; for
+   * comparing with another way of reading the same source. Stops past the rows a dataset may stage.
+   */
+  public org.pentaho.platform.dataaccess.dataset.source.RowsSample sample( ConnectorSession session, NativeTable table,
+                                                                           int keep ) {
+    TableRef ref = ref( table );
+    List<String> names = new ArrayList<>();
+    List<List<String>> kept = new ArrayList<>();
+    long n = 0;
+    try ( RowStream rows = session.read( ref, request( table, maxRows + 1 ) ) ) {
+      for ( Column c : rows.schema().columns() ) {
+        names.add( c.name() );
+      }
+      Object[] row;
+      while ( ( row = rows.next() ) != null ) {
+        if ( ++n > maxRows ) {
+          rows.cancel();
+          throw new DatasetApiException( Code.SOURCE_FAILED, "source.file.remote.nativeTable", ref.name()
+            + " has more than " + maxRows + " rows, the most a dataset stages", null, null );
+        }
+        if ( kept.size() < keep ) {
+          List<String> values = new ArrayList<>( names.size() );
+          for ( int i = 0; i < names.size(); i++ ) {
+            Object v = i < row.length ? row[ i ] : null;
+            values.add( v == null ? "" : text( v ) );
+          }
+          kept.add( values );
+        }
+      }
+    }
+    return new org.pentaho.platform.dataaccess.dataset.source.RowsSample( names, kept, n );
+  }
+
   private long write( ConnectorSession session, TableRef ref, NativeTable table, OutputStream out, long maxBytes ) {
     Counting counted = new Counting( out );
     Writer w = new BufferedWriter( new OutputStreamWriter( counted, StandardCharsets.UTF_8 ) );

@@ -50,6 +50,11 @@ public class NativeConnectionRecord {
    * connections saved before, means yes. Not a connector setting: changing it doesn't ask for the secrets again.
    */
   public Boolean usableByWorkers;
+  /**
+   * CWBA-1055: the longest a call may take, in seconds, when shorter than the connector's own limit; {@code null} for
+   * the connector's limit. Connections moved from an API connection get 120, the limit those had.
+   */
+  public Integer timeoutSeconds;
   public String createdBy;
   public String created;
   public String changedBy;
@@ -67,6 +72,7 @@ public class NativeConnectionRecord {
       c.shares.add( new Share( s.kind, s.name, s.access ) );
     }
     c.usableByWorkers = usableByWorkers;
+    c.timeoutSeconds = timeoutSeconds;
     c.createdBy = createdBy;
     c.created = created;
     c.changedBy = changedBy;

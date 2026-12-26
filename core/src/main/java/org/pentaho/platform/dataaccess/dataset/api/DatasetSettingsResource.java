@@ -104,6 +104,63 @@ public class DatasetSettingsResource {
   }
 
   /**
+   * Administrators only (CWBA-1055): what moving the API connections to the REST connector would do: each connection
+   * with how it would sign in (never a value) or why it can't move, each dataset on one, and {@code calls}, how many
+   * outside calls a check makes. Calls nothing outside.
+   */
+  @GET
+  @Path( "api-connections/move/plan" )
+  public Response planApiConnectionMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      service.get().planApiConnectionMove() ) ).build() );
+  }
+
+  /**
+   * Administrators only (CWBA-1055): with {@code dryRun=true} (the default), starts a check in the background (202),
+   * reading each dataset through its API connection and through the REST connection it would get, one read at a time,
+   * changing nothing; with {@code dryRun=false}, checks again and moves the datasets whose rows are the same. The report
+   * has counts, column names and where rows differ, never a value.
+   */
+  @POST
+  @Path( "api-connections/move" )
+  public Response moveApiConnections( @jakarta.ws.rs.QueryParam( "dryRun" ) @jakarta.ws.rs.DefaultValue( "true" )
+                                      boolean dryRun ) {
+    return DatasetsResource.respond( () -> Response.status( Response.Status.ACCEPTED ).entity(
+      DatasetsResource.MAPPER.writeValueAsString( dryRun ? service.get().startApiConnectionCheck()
+        : service.get().startApiConnectionMove() ) ).build() );
+  }
+
+  /** Administrators only (CWBA-1055): the check or move running now, or the last one. */
+  @GET
+  @Path( "api-connections/move" )
+  public Response apiConnectionMove() {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString(
+      service.get().apiConnectionMoveStatus() ) ).build() );
+  }
+
+  /**
+   * Administrators only (CWBA-1055): switches every moved dataset back to its API connection and deletes the REST
+   * connections the move made that no dataset reads; {@code {datasets}}.
+   */
+  @POST
+  @Path( "api-connections/move/undo" )
+  public Response undoApiConnectionMove() {
+    return DatasetsResource.respond( () -> Response.ok( "{\"datasets\":" + service.get().undoApiConnectionMove() + "}" )
+      .build() );
+  }
+
+  /**
+   * Administrators only (CWBA-1055): ends the move; the API connections no dataset reads any more are removed, and undo
+   * is no longer possible; {@code {datasets}}.
+   */
+  @POST
+  @Path( "api-connections/move/finish" )
+  public Response finishApiConnectionMove() {
+    return DatasetsResource.respond( () -> Response.ok( "{\"datasets\":" + service.get().finishApiConnectionMove() + "}" )
+      .build() );
+  }
+
+  /**
    * The modeling assistant (CWBA-79): {@code {enabled, provider: NONE|CLAUDE|OPENAI|AZURE_OPENAI|GEMINI|BEDROCK|ON_PREM,
    * providerLabel, model, apiKeySet, sendsData}}. Since CWBA-968 the provider is the one shared by all assistants;
    * anyone who may see datasets reads it (the console shows or hides the assistant). No address and no key.

@@ -28,6 +28,8 @@ public final class SourceAdapters {
     new org.pentaho.platform.dataaccess.dataset.service.StagingJobs();
   private final java.util.concurrent.atomic.AtomicReference<org.pentaho.platform.dataaccess.dataset.service.StagingMove.Report> move =
     new java.util.concurrent.atomic.AtomicReference<>();
+  private final java.util.concurrent.atomic.AtomicReference<org.pentaho.platform.dataaccess.dataset.service.ApiConnectionMove.Report>
+    apiMove = new java.util.concurrent.atomic.AtomicReference<>();
 
   public SourceAdapters( List<SourceAdapter> adapters ) {
     this( adapters, null );
@@ -691,6 +693,12 @@ public final class SourceAdapters {
   /** Loads running in the background; shared by every request this instance serves. */
   public org.pentaho.platform.dataaccess.dataset.service.StagingJobs jobs() {
     return jobs;
+  }
+
+  /** The check or move of API connections running now, or the last one (CWBA-1055); shared by every request. */
+  public java.util.concurrent.atomic.AtomicReference<org.pentaho.platform.dataaccess.dataset.service.ApiConnectionMove.Report>
+    apiMove() {
+    return apiMove;
   }
 
   /** The move of uploaded data running now, or the last one (CWBA-413); shared by every request. */

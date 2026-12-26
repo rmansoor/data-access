@@ -27,6 +27,7 @@ import org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import org.pentaho.helix.plugins.connector.ConnectorDescriptor;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -453,5 +454,36 @@ public class NativeConnectionServiceTest {
     service.withVfs( () -> null );
     service.test( made.id, null );
     assertEquals( java.util.Arrays.asList( null, null ), connectors.files );
+  }
+
+  @Test
+  public void aConnectionsOwnTimeoutOnlyShortensTheConnectors() {
+    ConnectorDescriptor d = connectors.descriptor(); // no limit given: the default, 5 minutes
+    NativeConnectionRecord c = new NativeConnectionRecord();
+    assertEquals( NativeConnectionService.DEFAULT_TIMEOUT, NativeConnectionService.timeout( d, c ) );
+    c.timeoutSeconds = 120;
+    assertEquals( java.time.Duration.ofSeconds( 120 ), NativeConnectionService.timeout( d, c ) );
+    c.timeoutSeconds = 3600;
+    assertEquals( NativeConnectionService.DEFAULT_TIMEOUT, NativeConnectionService.timeout( d, c ) );
+  }
+
+  @Test
+  public void aTimeoutIsKeptUntilChangedAndZeroGoesBackToTheConnectors() {
+    Request r = request( "Shop", "api.example.com", TOKEN );
+    r.timeoutSeconds = 120;
+    NativeConnectionService.View made = service.create( r );
+    assertEquals( Integer.valueOf( 120 ), made.timeoutSeconds );
+    Request rename = new Request();
+    rename.name = "Shop 2";
+    rename.settings = null;
+    assertEquals( Integer.valueOf( 120 ), service.update( made.id, rename ).timeoutSeconds );
+    Request back = new Request();
+    back.name = "Shop 2";
+    back.settings = null;
+    back.timeoutSeconds = 0;
+    assertNull( service.update( made.id, back ).timeoutSeconds );
+    Request bad = request( "Other", "api.example.com", TOKEN );
+    bad.timeoutSeconds = 4000;
+    assertRefused( Code.VALIDATION_FAILED, () -> service.create( bad ) );
   }
 }

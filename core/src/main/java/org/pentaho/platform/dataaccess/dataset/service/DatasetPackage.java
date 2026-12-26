@@ -77,6 +77,7 @@ public final class DatasetPackage {
         f.setStagingTable( null );
         f.setKeptTable( null );
         f.setMovedFrom( null );
+        f.setApiMove( null );
         f.setStagedColumns( null );
         f.setAppended( null );
         // Which remote file was last fetched is this server's business; the connection names stay (no secrets in them).

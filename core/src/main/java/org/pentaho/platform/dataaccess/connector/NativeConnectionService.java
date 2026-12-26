@@ -137,6 +137,11 @@ public class NativeConnectionService {
     public List<ShareView> shares;
     /** Whether workers and the designer may use it; left out keeps the saved choice (on for a new connection). */
     public Boolean usableByWorkers;
+    /**
+     * CWBA-1055: the longest a call may take, 1 to 3600 s, only ever shorter than the connector's limit; left out keeps
+     * the saved value, 0 goes back to the connector's limit.
+     */
+    public Integer timeoutSeconds;
   }
 
   /** A connection as administrators see it: never a secret, only whether each is saved. */
@@ -149,6 +154,8 @@ public class NativeConnectionService {
     public final Map<String, Boolean> secrets;
     public final List<ShareView> shares;
     public final boolean usableByWorkers;
+    /** Shorter than the connector's limit, in seconds; null for the connector's limit. */
+    public final Integer timeoutSeconds;
     public final String createdBy;
     public final String created;
     public final String changedBy;
@@ -167,6 +174,7 @@ public class NativeConnectionService {
       c.shares.forEach( x -> sh.add( new ShareView( x.kind, x.name, x.access ) ) );
       this.shares = sh;
       this.usableByWorkers = c.usableByWorkers == null || c.usableByWorkers;
+      this.timeoutSeconds = c.timeoutSeconds;
       this.createdBy = c.createdBy;
       this.created = c.created;
       this.changedBy = c.changedBy;
@@ -270,6 +278,19 @@ public class NativeConnectionService {
     } catch ( DatasetApiException e ) {
       return e.getMessage();
     }
+  }
+
+  /**
+   * CWBA-1055: runs {@code work} on a connection that isn't saved, as the caller, who must manage connections; for a
+   * move's dry run, which reads through the connection it would create. Nothing is stored; failures come back with the
+   * secrets masked, as for {@link #use}.
+   */
+  public <T> T trial( Request r, String op, Work<T> work ) {
+    requireManage( "try" );
+    NativeConnectionRecord c = new NativeConnectionRecord();
+    c.id = "trial-" + UUID.randomUUID();
+    apply( c, r, List.of(), true );
+    return use( c, op, null, currentUser.get(), work );
   }
 
   // ---- use -----------------------------------------------------------------------------------------------------------
@@ -387,7 +408,7 @@ public class NativeConnectionService {
       + "\" isn't installed" ) );
     Map<String, String> clear = unsealAll( c );
     Scrubber scrubber = Scrubber.of( clear );
-    Duration t = timeout != null ? timeout : timeout( found.descriptor() );
+    Duration t = timeout != null ? timeout : timeout( found.descriptor(), c );
     ClassLoader before = Thread.currentThread().getContextClassLoader();
     Thread.currentThread().setContextClassLoader( found.source().getClass().getClassLoader() );
     ConnectorContext context = files( found.descriptor(), c, user ).map( f -> ConnectorContext.of( t, f ) )
@@ -433,9 +454,15 @@ public class NativeConnectionService {
     return java.util.Optional.of( new VfsConnectorFiles( service, user, id, name ) );
   }
 
-  private static Duration timeout( ConnectorDescriptor d ) {
+  /** The connector's limit, or the connection's own when that is shorter (CWBA-1055). */
+  static Duration timeout( ConnectorDescriptor d, NativeConnectionRecord c ) {
     Integer s = d.limits() == null ? null : d.limits().queryTimeoutSeconds();
-    return s == null || s <= 0 ? DEFAULT_TIMEOUT : Duration.ofSeconds( s );
+    Duration connector = s == null || s <= 0 ? DEFAULT_TIMEOUT : Duration.ofSeconds( s );
+    if ( c != null && c.timeoutSeconds != null && c.timeoutSeconds > 0 ) {
+      Duration own = Duration.ofSeconds( c.timeoutSeconds );
+      return own.compareTo( connector ) < 0 ? own : connector;
+    }
+    return connector;
   }
 
   // ---- internals -----------------------------------------------------------------------------------------------------
@@ -535,6 +562,12 @@ public class NativeConnectionService {
     c.secrets = stored;
     if ( r.usableByWorkers != null ) {
       c.usableByWorkers = r.usableByWorkers;
+    }
+    if ( r.timeoutSeconds != null ) {
+      if ( r.timeoutSeconds < 0 || r.timeoutSeconds > 3600 ) {
+        throw invalid( "timeoutSeconds", "must be from 1 to 3600 seconds, or 0 for the connector's limit" );
+      }
+      c.timeoutSeconds = r.timeoutSeconds == 0 ? null : r.timeoutSeconds;
     }
     if ( r.shares != null ) {
       c.shares = cleanShares( r.shares );

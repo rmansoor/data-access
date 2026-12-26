@@ -254,7 +254,7 @@ public class DatasetDefinition {
   /** A file the dataset was loaded from, and how to read it. */
   @JsonInclude( JsonInclude.Include.NON_DEFAULT )
   @JsonPropertyOrder( { "format", "remote", "path", "originalName", "encoding", "delimiter", "enclosure", "headerRow", "sheet",
-    "startRow", "jsonPath", "appended", "stagingTable", "stagedColumns", "movedFrom" } )
+    "startRow", "jsonPath", "appended", "stagingTable", "stagedColumns", "movedFrom", "apiMove" } )
   public static class FileSource {
     private FileFormat format;
     /** Where the file comes from when it isn't uploaded: cloud storage or a REST endpoint (CWBA-77). */
@@ -288,6 +288,11 @@ public class DatasetDefinition {
      * finished; set by the server only, never read from a request or a package.
      */
     private MovedFrom movedFrom;
+    /**
+     * CWBA-1055: the API connection this dataset read before an administrator moved it to the REST connector, kept until
+     * the move is finished or undone; set by the server only, never read from a request or a package.
+     */
+    private ApiMove apiMove;
     /** The staging table's column for each of the file's columns, in file order; set by the server. */
     private List<StagedColumn> stagedColumns = new ArrayList<>();
     /** Files appended after this one (each refresh with mode APPEND adds one), loaded after it in order; set by the server. */
@@ -396,6 +401,14 @@ public class DatasetDefinition {
 
     public void setMovedFrom( MovedFrom movedFrom ) {
       this.movedFrom = movedFrom;
+    }
+
+    public ApiMove getApiMove() {
+      return apiMove;
+    }
+
+    public void setApiMove( ApiMove apiMove ) {
+      this.apiMove = apiMove;
     }
 
     @JsonInclude( JsonInclude.Include.NON_NULL )
@@ -828,6 +841,92 @@ public class DatasetDefinition {
 
     public void setOriginalName( String originalName ) {
       this.originalName = originalName;
+    }
+  }
+
+  /**
+   * Where a dataset read from before it moved from an API connection to a REST connector connection (CWBA-1055): the API
+   * connection, the path and the JSON path, and the connection and resource the move made. No secret: those stay in the
+   * connections.
+   */
+  @JsonInclude( JsonInclude.Include.NON_NULL )
+  public static class ApiMove {
+    private String apiConnection;
+    private String url;
+    private String jsonPath;
+    private String connection;
+    private String resource;
+    private String at;
+    private String by;
+
+    public ApiMove() {
+    }
+
+    public ApiMove( String apiConnection, String url, String jsonPath, String connection, String resource, String at,
+                    String by ) {
+      this.apiConnection = apiConnection;
+      this.url = url;
+      this.jsonPath = jsonPath;
+      this.connection = connection;
+      this.resource = resource;
+      this.at = at;
+      this.by = by;
+    }
+
+    public String getApiConnection() {
+      return apiConnection;
+    }
+
+    public void setApiConnection( String apiConnection ) {
+      this.apiConnection = apiConnection;
+    }
+
+    public String getUrl() {
+      return url;
+    }
+
+    public void setUrl( String url ) {
+      this.url = url;
+    }
+
+    public String getJsonPath() {
+      return jsonPath;
+    }
+
+    public void setJsonPath( String jsonPath ) {
+      this.jsonPath = jsonPath;
+    }
+
+    public String getConnection() {
+      return connection;
+    }
+
+    public void setConnection( String connection ) {
+      this.connection = connection;
+    }
+
+    public String getResource() {
+      return resource;
+    }
+
+    public void setResource( String resource ) {
+      this.resource = resource;
+    }
+
+    public String getAt() {
+      return at;
+    }
+
+    public void setAt( String at ) {
+      this.at = at;
+    }
+
+    public String getBy() {
+      return by;
+    }
+
+    public void setBy( String by ) {
+      this.by = by;
     }
   }
 
