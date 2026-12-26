@@ -40,7 +40,7 @@
     <dependency>
       <groupId>org.duckdb</groupId>
       <artifactId>duckdb_jdbc</artifactId>
-      <version>2.0.0.1</version>
+      <version>2.0.1.0</version>
       <scope>runtime</scope>
     </dependency>
     <!-- The modeling assistant's Claude client (CWBA-79): the jars the webapp lacks. Jackson core, slf4j and classmate

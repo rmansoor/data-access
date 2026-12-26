@@ -42,6 +42,16 @@ public class DataAccessLifecycleListener implements IPluginLifecycleListener, IP
   public void ready() throws PluginLifecycleException {
     // the platform is booted, spring initialized, all plugins init and loaded
     try {
+      // CWDI-473: one DuckDB version per server, as its native library loads once
+      String duckDb = org.pentaho.platform.dataaccess.dataset.DuckDbVersions.problem(
+        java.nio.file.Paths.get( PentahoSystem.getApplicationContext().getSolutionPath( "system" ) ) );
+      if ( duckDb != null ) {
+        log.error( duckDb );
+      }
+    } catch ( Throwable t ) {
+      log.warn( "Could not check the DuckDB driver versions", t );
+    }
+    try {
       // datasets that this server's source checks now stop (the platform's own databases, tables it didn't load)
       SecurityHelper.getInstance().runAsSystem( () -> {
         new org.pentaho.platform.dataaccess.dataset.service.PlatformDatasetServiceFactory().get().logBlockedSources();
