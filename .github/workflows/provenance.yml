@@ -1,0 +1,42 @@
+# Copyright (c) 2026 CrossWalk Data. All rights reserved.
+# helix-10.1 is upstream 10.1 plus our own changes, with nothing from upstream after its switch to the
+# Business Source License. This job fails a pull request, or a push to helix-10.1, that brings any in.
+name: provenance
+
+on:
+  pull_request:
+    branches: [ helix-10.1 ]
+  push:
+    branches: [ helix-10.1 ]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # upstream 10.1 and the last upstream commit before the licence switch: open history, pinned
+      T10: de5005cfc3fc6395acbc3d51985ab79331e9fc26
+      PRE: 7c1b5facac259e5db4afdf0275ab355b07a08074
+      # the upstream commits that switched to the Business Source License
+      BSL: 7136626626645568a42d74ad31956f973095bcbf,899dc5c549ed5c56faa9166f708c041303d35703,bdf5b86735bb125a5aabe27236d60854e3b1e451
+      # our master branch was built on this upstream commit, after the switch
+      POST: 97715c7427a6d5089d80286171d212de5008f2c0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch upstream and master
+        run: |
+          git remote add upstream https://github.com/pentaho/data-access.git
+          git fetch --no-tags --quiet upstream '+refs/heads/*:refs/remotes/upstream/*'
+          git fetch --no-tags --quiet origin '+refs/heads/master:refs/remotes/origin/master'
+      - name: Test the scanner
+        run: python3 .github/provenance/test_scan.py
+      - name: Scan
+        run: >
+          python3 .github/provenance/scan.py --branch HEAD
+          --t10 "$T10" --pre "$PRE" --bsl "$BSL" --upstream-refs 'refs/remotes/upstream/*'
+          --rebrand refs/remotes/origin/master --post "$POST"
