@@ -165,6 +165,13 @@ public class ConnectionTests {
     }
     if ( connection.getAccessType() != DatabaseAccessType.JNDI ) {
       if ( dialect( connection ) == null ) {
+        String type = connection.getDatabaseType() == null ? null : connection.getDatabaseType().getShortName();
+        if ( type != null && !type.isBlank() ) {
+          // CWBA-999: a saved connection keeps a type this server doesn't offer (Firebird, IBM i, ... whose drivers
+          // Helix no longer ships, CWBA-631): say its driver isn't installed
+          throw invalid( "databaseType", "This server has no driver for the database type " + type
+            + ": it isn't installed. Install its connector (Administration > Plugins), or choose another type" );
+        }
         throw invalid( "databaseType", "Choose a database type this server knows" );
       }
       // The dialects need both, and a client may leave them out
