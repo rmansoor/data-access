@@ -545,7 +545,9 @@ public class DatasetService {
     }
     DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
     boolean domain = !PublishedIds.domainDetached( d );
-    boolean catalog = !PublishedIds.catalogDetached( d );
+    // CWBA-1036: without the Analysis engine no analysis model is made; the metadata model is published as usual
+    boolean analysis = sources.analysisInstalled();
+    boolean catalog = !PublishedIds.catalogDetached( d ) && analysis;
     publisher.publish( connection, g, domain, catalog );
     StoredDataset stored = current;
     boolean firstOverWizardSource = !fixedNow && !PublishedIds.published( d );
@@ -561,6 +563,9 @@ public class DatasetService {
     List<String> warnings = new ArrayList<>( g.getWarnings() );
     warnings.addAll( joinWarnings( d ) );
     warnings.addAll( detachedWarnings( d ) );
+    if ( !analysis && g.getMondrianSchema() != null && !PublishedIds.catalogDetached( d ) ) {
+      warnings.add( NO_ANALYSIS );
+    }
     recordVersion( stored.getDefinition(), note, restoredFrom, warnings );
     return new Published( stored, ids, catalog && g.getMondrianSchema() != null, warnings );
   }
@@ -3561,8 +3566,12 @@ public class DatasetService {
     String connection = d.getSource().getConnection();
     PhysicalSource source = physical( d, connection, publisher );
     publisher.publish( connection, generator.generate( d, source, PublishedIds.of( d ), reportAccess( d ) ),
-      !PublishedIds.domainDetached( d ), !PublishedIds.catalogDetached( d ) );
+      !PublishedIds.domainDetached( d ), !PublishedIds.catalogDetached( d ) && sources.analysisInstalled() );
   }
+
+  /** The publish warning when the Analysis engine isn't installed (CWBA-1036); the console words it from this text. */
+  static final String NO_ANALYSIS =
+    "The Analysis plugin isn't installed, so no analysis model was published. Publish again once it is installed";
 
   /** What publishing left alone because it was made independent (CWBA-348). */
   private static List<String> detachedWarnings( DatasetDefinition d ) {

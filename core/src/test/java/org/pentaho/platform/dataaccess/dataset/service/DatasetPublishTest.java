@@ -54,6 +54,7 @@ public class DatasetPublishTest {
   private InMemoryModelPublisher published;
   private final DatasetVersions.InMemory versionStore = new DatasetVersions.InMemory();
   private boolean failPublish;
+  private boolean analysisMissing;
 
   @Before
   public void setUp() throws Exception {
@@ -91,7 +92,7 @@ public class DatasetPublishTest {
       }
     }, () -> "suzy", new InMemoryDatasetSharing( () -> "suzy", List::of ),
       new SourceAdapters( List.of( csv ), stager, files ).withStaging( config, connections ).withPublisher( published )
-        .withVersions( versionStore ) );
+        .withVersions( versionStore ).analysisInstalled( () -> !analysisMissing ) );
   }
 
   @After
@@ -197,6 +198,26 @@ public class DatasetPublishTest {
     LegacyIds kept = service.get( "orders" ).getDefinition().getLegacy();
     assertEquals( "orders.xmi", kept.getDomainId() );
     assertEquals( "Orders", kept.getCatalogName() );
+  }
+
+  /** CWBA-1036: without the Analysis plugin the metadata model is published and the analysis model isn't, saying why. */
+  @Test
+  public void withoutTheAnalysisPluginOnlyTheMetadataModelIsPublished() {
+    analysisMissing = true;
+    StoredDataset s = loadedOrders();
+    DatasetService.Published p = service.publish( "orders", s.getVersion() );
+    assertTrue( published.domains.containsKey( "orders.xmi" ) );
+    assertFalse( published.catalogs.containsKey( "Orders" ) );
+    assertFalse( p.isAnalysis() );
+    assertTrue( p.getWarnings().contains( DatasetService.NO_ANALYSIS ) );
+    // the names stay reserved, so once the plugin is installed the next publish makes the analysis model under them
+    assertEquals( "Orders", service.get( "orders" ).getDefinition().getLegacy().getCatalogName() );
+
+    analysisMissing = false;
+    DatasetService.Published again = service.publish( "orders", service.get( "orders" ).getVersion() );
+    assertTrue( again.isAnalysis() );
+    assertTrue( published.catalogs.containsKey( "Orders" ) );
+    assertFalse( again.getWarnings().contains( DatasetService.NO_ANALYSIS ) );
   }
 
   @Test
