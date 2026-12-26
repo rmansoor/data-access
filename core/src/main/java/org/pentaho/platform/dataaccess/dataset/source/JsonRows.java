@@ -100,6 +100,28 @@ public final class JsonRows {
     }
   }
 
+  /**
+   * CWBA-1055: the rows of a JSON file as the file pipeline reads them, keeping the first {@code keep}; for comparing
+   * with another way of reading the same source.
+   */
+  public static RowsSample sample( Path path, String jsonPath, int keep ) throws IOException {
+    List<String> columns = new ArrayList<>();
+    List<List<String>> rows = new ArrayList<>();
+    long[] total = { 0 };
+    each( path, jsonPath, ( values, line ) -> {
+      if ( line == 1 ) {
+        columns.addAll( values );
+      } else {
+        total[ 0 ]++;
+        if ( rows.size() < keep ) {
+          rows.add( values );
+        }
+      }
+      return true;
+    } );
+    return new RowsSample( columns, rows, total[ 0 ] );
+  }
+
   static List<Map<String, String>> rows( JsonNode root, List<Segment> path ) {
     List<Map<String, String>> out = new ArrayList<>();
     walk( root, path, 0, new LinkedHashMap<>(), out );

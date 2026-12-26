@@ -1246,6 +1246,67 @@
         }
       }
     },
+    "/data-access/api/v2/settings/api-connections/move/plan": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "planApiConnectionMove",
+        "summary": "What moving the API connections to the REST connector would do",
+        "description": "Administrators only (CWBA-1055). Calls nothing outside. Each API connection with how it would sign in on the REST connector (never a value) or why it can't move; each dataset on one, with its path and the names of its query parameters (never their values); and `calls`, how many outside calls a check makes.",
+        "responses": {
+          "200": { "description": "The plan", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiConnectionMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "apiConnectionMove",
+        "summary": "The check or move of API connections running now, or the last one",
+        "description": "Administrators only (CWBA-1055). 404 when none ran since the server started.",
+        "responses": {
+          "200": { "description": "The report", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiConnectionMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "moveApiConnections",
+        "summary": "Check, or move, datasets on API connections to the REST connector",
+        "description": "Administrators only (CWBA-1055). Starts in the background (202). With `dryRun=true` (the default), a check: each dataset is read through its API connection and through the REST connection it would get, one read at a time with a pause between reads and a limit on the whole run, and the rows are compared (column names, row count, the first 1,000 rows); nothing changes. With `dryRun=false`, the same check, then for each API connection a REST connection is made (shared for reading with the owners of the datasets it takes; a 120 s timeout and the server's file limit, as before) and each dataset whose rows were the same is switched to it, refused if it changed meanwhile. The report has counts, column names and where rows differ, never a value or a header value. A check or move already running is returned instead.",
+        "parameters": [
+          { "name": "dryRun", "in": "query", "schema": { "type": "boolean", "default": true } }
+        ],
+        "responses": {
+          "202": { "description": "Started", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiConnectionMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move/undo": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "undoApiConnectionMove",
+        "summary": "Move datasets back to their API connections",
+        "description": "Administrators only (CWBA-1055). Every moved dataset reads through its API connection again, and the REST connections the move made that no dataset reads are deleted. Each dataset gets an audit line.",
+        "responses": {
+          "200": { "description": "How many datasets", "content": { "application/json": { "schema": { "type": "object", "properties": { "datasets": { "type": "integer" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move/finish": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "finishApiConnectionMove",
+        "summary": "Finish a move of API connections",
+        "description": "Administrators only (CWBA-1055). The moved datasets forget their API connection, and each API connection no dataset reads any more is removed; undo is no longer possible. Connections other datasets still read stay.",
+        "responses": {
+          "200": { "description": "How many datasets", "content": { "application/json": { "schema": { "type": "object", "properties": { "datasets": { "type": "integer" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
     "/data-access/api/v2/settings/staging/move": {
       "post": {
         "tags": ["Datasets"],
@@ -1569,6 +1630,7 @@
           "installed": { "type": "boolean", "description": "Whether its connector is installed now" },
           "settings": { "type": "object", "additionalProperties": { "type": "string" } },
           "secrets": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "Whether each secret is saved" },
+          "timeoutSeconds": { "type": "integer", "description": "The longest a call may take, in seconds, when shorter than the connector's limit (CWBA-1055)" },
           "shares": { "type": "array", "items": { "type": "object", "properties": { "kind": { "enum": ["role", "user"] }, "name": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } },
           "createdBy": { "type": "string" },
           "created": { "type": "string" },
@@ -1583,6 +1645,7 @@
           "connector": { "type": "string" },
           "settings": { "type": "object", "additionalProperties": { "type": "string" } },
           "secrets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Write-only" },
+          "timeoutSeconds": { "type": "integer", "description": "1 to 3600 s, only ever shorter than the connector's limit; left out keeps the saved value, 0 goes back to the connector's limit (CWBA-1055)" },
           "shares": { "type": "array", "maxItems": 200, "items": { "type": "object", "properties": { "kind": { "enum": ["role", "user"] }, "name": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } }
         }
       },
@@ -1892,6 +1955,57 @@
                 "movedTo": { "type": "string" },
                 "error": { "type": "string" },
                 "warning": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "ApiConnectionMove": {
+        "type": "object",
+        "description": "A plan, check or move of API connections to the REST connector (CWBA-1055). Never a header value, a query value or row data.",
+        "properties": {
+          "state": { "type": "string", "enum": ["PLAN", "CHECKING", "MOVING", "DONE"] },
+          "by": { "type": "string" },
+          "started": { "type": "string" },
+          "finished": { "type": "string" },
+          "restInstalled": { "type": "boolean" },
+          "calls": { "type": "integer", "description": "Outside calls a check makes: two reads per dataset that can be checked" },
+          "stoppedEarly": { "type": "boolean", "description": "The run reached its time limit; datasets not reached are NOT_CHECKED" },
+          "pending": { "type": "integer", "description": "Datasets moved earlier and not yet undone or finished" },
+          "moved": { "type": "integer" },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "moveTo": { "type": "string", "description": "The REST connection's name" },
+                "signIn": { "type": "string", "enum": ["NONE", "TOKEN", "PASSWORD", "API_KEY"] },
+                "headers": { "type": "array", "items": { "type": "string" }, "description": "Header names only" },
+                "canMove": { "type": "boolean" },
+                "reason": { "type": "string" },
+                "readersBefore": { "type": "string" },
+                "readersAfter": { "type": "array", "items": { "type": "string" } },
+                "datasets": { "type": "integer" },
+                "created": { "type": "boolean" }
+              }
+            }
+          },
+          "datasets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "owner": { "type": "string" },
+                "connection": { "type": "string" },
+                "path": { "type": "string" },
+                "query": { "type": "array", "items": { "type": "string" }, "description": "Query parameter names only" },
+                "resource": { "type": "string" },
+                "result": { "type": "string", "enum": ["NOT_CHECKED", "SAME", "DIFFERS", "CANT_MAP", "FAILS"] },
+                "detail": { "type": "string" },
+                "moved": { "type": "string", "enum": ["NO", "MOVED", "SKIPPED", "FAILED"] }
               }
             }
           }

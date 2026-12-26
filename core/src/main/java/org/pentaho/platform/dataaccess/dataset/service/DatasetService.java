@@ -2912,6 +2912,139 @@ public class DatasetService {
     }, sources.move() );
   }
 
+  // ---- CWBA-1055: API connections to the REST connector ------------------------------------------------------------
+
+  private static final String API_MOVE_ADMIN = "Only an administrator can move API connections to the REST connector";
+
+  /** What moving the API connections would do, and how many outside calls a check makes; calls nothing. */
+  public ApiConnectionMove.Report planApiConnectionMove() {
+    requireAdministrator( API_MOVE_ADMIN );
+    return apiConnectionMove().plan();
+  }
+
+  /** Reads each dataset both ways in the background, changing nothing; a check or move already running is returned. */
+  public ApiConnectionMove.Report startApiConnectionCheck() {
+    requireAdministrator( API_MOVE_ADMIN );
+    return apiConnectionMove().check();
+  }
+
+  /** Checks again and moves the datasets whose rows are the same, in the background. */
+  public ApiConnectionMove.Report startApiConnectionMove() {
+    requireAdministrator( API_MOVE_ADMIN );
+    return apiConnectionMove().move();
+  }
+
+  /** The check or move running now or the last one; NOT_FOUND when none ran since the server started. */
+  public ApiConnectionMove.Report apiConnectionMoveStatus() {
+    requireAdministrator( API_MOVE_ADMIN );
+    return apiConnectionMove().status().orElseThrow( () -> new DatasetApiException( Code.NOT_FOUND,
+      "No check or move of API connections ran since the server started" ) );
+  }
+
+  /** Switches every moved dataset back to its API connection; answers how many. */
+  public int undoApiConnectionMove() {
+    requireAdministrator( API_MOVE_ADMIN );
+    return apiConnectionMove().undo();
+  }
+
+  /** Ends the move: removes the API connections no dataset reads any more; answers how many datasets it ended. */
+  public int finishApiConnectionMove() {
+    requireAdministrator( API_MOVE_ADMIN );
+    return apiConnectionMove().finish();
+  }
+
+  ApiConnectionMove apiConnectionMove() {
+    String user = currentUser.get();
+    org.pentaho.platform.dataaccess.connector.NativeConnectionService svc = nativeConnections();
+    return new ApiConnectionMove( new ApiConnectionMove.Environment() {
+      @Override
+      public List<StoredDataset> list() {
+        return store.list();
+      }
+
+      @Override
+      public java.util.Optional<StoredDataset> load( String id ) {
+        return store.load( id );
+      }
+
+      @Override
+      public StoredDataset update( DatasetDefinition d, String expectedVersion ) {
+        return store.update( d, expectedVersion );
+      }
+
+      @Override
+      public List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection> apiConnections() {
+        return sources.apiConnections().get();
+      }
+
+      @Override
+      public void setApiConnections( List<org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection> c ) {
+        sources.apiConnections().set( c );
+      }
+
+      @Override
+      public boolean restInstalled() {
+        return sources.nativeConnectors().find( ApiConnectionMove.CONNECTOR ).isPresent();
+      }
+
+      @Override
+      public java.util.Set<String> connectionNames() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        svc.list().forEach( v -> out.add( v.name ) );
+        return out;
+      }
+
+      @Override
+      public long maxBytes() {
+        return sources.files().getMaxBytes();
+      }
+
+      @Override
+      public org.pentaho.platform.dataaccess.dataset.source.RowsSample readOld(
+        org.pentaho.platform.dataaccess.dataset.source.ApiConnections.ApiConnection c, String url, String jsonPath,
+        int keep ) throws java.io.IOException {
+        return ApiConnectionMove.readThroughApi( c, url, jsonPath, keep, sources.files().getMaxBytes() );
+      }
+
+      @Override
+      public org.pentaho.platform.dataaccess.dataset.source.RowsSample readNew(
+        org.pentaho.platform.dataaccess.connector.NativeConnectionService.Request r, DatasetDefinition.NativeTable table,
+        int keep ) {
+        return svc.trial( r, "move check", session -> nativeReader().sample( session, table, keep ) );
+      }
+
+      @Override
+      public void create( org.pentaho.platform.dataaccess.connector.NativeConnectionService.Request r ) {
+        svc.create( r );
+      }
+
+      @Override
+      public void delete( String connection ) {
+        svc.list().stream().filter( v -> v.name.equals( connection ) ).findFirst().ifPresent( v -> svc.delete( v.id, true ) );
+      }
+
+      @Override
+      public String user() {
+        return user;
+      }
+
+      @Override
+      public void audit( String line ) {
+        org.apache.commons.logging.LogFactory.getLog( StagingMove.AUDIT_LOGGER ).info( line );
+      }
+
+      @Override
+      public void pause( long millis ) throws InterruptedException {
+        Thread.sleep( millis );
+      }
+
+      @Override
+      public long now() {
+        return System.currentTimeMillis();
+      }
+    }, sources.apiMove() );
+  }
+
   /** Where uploaded files are loaded. For people who manage datasets. */
   public StagingState getStaging() {
     requireManage();
@@ -3627,6 +3760,7 @@ public class DatasetService {
       file.setStagingTable( null );
       file.setKeptTable( null );
       file.setMovedFrom( wasFile == null ? null : wasFile.getMovedFrom() );
+      file.setApiMove( wasFile == null ? null : wasFile.getApiMove() );
       file.setStagedColumns( null );
       file.setAppended( null );
       return;
@@ -3637,6 +3771,7 @@ public class DatasetService {
     file.setStagingTable( wasFile == null ? null : wasFile.getStagingTable() );
     file.setKeptTable( wasFile == null ? null : wasFile.getKeptTable() );
     file.setMovedFrom( wasFile == null ? null : wasFile.getMovedFrom() ); // CWBA-413: the server's alone
+    file.setApiMove( wasFile == null ? null : wasFile.getApiMove() ); // CWBA-1055: the server's alone
     file.setStagedColumns( wasFile == null ? null : wasFile.getStagedColumns() );
     file.setAppended( wasFile == null ? null : wasFile.getAppended() );
   }

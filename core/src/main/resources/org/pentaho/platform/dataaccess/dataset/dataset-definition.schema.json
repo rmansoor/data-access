@@ -154,6 +154,20 @@
             "by": { "type": "string" }
           }
         },
+        "apiMove": {
+          "type": "object",
+          "readOnly": true,
+          "description": "The API connection this dataset read before an administrator moved it to the REST connector (CWBA-1055), kept until the move is undone or finished; set by the server only",
+          "properties": {
+            "apiConnection": { "type": "string" },
+            "url": { "type": "string" },
+            "jsonPath": { "type": "string" },
+            "connection": { "type": "string" },
+            "resource": { "type": "string" },
+            "at": { "type": "string" },
+            "by": { "type": "string" }
+          }
+        },
         "stagedColumns": {
           "type": "array",
           "items": {
