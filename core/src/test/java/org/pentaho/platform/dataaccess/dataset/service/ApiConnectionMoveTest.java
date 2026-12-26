@@ -271,6 +271,34 @@ public class ApiConnectionMoveTest {
     }
   }
 
+  /** CWBA-1064: an answer that is itself the list moves, with its rows at the answer's top. */
+  @Test
+  public void aTopLevelListIsTheWholeAnswer() throws CantMap {
+    for ( String path : List.of( "[*]", "$[*]", "[]", "$[]", " [*] " ) ) {
+      assertEquals( path, "$", ApiConnectionMove.rows( path ) );
+    }
+    for ( String path : List.of( "[*][*]", "$[*][*]", "$[*].items" ) ) {
+      try {
+        ApiConnectionMove.rows( path );
+        fail( path );
+      } catch ( CantMap e ) {
+        assertTrue( e.getMessage().contains( "can't point at" ) );
+      }
+    }
+
+    apis.add( api( "Shop", "https://api.example.com" ) );
+    dataset( "stock", "bob", "Shop", "/stock", "[*]" );
+    Report plan = move.plan();
+    assertEquals( Result.NOT_CHECKED, item( plan, "stock" ).getResult() );
+    assertEquals( "stock", item( plan, "stock" ).getResource() );
+
+    oldRows.put( "/stock", rows( "sku,onHand", "S1,3", "S2,6" ) );
+    newRows.put( "/stock", rows( "sku,onHand", "S1,3", "S2,6" ) );
+    Report r = move.runNow( State.MOVING );
+    assertEquals( Moved.MOVED, item( r, "stock" ).getMoved() );
+    assertTrue( created.get( "Shop" ).settings.get( "resources" ).contains( "\"rows\":\"$\"" ) );
+  }
+
   @Test
   public void pathsAndNamesAreSplitAndKeptApart() {
     ApiConnectionMove.Split s = ApiConnectionMove.split( "/v1/orders%20open?status=open&page=2" );
