@@ -482,6 +482,9 @@ public class ApiConnectionMove {
     if ( p.endsWith( "[*]" ) || p.endsWith( "[]" ) ) {
       p = p.substring( 0, p.lastIndexOf( '[' ) );
     }
+    if ( p.isEmpty() || p.equals( "$" ) ) {
+      return "$"; // the answer itself is the list ([*], $[*], []): CWBA-1064
+    }
     StringBuilder out = new StringBuilder( "$" );
     for ( String seg : p.split( "\\.", -1 ) ) {
       if ( !NAME.matcher( seg ).matches() ) {
