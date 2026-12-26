@@ -23,6 +23,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.Measure;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.dataaccess.dataset.source.ConnectionProvider;
+import org.pentaho.platform.dataaccess.dataset.source.DriverUnavailableException;
 import org.pentaho.platform.dataaccess.dataset.source.JdbcValues;
 import org.pentaho.platform.dataaccess.dataset.source.Sample;
 import org.pentaho.platform.dataaccess.dataset.source.SourceColumn;
@@ -275,6 +276,9 @@ public final class DatasetPreview {
     } catch ( SQLException e ) {
       if ( mine != null && mine.superseded ) {
         throw new DatasetApiException( Code.SOURCE_FAILED, "", "A newer preview replaced this one", null, e );
+      }
+      if ( e instanceof DriverUnavailableException ) {
+        throw new DatasetApiException( Code.SOURCE_FAILED, "source.connection", e.getMessage(), null, e ); // CWBA-1054
       }
       if ( e instanceof SQLTimeoutException ) {
         throw new DatasetApiException( Code.SOURCE_FAILED, "", "The preview took longer than " + TIMEOUT_SECONDS
