@@ -97,6 +97,7 @@ public final class SourceAdapters {
     adapters.vfsStore = new org.pentaho.platform.dataaccess.vfs.VfsConnectionStore.InRepository();
     adapters.nativeStore = new org.pentaho.platform.dataaccess.connector.NativeConnectionStore.InRepository();
     adapters.nativeConnectors = org.pentaho.platform.dataaccess.connector.NativeConnectors.platform();
+    adapters.analysisInstalled = SourceAdapters::platformAnalysisInstalled;
     adapters.mayManageConnections = SourceAdapters::platformMayManageConnections;
     adapters.cloudSecrets = new org.pentaho.platform.dataaccess.dataset.source.cloud.CloudSecrets( SourceAdapters::secretKeyFile,
       SourceAdapters::oldSecretKeyFile );
@@ -310,6 +311,32 @@ public final class SourceAdapters {
   /** CWBA-573: the platform's VFS connections service, from the helix-cloud-storage plugin; null when there is none. */
   private java.util.function.Supplier<org.pentaho.platform.api.vfs.IVfsConnectionService> vfsService = SourceAdapters::platformVfsService;
   private java.util.function.Function<String, java.util.List<String>> rolesOf = user -> java.util.List.of();
+
+  /**
+   * CWBA-1036: whether the Analysis engine (the {@code analytics-studio} plugin) is installed. Without it publishing
+   * makes no analysis model (Mondrian catalog); the metadata model is core and is still published. Installed unless set.
+   */
+  private java.util.function.BooleanSupplier analysisInstalled = () -> true;
+
+  public boolean analysisInstalled() {
+    return analysisInstalled.getAsBoolean();
+  }
+
+  public SourceAdapters analysisInstalled( java.util.function.BooleanSupplier installed ) {
+    this.analysisInstalled = installed;
+    return this;
+  }
+
+  /** As the platform's engine table has it (Engines.ANALYSIS): the analytics-studio plugin is registered; installed if that can't be read. */
+  static boolean platformAnalysisInstalled() {
+    try {
+      org.pentaho.platform.api.engine.IPluginManager plugins =
+        org.pentaho.platform.engine.core.system.PentahoSystem.get( org.pentaho.platform.api.engine.IPluginManager.class );
+      return plugins == null || plugins.getRegisteredPlugins().contains( "analytics-studio" );
+    } catch ( RuntimeException e ) {
+      return true;
+    }
+  }
 
   /**
    * The VFS connections administrators made (CWBA-367, renamed by CWBA-392), their secrets encrypted: read here to find
