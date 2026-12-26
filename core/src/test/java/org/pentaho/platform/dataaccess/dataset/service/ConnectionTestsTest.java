@@ -193,6 +193,23 @@ public class ConnectionTestsTest {
     assertEquals( "driver", real().test( noDriver ).getReason() );
   }
 
+  /**
+   * CWBA-999: a saved connection keeps a type this server doesn't offer (pentaho-platform's DatabaseHelper), such as
+   * Firebird or IBM i since CWBA-631. Its test says the driver isn't installed, as CWBA-631 promised.
+   */
+  @Test
+  public void aTypeTheServerDoesNotOfferIsADriverProblem() {
+    for ( String type : List.of( "FIREBIRD", "AS/400", "NOT_A_TYPE" ) ) {
+      DatabaseConnection c = connection();
+      c.setDatabaseType( new DatabaseType( type, type, List.of( DatabaseAccessType.NATIVE ), 0, "" ) );
+      c.setPassword( "x" );
+      DatasetApiException e = refused( () -> real().test( c ) );
+      assertEquals( type, "databaseType", e.getPath() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "no driver for the database type " + type ) );
+      assertTrue( e.getMessage(), e.getMessage().contains( "isn't installed" ) );
+    }
+  }
+
   @Test
   public void reasonsOfDatabasesThatDoNotUseTheStandardStates() {
     assertEquals( ConnectionTests.Reason.SIGN_IN, ConnectionTests.reason( new SQLException( "x", "28P01" ) ) );
