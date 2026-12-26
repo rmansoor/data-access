@@ -538,6 +538,11 @@ public class DatasetService {
     PhysicalSource source = physical( d, connection, publisher );
     boolean fixedNow = !PublishedIds.assigned( d );
     PublishedIds ids = fixedNow ? unique( PublishedIds.of( d ), publisher ) : PublishedIds.of( d );
+    if ( fixedNow ) {
+      // CWBA-1051: a new dataset's first model shows join keys and years as they are ("0"); saved with the ids below,
+      // so the author sees the format and can change it. Later publishes, and upgraded wizard sources, add nothing.
+      DatasetModelGenerator.showKeysAndYearsAsIs( d );
+    }
     DatasetModelGenerator.Generated g = generator.generate( d, source, ids, reportAccess( d ) );
     boolean domain = !PublishedIds.domainDetached( d );
     boolean catalog = !PublishedIds.catalogDetached( d );

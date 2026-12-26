@@ -425,6 +425,53 @@ public class DatasetModelGeneratorTest {
 
   /** Every expected name is offered, nothing else (order aside). */
   /** CWBA-74: Steel Wheels' star with calculated columns and a calculated measure. */
+  // ------------------------------------------------------------------------------------------------
+  // CWBA-1051: join keys and years shown as they are
+
+  @Test
+  public void wholeNumberJoinKeysAndYearsGetTheFormatThatShowsThemAsTheyAre() {
+    DatasetDefinition d = star();
+    d.getColumns().add( tableColumn( "customerNo", "PUBLIC.CUSTOMER_W_TER", "CUSTOMERNUMBER", ColumnType.INTEGER ) );
+    d.getColumns().add( tableColumn( "orderCustomer", "PUBLIC.ORDERFACT", "CUSTOMERNUMBER", ColumnType.INTEGER ) );
+    // a text key and a key with its own format keep theirs
+    d.getColumns().add( tableColumn( "productCode", "PUBLIC.PRODUCTS", "PRODUCTCODE", ColumnType.STRING ) );
+    Column formatted = tableColumn( "orderProduct", "PUBLIC.ORDERFACT", "PRODUCTCODE", ColumnType.INTEGER );
+    formatted.setFormat( "#,##0" );
+    d.getColumns().add( formatted );
+    // a year level of a time dimension, and a month level that isn't a year
+    d.getColumns().add( tableColumn( "orderYear", "PUBLIC.ORDERFACT", "YEAR_ID", ColumnType.INTEGER ) );
+    d.getColumns().add( tableColumn( "orderMonth", "PUBLIC.ORDERFACT", "MONTH_ID", ColumnType.INTEGER ) );
+    Dimension time = new Dimension();
+    time.setName( "Time" );
+    time.setTime( true );
+    time.getLevels().addAll( List.of( "orderYear", "orderMonth" ) );
+    d.getModel().getDimensions().add( time );
+
+    assertEquals( List.of( "customerNo", "orderCustomer", "orderYear" ), DatasetModelGenerator.showKeysAndYearsAsIs( d ) );
+    assertEquals( "0", format( d, "customerNo" ) );
+    assertEquals( "0", format( d, "orderYear" ) );
+    assertNull( format( d, "orderMonth" ) );
+    assertNull( format( d, "productCode" ) );
+    assertEquals( "#,##0", format( d, "orderProduct" ) );
+    // measures and other whole numbers are left alone
+    assertNull( format( d, "quantity" ) );
+    // running it again adds nothing
+    assertEquals( List.of(), DatasetModelGenerator.showKeysAndYearsAsIs( d ) );
+  }
+
+  @Test
+  public void aSingleTableSourceMatchesItsKeysByName() {
+    DatasetDefinition d = sales();
+    d.getColumns().add( column( "storeId", ColumnType.INTEGER ) );
+    d.getRelationships().add( relationship( "SALES", "storeId", "STORES", "ID", DatasetDefinition.JoinType.INNER,
+      DatasetDefinition.Cardinality.MANY_TO_ONE ) );
+    assertEquals( List.of( "storeId" ), DatasetModelGenerator.showKeysAndYearsAsIs( d ) );
+  }
+
+  private static String format( DatasetDefinition d, String column ) {
+    return d.getColumns().stream().filter( c -> c.getName().equals( column ) ).findFirst().orElseThrow().getFormat();
+  }
+
   public static DatasetDefinition calculations() {
     DatasetDefinition d = star();
     Column value = new Column();
