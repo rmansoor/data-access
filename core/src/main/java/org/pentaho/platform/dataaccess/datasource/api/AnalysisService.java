@@ -22,6 +22,7 @@ import org.apache.commons.logging.LogFactory;
 import org.pentaho.di.core.xml.XMLParserFactoryProducer;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.platform.api.engine.IPentahoSession;
+import org.pentaho.platform.util.ConnectString;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
@@ -375,7 +376,7 @@ public class AnalysisService extends DatasourceService {
     if ( !noParameters && getValue( parameters, DATA_SOURCE ) != null ) {
       return parameters;
     }
-    mondrian.olap.Util.PropertyList connection = new mondrian.olap.Util.PropertyList();
+    ConnectString connection = new ConnectString();
     connection.put( DATA_SOURCE, datasourceName ); // toString quotes the name where it needs to
     return noParameters ? connection.toString() : StringUtils.stripEnd( parameters, "; " ) + ";" + connection;
   }
@@ -388,8 +389,7 @@ public class AnalysisService extends DatasourceService {
    * @return
    */
   private String getValue( String parameters, String key ) {
-    mondrian.olap.Util.PropertyList propertyList = mondrian.olap.Util.parseConnectString( parameters );
-    return propertyList.get( key );
+    return ConnectString.parse( parameters ).get( key );
   }
 
   // for unit test
