@@ -13,6 +13,8 @@ import java.util.function.Supplier;
  * At start, copies the key for stored secrets from {@code system/data-access/secrets.key}, inside the plugin's own folder,
  * to {@code system/helix-data/secrets.key} (CWBA-755), when there is none there yet. Never deletes or replaces a key; see
  * {@link CloudSecrets}. Done at start as well as on first use, so a key nobody used between two upgrades isn't lost.
+ * Also makes both key files owner-only (600), and the default key folder 700, where the file system has POSIX
+ * permissions.
  */
 public class SecretKeyMove {
   private static final Log LOG = LogFactory.getLog( SecretKeyMove.class );
@@ -33,7 +35,13 @@ public class SecretKeyMove {
   /** Spring's init-method; never stops the plugin from starting. */
   public void start() {
     try {
-      CloudSecrets.copyOldKey( from.get(), to.get() );
+      Path old = from.get();
+      Path file = to.get();
+      // Owner-only at start too, for keys made before this was done or whose permissions were changed. The folder only
+      // in the default place (system/helix-data), never a folder named by pentaho.datasets.secretKeyFile.
+      CloudSecrets.tighten( file, old != null );
+      CloudSecrets.tighten( old, false );
+      CloudSecrets.copyOldKey( old, file );
     } catch ( RuntimeException | LinkageError e ) {
       LOG.warn( "The key for stored secrets couldn't be copied to its new place at start; it is tried again on first use", e );
     }

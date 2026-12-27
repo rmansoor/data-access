@@ -243,7 +243,7 @@ public final class CloudSecrets {
     Path tmp = null;
     try {
       Path folder = file.toAbsolutePath().getParent();
-      Files.createDirectories( folder );
+      createFolder( folder );
       tmp = Files.createTempFile( folder, ".key", ".tmp" );
       ownerOnly( tmp );
       Files.write( tmp, Files.readAllBytes( old ), StandardOpenOption.TRUNCATE_EXISTING );
@@ -277,7 +277,7 @@ public final class CloudSecrets {
   }
 
   private static void create( Path file ) throws IOException {
-    Files.createDirectories( file.toAbsolutePath().getParent() );
+    createFolder( file.toAbsolutePath().getParent() );
     byte[] raw = new byte[ KEY_BYTES ];
     RANDOM.nextBytes( raw );
     Path tmp = Files.createTempFile( file.toAbsolutePath().getParent(), ".key", ".tmp" );
@@ -292,6 +292,49 @@ public final class CloudSecrets {
       }
     } finally {
       Files.deleteIfExists( tmp );
+    }
+  }
+
+  /** Makes the key's folder when there is none, readable only by the server's account (700 where POSIX). */
+  private static void createFolder( Path folder ) throws IOException {
+    if ( Files.isDirectory( folder ) ) {
+      return;
+    }
+    Files.createDirectories( folder );
+    setPosix( folder, "rwx------" );
+  }
+
+  /**
+   * At start: makes an existing key file readable and writable by the server's account only (600), and, when
+   * {@code folderToo}, its folder too (700). Only on file systems with POSIX permissions; elsewhere nothing changes. Never
+   * reads, moves, replaces or deletes the key, never follows a link, and never fails: a problem is logged.
+   */
+  public static void tighten( Path file, boolean folderToo ) {
+    if ( file == null ) {
+      return;
+    }
+    try {
+      if ( Files.isRegularFile( file, LinkOption.NOFOLLOW_LINKS ) ) {
+        setPosix( file, "rw-------" );
+      }
+      Path folder = file.toAbsolutePath().getParent();
+      if ( folderToo && folder != null && Files.isDirectory( folder, LinkOption.NOFOLLOW_LINKS ) ) {
+        setPosix( folder, "rwx------" );
+      }
+    } catch ( IOException | RuntimeException e ) {
+      LOG.warn( "The permissions of the key for stored secrets couldn't be made owner-only: " + file, e );
+    }
+  }
+
+  /** Sets these permissions unless they are already so; does nothing where the file system has no POSIX permissions. */
+  private static void setPosix( Path p, String perms ) throws IOException {
+    try {
+      Set<PosixFilePermission> want = PosixFilePermissions.fromString( perms );
+      if ( !want.equals( Files.getPosixFilePermissions( p, LinkOption.NOFOLLOW_LINKS ) ) ) {
+        Files.setPosixFilePermissions( p, want );
+      }
+    } catch ( UnsupportedOperationException notPosix ) {
+      // Windows and other file systems without POSIX permissions: left as they are
     }
   }
 

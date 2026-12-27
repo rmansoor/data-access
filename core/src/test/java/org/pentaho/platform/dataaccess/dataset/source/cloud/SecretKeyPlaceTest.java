@@ -164,4 +164,68 @@ public class SecretKeyPlaceTest {
     assertFalse( CloudSecrets.copyOldKey( oldKey, newKey ) );
     assertFalse( Files.exists( newKey ) );
   }
+
+  private String perms( Path p ) throws Exception {
+    return PosixFilePermissions.toString( Files.getPosixFilePermissions( p ) );
+  }
+
+  @Test
+  public void aNewKeysFolderIsOwnerOnly() throws Exception {
+    org.junit.Assume.assumeTrue( posix() );
+    secrets().seal( "x", CONTEXT );
+    assertEquals( "rw-------", perms( newKey ) );
+    assertEquals( "rwx------", perms( newKey.getParent() ) );
+  }
+
+  @Test
+  public void aCopiedKeysFolderIsOwnerOnly() throws Exception {
+    org.junit.Assume.assumeTrue( posix() );
+    sealedTheOldWay();
+    new SecretKeyMove( () -> oldKey, () -> newKey ).start();
+    assertEquals( "rw-------", perms( newKey ) );
+    assertEquals( "rwx------", perms( newKey.getParent() ) );
+  }
+
+  @Test
+  public void startTightensExistingKeysWithoutChangingThem() throws Exception {
+    org.junit.Assume.assumeTrue( posix() );
+    sealedTheOldWay();
+    Files.createDirectories( newKey.getParent() );
+    Files.copy( oldKey, newKey );
+    byte[] newBefore = Files.readAllBytes( newKey );
+    byte[] oldBefore = Files.readAllBytes( oldKey );
+    Files.setPosixFilePermissions( newKey, PosixFilePermissions.fromString( "rw-r--r--" ) );
+    Files.setPosixFilePermissions( oldKey, PosixFilePermissions.fromString( "rw-rw-r--" ) );
+    Files.setPosixFilePermissions( newKey.getParent(), PosixFilePermissions.fromString( "rwxr-xr-x" ) );
+    Files.setPosixFilePermissions( oldKey.getParent(), PosixFilePermissions.fromString( "rwxr-xr-x" ) );
+
+    new SecretKeyMove( () -> oldKey, () -> newKey ).start();
+
+    assertEquals( "rw-------", perms( newKey ) );
+    assertEquals( "rwx------", perms( newKey.getParent() ) );
+    assertEquals( "rw-------", perms( oldKey ) );
+    assertEquals( "the plugin's own folder is left as it is", "rwxr-xr-x", perms( oldKey.getParent() ) );
+    assertTrue( java.util.Arrays.equals( newBefore, Files.readAllBytes( newKey ) ) );
+    assertTrue( java.util.Arrays.equals( oldBefore, Files.readAllBytes( oldKey ) ) );
+  }
+
+  @Test
+  public void aKeyFileNamedBySettingKeepsItsFolder() throws Exception {
+    org.junit.Assume.assumeTrue( posix() );
+    Path own = folder.getRoot().toPath().resolve( "etc/keys/secrets.key" );
+    new CloudSecrets( () -> own ).seal( "x", CONTEXT );
+    Files.setPosixFilePermissions( own, PosixFilePermissions.fromString( "rw-r--r--" ) );
+    Files.setPosixFilePermissions( own.getParent(), PosixFilePermissions.fromString( "rwxr-xr-x" ) );
+    new SecretKeyMove( () -> null, () -> own ).start();
+    assertEquals( "rw-------", perms( own ) );
+    assertEquals( "rwxr-xr-x", perms( own.getParent() ) );
+  }
+
+  @Test
+  public void tighteningNoKeyDoesNothing() {
+    CloudSecrets.tighten( null, true );
+    CloudSecrets.tighten( newKey, true );
+    assertFalse( Files.exists( newKey ) );
+    assertFalse( Files.exists( newKey.getParent() ) );
+  }
 }
