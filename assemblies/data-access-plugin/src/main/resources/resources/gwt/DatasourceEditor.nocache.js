@@ -1,4 +1,5 @@
-/* Copyright (c) 2026 CrossWalk Data. All rights reserved. */
+/* SPDX-FileCopyrightText: 2026 CrossWalk Data
+ * SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary */
 
 /*
  * Data access entry points for the user console and the plugins that call them (Analyzer,

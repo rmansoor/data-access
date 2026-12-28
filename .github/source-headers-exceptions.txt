@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+# Files Helix added that keep what they have: test data the tests read as it is. The source-headers check exempts
+# them from "every file carries the CrossWalk Data header" only. One path per line (a folder ends with "/").
+core/src/test/resources/Sample_CSV_published.mondrian.xml                      # test data, read by the tests
+core/src/test/resources/org/pentaho/platform/dataaccess/dataset/model/golden/  # test data, written by the tests (-Ddatasets.golden.update) and compared as it is

@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+# Files under paths no upstream branch has that are upstream content all the same (files moved to new paths).
+# They keep their upstream header; the source-headers check exempts them from both of its rules. One path per
+# line (a folder ends with "/"), then "#" and its upstream source.
+core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/IConnectionService.java     # pentaho/data-access 10.1:core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/gwt/IConnectionService.java@de5005cfc3
+core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/ICsvDatasourceService.java  # pentaho/data-access 10.1:core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/gwt/ICsvDatasourceService.java@de5005cfc3
+core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/IDSWDatasourceService.java  # pentaho/data-access 10.1:core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/gwt/IDSWDatasourceService.java@de5005cfc3
+core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/IJoinSelectionService.java  # pentaho/data-access 10.1:core/src/main/java/org/pentaho/platform/dataaccess/datasource/wizard/service/gwt/IGwtJoinSelectionService.java@de5005cfc3

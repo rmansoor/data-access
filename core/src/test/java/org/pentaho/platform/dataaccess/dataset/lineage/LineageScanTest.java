@@ -1,3 +1,6 @@
+/* SPDX-FileCopyrightText: 2026 CrossWalk Data
+ * SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary */
+
 package org.pentaho.platform.dataaccess.dataset.lineage;
 
 import static org.junit.Assert.assertFalse;
