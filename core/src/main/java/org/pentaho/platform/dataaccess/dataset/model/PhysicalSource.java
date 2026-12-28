@@ -301,6 +301,25 @@ public final class PhysicalSource {
   /** A file's staged name of each hidden column (other sources read a hidden column by its source name). */
   private final Map<String, String> hiddenColumns = new HashMap<>();
 
+  private static final org.apache.commons.logging.Log LOG = org.apache.commons.logging.LogFactory.getLog( PhysicalSource.class );
+
+  /** Datasets whose left-out ORDER BY has been logged, so a preview per keystroke doesn't log each time. */
+  private static final java.util.Set<String> ORDER_BY_LOGGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /**
+   * CWBA-1245: the dataset's SQL as it goes inside ( … ) in reports' and previews' queries: without a trailing
+   * semicolon or comment, and, where the database refuses it there, without a trailing ORDER BY that only sorts.
+   */
+  private static String subquery( DatasetDefinition d, String sql, SqlDataSource dataSource ) {
+    String dialect = dataSource == null ? null : dataSource.getDialectType();
+    com.crosswalkdata.dataaccess.dataset.SubquerySql.Result r = com.crosswalkdata.dataaccess.dataset.SubquerySql.of( sql, dialect );
+    if ( r.isOrderByDropped() && ORDER_BY_LOGGED.size() < 10_000 && ORDER_BY_LOGGED.add( d.getId() + "\n" + sql ) ) {
+      LOG.info( "Dataset " + d.getId() + ": its SQL's trailing ORDER BY is left out of reports' queries, because " + dialect
+        + " refuses ORDER BY in a derived table; sort in the report instead" );
+    }
+    return r.getSql();
+  }
+
   private static PhysicalSource read( DatasetDefinition d, String connection, SqlDataSource dataSource ) {
     Source s = d.getSource();
     if ( s == null || s.getType() == null ) {
@@ -310,7 +329,7 @@ public final class PhysicalSource {
       case FILE:
         return ofFile( d, s.getFile(), connection, dataSource );
       case SQL: {
-        Table t = new Table( null, null, s.getSql() );
+        Table t = new Table( null, null, subquery( d, s.getSql(), dataSource ) );
         for ( Column c : kept( d ) ) {
           if ( !c.isCalculated() ) {
             t.columns.put( c.getName(), sourceName( c ) );
