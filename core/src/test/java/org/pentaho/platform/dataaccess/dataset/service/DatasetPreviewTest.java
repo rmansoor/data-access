@@ -94,7 +94,16 @@ public class DatasetPreviewTest {
         return viewer;
       }
     }, () -> "admin", new InMemoryDatasetSharing( () -> "admin", List::of ),
-      new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( new InMemoryModelPublisher() )
+      new SourceAdapters( new ArrayList<>( List.of( tables ) ) ).withPublisher( new InMemoryModelPublisher() {
+        @Override
+        public org.pentaho.metadata.model.SqlDataSource dataSource( String connection ) {
+          org.pentaho.metadata.model.SqlDataSource ds = super.dataSource( connection );
+          if ( dialect != null ) {
+            ds.setDialectType( dialect );
+          }
+          return ds;
+        }
+      } )
         .withConnections( this::open ) );
   }
 
@@ -286,6 +295,91 @@ public class DatasetPreviewTest {
       assertEquals( DatasetApiException.Code.VALIDATION_FAILED, e.getCode() );
       assertTrue( e.getPath(), e.getPath().startsWith( "model.measures[0]" ) );
     }
+  }
+
+  /** The dialect the connection reports; null for the test database's own (HSQLDB). */
+  private String dialect;
+
+  /** CWBA-1245: the dataset's SQL as one statement ends ("GROUP BY … ORDER BY … DESC;" and a comment). */
+  private static final String SORTED_SQL = "SELECT CUSTOMERNUMBER, SUM(TOTALPRICE) AS SALES FROM ORDERFACT\n"
+    + "GROUP BY CUSTOMERNUMBER ORDER BY SALES DESC; -- the biggest first";
+
+  private DatasetPreview.Result previewSql( String id, String sql ) {
+    DatasetDefinition d = json.read( "{\"schemaVersion\":1,\"id\":\"" + id + "\",\"name\":\"Q\","
+      + "\"source\":{\"type\":\"SQL\",\"connection\":\"SampleData\",\"sql\":" + quoted( sql ) + "},"
+      + "\"columns\":[{\"name\":\"customer\",\"sourceName\":\"CUSTOMERNUMBER\",\"type\":\"INTEGER\"},"
+      + "{\"name\":\"sales\",\"sourceName\":\"SALES\",\"type\":\"DECIMAL\"}]}" );
+    service.create( d );
+    return service.preview( id, null, null );
+  }
+
+  private static String quoted( String s ) {
+    return "\"" + s.replace( "\\", "\\\\" ).replace( "\"", "\\\"" ).replace( "\n", "\\n" ) + "\"";
+  }
+
+  /** The derived table in the preview's query: from "FROM (" to the alias after its closing parenthesis. */
+  private String derivedTable() {
+    String q = queries.get( queries.size() - 1 );
+    int from = q.indexOf( "(SELECT CUSTOMERNUMBER" );
+    assertTrue( q, from >= 0 );
+    return q.substring( from, q.indexOf( "\n", from ) ).trim();
+  }
+
+  @Test
+  public void aQueryEndingInOrderByASemicolonAndACommentIsPreviewedInTheSameOrder() {
+    DatasetPreview.Result sorted = previewSql( "sorted", SORTED_SQL );
+    String q = queries.get( queries.size() - 1 );
+    // the ORDER BY stays (this database keeps a derived table's order); the semicolon and comment don't
+    assertTrue( q, q.contains( "GROUP BY CUSTOMERNUMBER ORDER BY SALES DESC) \"BT_" ) );
+    assertFalse( q, q.contains( ";" ) || q.contains( "--" ) );
+    DatasetPreview.Result plain = previewSql( "plain", "SELECT CUSTOMERNUMBER, SUM(TOTALPRICE) AS SALES FROM ORDERFACT\n"
+      + "GROUP BY CUSTOMERNUMBER" );
+    assertEquals( 3, sorted.getRows().size() );
+    assertEquals( plain.getRows(), sorted.getRows() );
+  }
+
+  /** The query PostgreSQL's driver and SQL Server would get: whole, with the closing parenthesis and the alias. */
+  @Test
+  public void theWrappedQueryIsWholeInPostgresqlAndSqlServer() {
+    for ( String dl : new String[] { "POSTGRESQL", "MSSQLNATIVE" } ) {
+      dialect = dl;
+      queries.clear();
+      try {
+        previewSql( "sorted_" + dl.toLowerCase( java.util.Locale.ROOT ), SORTED_SQL );
+      } catch ( RuntimeException e ) {
+        // the test database doesn't speak every dialect (its connection wraps the refusal): the query sent is checked
+      }
+      String q = queries.get( queries.size() - 1 );
+      assertFalse( dl + ": " + q, q.contains( ";" ) || q.contains( "--" ) );
+      if ( dl.equals( "POSTGRESQL" ) ) {
+        assertTrue( q, q.contains( "GROUP BY CUSTOMERNUMBER ORDER BY SALES DESC) \"BT_" ) );
+        assertTrue( q, q.trim().endsWith( "limit 101" ) );
+      } else {
+        // SQL Server refuses ORDER BY in a derived table: it is left out
+        assertTrue( q, q.contains( "GROUP BY CUSTOMERNUMBER) \"BT_" ) );
+        assertTrue( q, q.contains( "TOP 101" ) );
+      }
+    }
+  }
+
+  @Test
+  public void aPostgresqlDollarQuoteIsKeptWhole() {
+    dialect = "POSTGRESQL";
+    try {
+      previewSql( "dollar", "SELECT CUSTOMERNUMBER, TOTALPRICE AS SALES, $$a; -- b$$ AS NOTE FROM ORDERFACT; -- end" );
+    } catch ( RuntimeException e ) {
+      // HSQLDB has no dollar quotes: the query sent is checked
+    }
+    String q = queries.get( queries.size() - 1 );
+    assertTrue( q, q.contains( "$$a; -- b$$ AS NOTE FROM ORDERFACT) \"BT_" ) );
+  }
+
+  @Test
+  public void anOrderByThatPicksRowsIsKept() {
+    previewSql( "top2", "SELECT CUSTOMERNUMBER, SUM(TOTALPRICE) AS SALES FROM ORDERFACT GROUP BY CUSTOMERNUMBER "
+      + "ORDER BY SALES DESC LIMIT 2;" );
+    String q = queries.get( queries.size() - 1 );
+    assertTrue( q, q.contains( "ORDER BY SALES DESC LIMIT 2) \"BT_" ) );
   }
 
   @Test
