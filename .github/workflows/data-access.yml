@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
 name: data-access
 
 # Builds the data-access plugin zip (assemblies/data-access-plugin) (CWBA-173).

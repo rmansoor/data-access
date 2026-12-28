@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
 # CWBA-969: studio-common (the shared AI provider, the transformation policy) ships only in data-access's own plugin lib,
 # never where the server or another plugin would load it, and the HTTP client the AI providers use comes in one version.
 # Usage: check-plugin-libs.sh <data-access-plugin zip>

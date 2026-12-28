@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+# Every file Helix added carries the CrossWalk Data SPDX header (LicenseRef-CrossWalk-Proprietary, the licence text in
+# LICENSES/), and none carries upstream's header. Upstream's own files keep theirs; upstream content under new paths is
+# listed in .github/source-headers-upstream.txt, and files that keep what they have in .github/source-headers-exceptions.txt.
+# The check is the provenance scanner of rmansoor/pentaho-platform (CWBA-912), at a pinned commit checked by sha256.
+name: source-headers
+
+on:
+  pull_request:
+    branches: [ master ]
+  push:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+jobs:
+  headers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SCAN_COMMIT: 39a58dc34b901645542418602f8a0a1507a2056b
+      SCAN_SHA256: 042ab0e28cee0c68fa3f3db1444a128f7096fda2b8609011acf72080e8efc810
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch upstream's branches (commits and trees only)
+        run: |
+          git remote add upstream https://github.com/pentaho/data-access.git
+          git fetch --no-tags --quiet --filter=blob:none upstream \
+            '+refs/heads/master:refs/remotes/upstream/master' '+refs/heads/11.0:refs/remotes/upstream/11.0' \
+            '+refs/heads/10.1:refs/remotes/upstream/10.1'
+      - name: Get the scanner
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/scan.py" \
+            "https://raw.githubusercontent.com/rmansoor/pentaho-platform/$SCAN_COMMIT/.github/provenance/scan.py"
+          echo "$SCAN_SHA256  $RUNNER_TEMP/scan.py" | sha256sum -c -
+      - name: Check the headers of files Helix added
+        run: >
+          python3 "$RUNNER_TEMP/scan.py" --added-headers --branch HEAD --upstream-refs 'refs/remotes/upstream/*'
+          --header-exceptions .github/source-headers-exceptions.txt --upstream-files .github/source-headers-upstream.txt
