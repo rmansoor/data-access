@@ -212,7 +212,15 @@ public class JDBCDatasourceResourceTest {
     connection.setAccessType( org.pentaho.database.model.DatabaseAccessType.NATIVE );
     connection.setDatabaseType( new org.pentaho.database.model.DatabaseType( "Hypersonic", "HYPERSONIC",
       java.util.List.of( org.pentaho.database.model.DatabaseAccessType.NATIVE ), 9001, "" ) );
+    connection.setHostname( "db.example" );
+    connection.setDatabasePort( "9001" );
+    connection.setDatabaseName( "sales" );
+    connection.setUsername( "ann" );
     DatabaseConnection saved = new DatabaseConnection();
+    saved.setHostname( "db.example" );
+    saved.setDatabasePort( "9001" );
+    saved.setDatabaseName( "sales" );
+    saved.setUsername( "ann" );
     saved.setName( "Name" );
     saved.setAccessType( connection.getAccessType() );
     saved.setDatabaseType( connection.getDatabaseType() );
