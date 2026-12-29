@@ -31,6 +31,7 @@ import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -47,6 +48,9 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.After;
+import org.junit.AfterClass;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -138,6 +142,13 @@ public class DataSourceWizardServiceTest {
     platform.start();
     acl.setOwner( "owner" );
     acl.setOwnerType( RepositoryFileSid.Type.USER.ordinal() );
+    // the models of these tests name connections that are not real databases: every name opens an ordinary one
+    TestConnections.modelsNameOrdinaryConnections();
+  }
+
+  @AfterClass
+  public static void forgetConnections() {
+    ModelSourceGuard.use( null );
   }
 
   @Before
@@ -608,5 +619,29 @@ public class DataSourceWizardServiceTest {
         (RepositoryFileAcl) isNull() );
     verify( dataSourceWizardService.aclAwareMondrianCatalogService ).setAclFor( eq( domainIdWithoutExt ),
         (RepositoryFileAcl) isNull() );
+  }
+
+  /** The analysis schema of a published model is checked too: it reads the connection named by the model's id. */
+  @Test
+  public void testPublishDswRefusesAnInternalConnectionOfTheAnalysisSchema() throws Exception {
+    for ( String modelId : new String[] { "Hibernate", "SampleData;DataSource=Hibernate" } ) {
+      InputStream xmi = mock( InputStream.class );
+      XmiParser parser = mock( XmiParser.class );
+      Domain domain = mock( Domain.class );
+      doReturn( true ).when( dataSourceWizardService ).hasManageAccessCheck();
+      doReturn( true ).when( dataSourceWizardService ).endsWith( nullable( String.class ), nullable( String.class ) );
+      doReturn( parser ).when( dataSourceWizardService ).createXmiParser();
+      doReturn( domain ).when( parser ).parseXmi( xmi );
+      doReturn( modelId ).when( dataSourceWizardService ).getMondrianDatasourceWrapper( domain );
+      IPlatformImporter importer = mock( IPlatformImporter.class );
+      doReturn( importer ).when( dataSourceWizardService ).getIPlatformImporter();
+      try {
+        dataSourceWizardService.publishDsw( "sales.xmi", xmi, true, false, null );
+        fail( modelId );
+      } catch ( PentahoAccessControlException e ) {
+        assertNotNull( e.getMessage() );
+      }
+      verify( importer, never() ).importFile( nullable( IPlatformImportBundle.class ) );
+    }
   }
 }

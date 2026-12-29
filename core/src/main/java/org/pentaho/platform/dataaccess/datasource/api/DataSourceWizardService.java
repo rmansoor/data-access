@@ -40,6 +40,7 @@ import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.LogicalModel;
 import org.pentaho.metadata.util.MondrianModelExporter;
 import org.pentaho.metadata.util.XmiParser;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.datasource.IDatasourceMgmtService;
@@ -211,6 +212,24 @@ public class DataSourceWizardService extends DatasourceService {
       throw new DswPublishValidationException( DswPublishValidationException.Type.INVALID_XMI, e.getMessage() );
     }
     domain.setId( domainId );
+    // a published model may not read the server's own databases: the model itself, and the connection that its
+    // analysis schema will use (read as a connect string, so a second DataSource in the id is seen), whatever
+    // checkConnection says
+    String refused = ModelSourceGuard.domainReason( domain );
+    if ( refused == null ) {
+      String connection;
+      try {
+        connection = getMondrianDatasourceWrapper( domain );
+      } catch ( IndexOutOfBoundsException noPhysicalModel ) {
+        connection = null; // a model without a physical model has no connection to check
+      }
+      if ( connection != null ) {
+        refused = ModelSourceGuard.mondrianReason( "DataSource=" + connection );
+      }
+    }
+    if ( refused != null ) {
+      throw new PentahoAccessControlException( refused );
+    }
     if ( checkConnection ) {
       final String connectionId = getMondrianDatasourceWrapper( domain );
       //Left second check with non-escaped name for backward compatibility

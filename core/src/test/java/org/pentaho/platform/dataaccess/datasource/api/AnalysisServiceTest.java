@@ -23,6 +23,7 @@ import org.apache.commons.io.IOUtils;
 import org.hamcrest.BaseMatcher;
 import org.hamcrest.Description;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -38,6 +39,8 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileSid;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.IDataAccessPermissionHandler;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IAclAwareMondrianCatalogService;
 import org.pentaho.platform.plugin.action.mondrian.catalog.IMondrianCatalogService;
@@ -99,6 +102,13 @@ public class AnalysisServiceTest {
     platform.start();
     acl.setOwner( "owner" );
     acl.setOwnerType( RepositoryFileSid.Type.USER.ordinal() );
+    // the schemas of these tests name connections that are not real databases: let every name open an ordinary one
+    TestConnections.modelsNameOrdinaryConnections();
+  }
+
+  @AfterClass
+  public static void forgetConnections() {
+    ModelSourceGuard.use( null );
   }
 
   @Before
@@ -346,6 +356,84 @@ public class AnalysisServiceTest {
     String domainId = analysis.getSchemaName( null, schema );
     assertEquals( "Test4", domainId);
   }
+  @Test
+  public void testGetValueOfNullAndBlankParameters() throws Exception {
+    java.lang.reflect.Method getValue = AnalysisService.class.getDeclaredMethod( "getValue", String.class, String.class );
+    getValue.setAccessible( true );
+    assertNull( getValue.invoke( analysisService, null, "DataSource" ) );
+    assertNull( getValue.invoke( analysisService, "  ", "DataSource" ) );
+    assertEquals( "x", getValue.invoke( analysisService, "datasource=x", "DataSource" ) );
+  }
+
+  @Test
+  public void testBlankParametersAndANameMakeTheConnectString() throws Exception {
+    assertEquals( "Provider=mondrian;DataSource=\"Sales\";EnableXmla=true",
+      analysisService.connectionParameters( " Sales ", "", true ) );
+    assertEquals( "Provider=mondrian;DataSource=\"Sales\";EnableXmla=false",
+      analysisService.connectionParameters( "Sales", null, false ) );
+  }
+
+  @Test
+  public void testTheNameIsAppendedToParametersWithoutAConnection() throws Exception {
+    assertEquals( "overwrite=false;DataSource=\"Sales\"", analysisService.connectionParameters( "Sales", "overwrite=false; ", false ) );
+    assertEquals( "overwrite=false;DataSource=\"Sales\"", analysisService.connectionParameters( "Sales", "overwrite=false", false ) );
+  }
+
+  @Test
+  public void testAQuoteInTheNameIsDoubled() throws Exception {
+    assertEquals( "Provider=mondrian;DataSource=\"O'Brien \"\"HR\"\"\";EnableXmla=false",
+      analysisService.connectionParameters( "O'Brien \"HR\"", "", false ) );
+  }
+
+  @Test
+  public void testTheConnectionInTheParametersWins() throws Exception {
+    assertEquals( "datasource=Sales", analysisService.connectionParameters( "Other", "datasource=Sales", false ) );
+  }
+
+  @Test
+  public void testNoConnectionAtAllIsRefusedWhenParametersAreBlank() throws Exception {
+    for ( String parameters : new String[] { null, "", "  " } ) {
+      try {
+        analysisService.connectionParameters( " ", parameters, false );
+        fail();
+      } catch ( PlatformImportException e ) {
+        assertEquals( PlatformImportException.PUBLISH_GENERAL_ERROR, e.getErrorStatus() );
+        assertTrue( e.getMessage(), e.getMessage().contains( "datasourceName" ) );
+      }
+    }
+    assertEquals( "overwrite=true", analysisService.connectionParameters( null, "overwrite=true", false ) );
+  }
+
+  @Test
+  public void testAnUploadWithoutAFileIsRefusedAfterThePermissionCheck() throws Exception {
+    policyAccess();
+    try {
+      analysisService.putMondrianSchema( null, null, "sales", null, "sample", true, false, "", acl );
+      fail();
+    } catch ( PlatformImportException e ) {
+      assertEquals( PlatformImportException.PUBLISH_GENERAL_ERROR, e.getErrorStatus() );
+      assertTrue( e.getMessage(), e.getMessage().contains( "uploadAnalysis" ) );
+    }
+    verify( importer, never() ).importFile( any() );
+  }
+
+  @Test
+  public void testAnInternalConnectionIsRefusedBeforeAnythingIsStored() throws Exception {
+    for ( String[] upload : new String[][] { { "Hibernate", "overwrite=true" }, { null, "DataSource=Hibernate" } } ) {
+      policyAccess();
+      FormDataContentDisposition info = mock( FormDataContentDisposition.class );
+      when( info.getFileName() ).thenReturn( "stubFileName" );
+      try {
+        analysisService.putMondrianSchema( getSchemaAsStream(), info, "sample", null, upload[ 0 ], true, false, upload[ 1 ], acl );
+        fail();
+      } catch ( PlatformImportException e ) {
+        assertEquals( PlatformImportException.PUBLISH_GENERAL_ERROR, e.getErrorStatus() );
+      }
+    }
+    verify( importer, never() ).importFile( any() );
+    verify( catalogService, never() ).removeCatalog( nullable( String.class ), nullable( IPentahoSession.class ) );
+  }
+
   private void putMondrianSchemaWithSchemaFileName( String fileName ) throws Exception {
     String params = "overwrite=true;retainInlineAnnotations=true";
     putMondrianSchemaWithSchemaFileName( fileName, params );

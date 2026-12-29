@@ -17,18 +17,21 @@
 
 package org.pentaho.platform.dataaccess.datasource;
 
-import com.sun.jersey.api.client.ClientResponse;
-import com.sun.jersey.api.client.WebResource;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 import org.glassfish.jersey.media.multipart.FormDataMultiPart;
 import org.glassfish.jersey.media.multipart.MultiPart;
-import com.sun.jersey.test.framework.AppDescriptor;
-import com.sun.jersey.test.framework.JerseyTest;
-import com.sun.jersey.test.framework.WebAppDescriptor;
-import com.sun.jersey.test.framework.spi.container.TestContainerException;
-import com.sun.jersey.test.framework.spi.container.TestContainerFactory;
-import com.sun.jersey.test.framework.spi.container.grizzly.web.GrizzlyWebTestContainerFactory;
+import org.glassfish.jersey.client.ClientConfig;
+import org.glassfish.jersey.media.multipart.MultiPartFeature;
+import org.glassfish.jersey.server.ResourceConfig;
+import org.glassfish.jersey.servlet.ServletContainer;
+import org.glassfish.jersey.test.DeploymentContext;
+import org.glassfish.jersey.test.JerseyTest;
+import org.glassfish.jersey.test.ServletDeploymentContext;
+import org.glassfish.jersey.test.grizzly.GrizzlyWebTestContainerFactory;
+import org.glassfish.jersey.test.spi.TestContainerException;
+import org.glassfish.jersey.test.spi.TestContainerFactory;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.io.FileUtils;
 import org.junit.After;
 import org.junit.AfterClass;
@@ -68,7 +71,8 @@ import org.pentaho.platform.plugin.services.pluginmgr.PluginResourceLoader;
 import org.pentaho.platform.repository2.ClientRepositoryPaths;
 import org.pentaho.platform.repository2.unified.DefaultUnifiedRepositoryBase;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
-import org.pentaho.platform.web.http.filters.PentahoRequestContextFilter;
+import org.pentaho.platform.engine.core.system.BasePentahoRequestContext;
+import org.pentaho.platform.engine.core.system.PentahoRequestContextHolder;
 import org.pentaho.test.platform.engine.core.MicroPlatform;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.xml.XmlBeanDefinitionReader;
@@ -79,17 +83,30 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit4.SpringJUnit4ClassRunner;
 
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.client.Entity;
+import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.xml.bind.JAXBContext;
+import jakarta.xml.bind.JAXBElement;
 import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.Marshaller;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
+import javax.xml.namespace.QName;
+import javax.xml.transform.stream.StreamSource;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -114,12 +131,6 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
   private static final String DATA_ACCESS_API_DATASOURCE_METADATA = "data-access/api/datasource/metadata/";
   private static final String DATA_ACCESS_API_DATASOURCE_DSW = "data-access/api/datasource/dsw/";
 
-  private static WebAppDescriptor webAppDescriptor = new WebAppDescriptor.Builder(
-      new String[] {
-        "org.pentaho.platform.dataaccess.datasource.api.resources",
-        "org.pentaho.platform.dataaccess.datasource.wizard.service.impl"
-      } ).contextPath( "plugin" ).addFilter(
-      PentahoRequestContextFilter.class, "pentahoRequestContextFilter" ).build();
 
   private ApplicationContext applicationContext;
   private ITenant defaultTenant;
@@ -145,9 +156,39 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
       }
     };
   }
+  /**
+   * Sets the platform's request context for each request, like the platform's request-context filter (whose 10.1
+   * build is a javax.servlet filter and can't run in the Jakarta test container).
+   */
+  public static class RequestContextFilter implements Filter {
+    @Override
+    public void doFilter( ServletRequest request, ServletResponse response, FilterChain chain )
+      throws IOException, ServletException {
+      PentahoRequestContextHolder.setRequestContext(
+        new BasePentahoRequestContext( ( (HttpServletRequest) request ).getContextPath() ) );
+      try {
+        chain.doFilter( request, response );
+      } finally {
+        PentahoRequestContextHolder.removeRequestContext();
+      }
+    }
+  }
+
   @Override
-  protected AppDescriptor configure() {
-    return webAppDescriptor;
+  protected DeploymentContext configureDeployment() {
+    ResourceConfig config = new ResourceConfig()
+      .packages( "org.pentaho.platform.dataaccess.datasource.api.resources",
+        "org.pentaho.platform.dataaccess.datasource.wizard.service.impl" )
+      .register( MultiPartFeature.class );
+    return ServletDeploymentContext.forServlet( new ServletContainer( config ) )
+      .contextPath( "plugin" )
+      .addFilter( RequestContextFilter.class, "pentahoRequestContextFilter" )
+      .build();
+  }
+
+  @Override
+  protected void configureClient( ClientConfig config ) {
+    config.register( MultiPartFeature.class );
   }
 
   @Override
@@ -268,17 +309,24 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
                     .build(),
                     uploadAnalysis, MediaType.TEXT_XML_TYPE ) );
 
-    WebResource webResource = resource();
+    WebTarget webResource = target();
 
-    ClientResponse postAnalysis = webResource.path( "data-access/api/mondrian/postAnalysis" )
-        .type( MediaType.MULTIPART_FORM_DATA_TYPE )
-        .post( ClientResponse.class, part );
+    Response postAnalysis = webResource.path( "data-access/api/mondrian/postAnalysis" )
+        .request()
+        .post( Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), postAnalysis.getStatus() );
 
-    final RepositoryFileAclDto savedACL = webResource
+    final RepositoryFileAclDto savedACL = unmarshalACL( webResource
         .path( "data-access/api/datasource/analysis/" + catalogID + "/acl" )
-        .get( ClientResponse.class ).getEntity( RepositoryFileAclDto.class );
+        .request( MediaType.APPLICATION_XML ).get( String.class ) );
     assertNotNull( savedACL );
+
+    // the same upload with the access list as JSON text
+    publishWithJsonAcl( webResource, "data-access/api/mondrian/postAnalysis", true,
+        "data-access/api/datasource/analysis/" + catalogID + "/acl", Response.Status.OK.getStatusCode(),
+        "uploadAnalysis", "schema.xml", acl, "catalogName", catalogID, "datasourceName", catalogID,
+        "overwrite", String.valueOf( overwrite ), "xmlaEnabledFlag", String.valueOf( xmlaEnabledFlag ),
+        "parameters", parameters );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
     checkAnalysis( webResource, catalogID, true );
@@ -288,9 +336,9 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
 
     repositoryBase.login( singleTenantAdminUserName, defaultTenant,
         new String[] { repositoryBase.getTenantAdminRoleName(), AUTHENTICATED_ROLE_NAME } );
-    final ClientResponse changeACL = webResource
+    final Response changeACL = webResource
         .path( "data-access/api/datasource/analysis/" + catalogID + "/acl" )
-        .put( ClientResponse.class, generateACL( AUTHENTICATED_ROLE_NAME, RepositoryFileSid.Type.ROLE ) );
+        .request().put( Entity.entity( marshalACL( generateACL( AUTHENTICATED_ROLE_NAME, RepositoryFileSid.Type.ROLE ) ), MediaType.APPLICATION_XML_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), changeACL.getStatus() );
 
     repositoryBase.login( USERNAME_TIFFANY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
@@ -323,21 +371,21 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
                     uploadAnalysis, MediaType.TEXT_XML_TYPE )
         );
 
-    WebResource webResource = resource();
+    WebTarget webResource = target();
 
-    final ClientResponse noAnalysis = webResource
+    final Response noAnalysis = webResource
         .path( DATA_ACCESS_API_DATASOURCE_ANALYSIS + catalogID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.CONFLICT.getStatusCode(), noAnalysis.getStatus() );
 
-    ClientResponse postAnalysis = webResource.path( "data-access/api/mondrian/postAnalysis" )
-        .type( MediaType.MULTIPART_FORM_DATA_TYPE )
-        .post( ClientResponse.class, part );
+    Response postAnalysis = webResource.path( "data-access/api/mondrian/postAnalysis" )
+        .request()
+        .post( Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), postAnalysis.getStatus() );
 
-    final ClientResponse noACL = webResource
+    final Response noACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_ANALYSIS + catalogID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.NOT_FOUND.getStatusCode(), noACL.getStatus() );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
@@ -345,29 +393,29 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
 
     repositoryBase.login( singleTenantAdminUserName, defaultTenant,
         new String[] { repositoryBase.getTenantAdminRoleName(), AUTHENTICATED_ROLE_NAME } );
-    final ClientResponse changeACL = webResource
+    final Response changeACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_ANALYSIS + catalogID + "/acl" )
-        .put( ClientResponse.class, generateACL( USERNAME_SUZY, RepositoryFileSid.Type.USER ) );
+        .request().put( Entity.entity( marshalACL( generateACL( USERNAME_SUZY, RepositoryFileSid.Type.USER ) ), MediaType.APPLICATION_XML_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), changeACL.getStatus() );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
     checkAnalysis( webResource, catalogID, true );
 
-    final ClientResponse noAccessACL = webResource
+    final Response noAccessACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_ANALYSIS + catalogID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), noAccessACL.getStatus() );
 
-    final ClientResponse noAccessACLNoDS = webResource
+    final Response noAccessACLNoDS = webResource
         .path( DATA_ACCESS_API_DATASOURCE_ANALYSIS + catalogID + "_not_exist/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), noAccessACLNoDS.getStatus() );
   }
 
-  private void checkAnalysis( WebResource webResource, String catalogID, boolean hasAccess ) {
+  private void checkAnalysis( WebTarget webResource, String catalogID, boolean hasAccess ) {
     final JaxbList analysisDatasourceIds = webResource
           .path( DATA_ACCESS_API_DATASOURCE_ANALYSIS + "ids" )
-          .get( JaxbList.class );
+          .request( MediaType.APPLICATION_XML ).get( JaxbList.class );
 
     final List list = analysisDatasourceIds.getList();
     if ( hasAccess ) {
@@ -400,17 +448,22 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
                     metadataFile, MediaType.TEXT_XML_TYPE )
         );
 
-    WebResource webResource = resource();
+    WebTarget webResource = target();
 
-    ClientResponse postAnalysis = webResource.path( "data-access/api/metadata/import" )
-        .type( MediaType.MULTIPART_FORM_DATA_TYPE )
-        .put( ClientResponse.class, part );
+    Response postAnalysis = webResource.path( "data-access/api/metadata/import" )
+        .request()
+        .put( Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE ) );
     assertEquals( 3, postAnalysis.getStatus() );
 
-    final RepositoryFileAclDto savedACL = webResource
+    final RepositoryFileAclDto savedACL = unmarshalACL( webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl" )
-        .get( ClientResponse.class ).getEntity( RepositoryFileAclDto.class );
+        .request( MediaType.APPLICATION_XML ).get( String.class ) );
     assertNotNull( savedACL );
+
+    // the same upload with the access list as JSON text
+    publishWithJsonAcl( webResource, "data-access/api/metadata/import", false,
+        DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl", 3,
+        "metadataFile", "Sample_SQL_Query.xmi", acl, "domainId", domainID, "overwrite", String.valueOf( overwrite ) );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
     checkMetadata( webResource, domainID, true );
@@ -420,9 +473,9 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
 
     repositoryBase.login( singleTenantAdminUserName, defaultTenant,
         new String[] { repositoryBase.getTenantAdminRoleName(), AUTHENTICATED_ROLE_NAME } );
-    final ClientResponse changeACL = webResource
+    final Response changeACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl" )
-        .put( ClientResponse.class, generateACL( AUTHENTICATED_ROLE_NAME, RepositoryFileSid.Type.ROLE ) );
+        .request().put( Entity.entity( marshalACL( generateACL( AUTHENTICATED_ROLE_NAME, RepositoryFileSid.Type.ROLE ) ), MediaType.APPLICATION_XML_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), changeACL.getStatus() );
 
     repositoryBase.login( USERNAME_TIFFANY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
@@ -450,21 +503,21 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
                     metadataFile, MediaType.TEXT_XML_TYPE )
         );
 
-    WebResource webResource = resource();
+    WebTarget webResource = target();
 
-    final ClientResponse noMetadata = webResource
+    final Response noMetadata = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.CONFLICT.getStatusCode(), noMetadata.getStatus() );
 
-    ClientResponse postAnalysis = webResource.path( "data-access/api/metadata/import" )
-        .type( MediaType.MULTIPART_FORM_DATA_TYPE )
-        .put( ClientResponse.class, part );
+    Response postAnalysis = webResource.path( "data-access/api/metadata/import" )
+        .request()
+        .put( Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE ) );
     assertEquals( 3, postAnalysis.getStatus() );
 
-    final ClientResponse noACL = webResource
+    final Response noACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.NOT_FOUND.getStatusCode(), noACL.getStatus() );
 
     checkMetadata( webResource, domainID, true );
@@ -473,29 +526,29 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
 
     repositoryBase.login( singleTenantAdminUserName, defaultTenant,
         new String[] { repositoryBase.getTenantAdminRoleName(), AUTHENTICATED_ROLE_NAME } );
-    final ClientResponse changeACL = webResource
+    final Response changeACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl" )
-        .put( ClientResponse.class, generateACL( USERNAME_SUZY, RepositoryFileSid.Type.USER ) );
+        .request().put( Entity.entity( marshalACL( generateACL( USERNAME_SUZY, RepositoryFileSid.Type.USER ) ), MediaType.APPLICATION_XML_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), changeACL.getStatus() );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
     checkMetadata( webResource, domainID, true );
 
-    final ClientResponse noAccessACL = webResource
+    final Response noAccessACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), noAccessACL.getStatus() );
 
-    final ClientResponse noAccessACLNoDS = webResource
+    final Response noAccessACLNoDS = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + domainID + "_not_exist/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), noAccessACLNoDS.getStatus() );
   }
 
-  private void checkMetadata( WebResource webResource, String domainID, boolean hasAccess ) {
+  private void checkMetadata( WebTarget webResource, String domainID, boolean hasAccess ) {
     final JaxbList metadataDatasourceIds = webResource
         .path( DATA_ACCESS_API_DATASOURCE_METADATA + "ids" )
-        .get( JaxbList.class );
+        .request( MediaType.APPLICATION_XML ).get( JaxbList.class );
 
     final List list = metadataDatasourceIds.getList();
     if ( hasAccess ) {
@@ -528,17 +581,22 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
                     metadataFile, MediaType.TEXT_XML_TYPE )
         );
 
-    WebResource webResource = resource();
+    WebTarget webResource = target();
 
-    ClientResponse postAnalysis = webResource.path( DATA_ACCESS_API_DATASOURCE_DSW + "import" )
-        .type( MediaType.MULTIPART_FORM_DATA_TYPE )
-        .put( ClientResponse.class, part );
+    Response postAnalysis = webResource.path( DATA_ACCESS_API_DATASOURCE_DSW + "import" )
+        .request()
+        .put( Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), postAnalysis.getStatus() );
 
-    final RepositoryFileAclDto savedACL = webResource
+    final RepositoryFileAclDto savedACL = unmarshalACL( webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl" )
-        .get( ClientResponse.class ).getEntity( RepositoryFileAclDto.class );
+        .request( MediaType.APPLICATION_XML ).get( String.class ) );
     assertNotNull( savedACL );
+
+    // the same upload with the access list as JSON text
+    publishWithJsonAcl( webResource, DATA_ACCESS_API_DATASOURCE_DSW + "import", false,
+        DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl", Response.Status.OK.getStatusCode(),
+        "metadataFile", "test.xmi", acl, "domainId", domainID, "overwrite", String.valueOf( overwrite ) );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
     checkDSW( webResource, domainID, true );
@@ -548,9 +606,9 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
 
     repositoryBase.login( singleTenantAdminUserName, defaultTenant,
         new String[] { repositoryBase.getTenantAdminRoleName(), AUTHENTICATED_ROLE_NAME } );
-    final ClientResponse changeACL = webResource
+    final Response changeACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl" )
-        .put( ClientResponse.class, generateACL( AUTHENTICATED_ROLE_NAME, RepositoryFileSid.Type.ROLE ) );
+        .request().put( Entity.entity( marshalACL( generateACL( AUTHENTICATED_ROLE_NAME, RepositoryFileSid.Type.ROLE ) ), MediaType.APPLICATION_XML_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), changeACL.getStatus() );
 
     repositoryBase.login( USERNAME_TIFFANY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
@@ -578,21 +636,21 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
                     metadataFile, MediaType.TEXT_XML_TYPE )
         );
 
-    WebResource webResource = resource();
+    WebTarget webResource = target();
 
-    final ClientResponse noDSW = webResource
+    final Response noDSW = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.CONFLICT.getStatusCode(), noDSW.getStatus() );
 
-    ClientResponse postAnalysis = webResource.path( DATA_ACCESS_API_DATASOURCE_DSW + "import" )
-        .type( MediaType.MULTIPART_FORM_DATA_TYPE )
-        .put( ClientResponse.class, part );
+    Response postAnalysis = webResource.path( DATA_ACCESS_API_DATASOURCE_DSW + "import" )
+        .request()
+        .put( Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), postAnalysis.getStatus() );
 
-    final ClientResponse noACL = webResource
+    final Response noACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.NOT_FOUND.getStatusCode(), noACL.getStatus() );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
@@ -600,29 +658,29 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
 
     repositoryBase.login( singleTenantAdminUserName, defaultTenant,
         new String[] { repositoryBase.getTenantAdminRoleName(), AUTHENTICATED_ROLE_NAME } );
-    final ClientResponse setSuzyACL = webResource
+    final Response setSuzyACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl" )
-        .put( ClientResponse.class, generateACL( USERNAME_SUZY, RepositoryFileSid.Type.USER ) );
+        .request().put( Entity.entity( marshalACL( generateACL( USERNAME_SUZY, RepositoryFileSid.Type.USER ) ), MediaType.APPLICATION_XML_TYPE ) );
     assertEquals( Response.Status.OK.getStatusCode(), setSuzyACL.getStatus() );
 
     repositoryBase.login( USERNAME_SUZY, defaultTenant, new String[] { AUTHENTICATED_ROLE_NAME } );
     checkDSW( webResource, domainID, true );
 
-    final ClientResponse noAccessACL = webResource
+    final Response noAccessACL = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), noAccessACL.getStatus() );
 
-    final ClientResponse noAccessACLNoDS = webResource
+    final Response noAccessACLNoDS = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + domainID + "_not_exist/acl" )
-        .get( ClientResponse.class );
+        .request().get();
     assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), noAccessACLNoDS.getStatus() );
   }
 
-  private void checkDSW( WebResource webResource, String domainID, boolean hasAccess ) {
+  private void checkDSW( WebTarget webResource, String domainID, boolean hasAccess ) {
     final JaxbList dswIds = webResource
         .path( DATA_ACCESS_API_DATASOURCE_DSW + "ids" )
-        .get( JaxbList.class );
+        .request( MediaType.APPLICATION_XML ).get( JaxbList.class );
 
     final List list = dswIds.getList();
     if ( hasAccess ) {
@@ -652,13 +710,46 @@ public class DataSourcePublishIT extends JerseyTest implements ApplicationContex
     return aclDto;
   }
 
+  private void publishWithJsonAcl( WebTarget webResource, String importPath, boolean post, String aclPath,
+                                   int expectedStatus, String fileField, String fileName, RepositoryFileAclDto acl,
+                                   String... fields ) throws Exception {
+    FormDataMultiPart part = new FormDataMultiPart();
+    for ( int i = 0; i < fields.length; i += 2 ) {
+      part.field( fields[ i ], fields[ i + 1 ] );
+    }
+    part.field( "acl", jsonACL( acl ) );
+    final InputStream file = new FileInputStream( "target/test-classes/" + fileName );
+    part.bodyPart( new FormDataBodyPart(
+        FormDataContentDisposition.name( fileField ).fileName( fileName ).size( file.available() ).build(),
+        file, MediaType.TEXT_XML_TYPE ) );
+    Entity<FormDataMultiPart> entity = Entity.entity( part, MediaType.MULTIPART_FORM_DATA_TYPE );
+    Response response = post ? webResource.path( importPath ).request().post( entity )
+        : webResource.path( importPath ).request().put( entity );
+    assertEquals( expectedStatus, response.getStatus() );
+
+    final RepositoryFileAclDto savedACL = unmarshalACL( webResource.path( aclPath )
+        .request( MediaType.APPLICATION_XML ).get( String.class ) );
+    assertNotNull( savedACL );
+    assertEquals( acl.getAces().get( 0 ).getRecipient(), savedACL.getAces().get( 0 ).getRecipient() );
+  }
+
   private static String marshalACL( RepositoryFileAclDto acl ) throws JAXBException {
     JAXBContext context = JAXBContext.newInstance( RepositoryFileAclDto.class );
     Marshaller marshaller = context.createMarshaller();
     StringWriter sw = new StringWriter();
-    marshaller.marshal( acl, sw );
+    // the DTO's root-element annotation is javax (platform 10.1), which Jakarta XML Bind doesn't see: name the root
+    marshaller.marshal( new JAXBElement<>( new QName( "repositoryFileAclDto" ), RepositoryFileAclDto.class, acl ), sw );
 
     return sw.toString();
+  }
+
+  private static RepositoryFileAclDto unmarshalACL( String xml ) throws JAXBException {
+    return JAXBContext.newInstance( RepositoryFileAclDto.class ).createUnmarshaller()
+      .unmarshal( new StreamSource( new StringReader( xml ) ), RepositoryFileAclDto.class ).getValue();
+  }
+
+  private static String jsonACL( RepositoryFileAclDto acl ) throws Exception {
+    return new ObjectMapper().writeValueAsString( acl );
   }
 
   @Override

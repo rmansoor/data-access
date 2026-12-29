@@ -17,6 +17,8 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.glassfish.jersey.media.multipart.FormDataBodyPart;
+import com.crosswalkdata.dataaccess.multipart.AclFormField;
 import java.io.InputStream;
 
 import jakarta.ws.rs.Consumes;
@@ -81,8 +83,9 @@ public class AnalysisDatasourceService {
       @FormDataParam( DATASOURCE_NAME ) String datasourceName, // Optional
       @FormDataParam( OVERWRITE_IN_REPOS ) String overwrite,
       @FormDataParam( XMLA_ENABLED_FLAG ) String xmlaEnabledFlag, @FormDataParam( PARAMETERS ) String parameters,
-      @FormDataParam( DATASOURCE_ACL ) RepositoryFileAclDto acl )
+      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl )
     throws PentahoAccessControlException {
+    RepositoryFileAclDto aclDto = AclFormField.read( acl );
     Response response = null;
     int statusCode = PlatformImportException.PUBLISH_GENERAL_ERROR;
     try {
@@ -90,7 +93,7 @@ public class AnalysisDatasourceService {
       boolean overWriteInRepository = "True".equalsIgnoreCase( overwrite ) ? true : false;
       boolean xmlaEnabled = "True".equalsIgnoreCase( xmlaEnabledFlag ) ? true : false;
       service.putMondrianSchema( dataInputStream, schemaFileInfo, catalogName, origCatalogName, datasourceName,
-          overWriteInRepository, xmlaEnabled, parameters, acl );
+          overWriteInRepository, xmlaEnabled, parameters, aclDto );
       statusCode = SUCCESS;
     } catch ( PentahoAccessControlException pac ) {
       logger.error( pac.getMessage() );
@@ -135,7 +138,7 @@ public class AnalysisDatasourceService {
       @FormDataParam( DATASOURCE_NAME ) String datasourceName, // Optional
       @FormDataParam( OVERWRITE_IN_REPOS ) String overwrite,
       @FormDataParam( XMLA_ENABLED_FLAG ) String xmlaEnabledFlag, @FormDataParam( PARAMETERS ) String parameters,
-      @FormDataParam( DATASOURCE_ACL ) RepositoryFileAclDto acl )
+      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl )
     throws PentahoAccessControlException {
     // use existing Jersey post method - but translate into text/html for PUC Client
     ResponseBuilder responseBuilder;

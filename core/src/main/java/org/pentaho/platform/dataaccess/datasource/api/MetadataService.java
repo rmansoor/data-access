@@ -37,6 +37,7 @@ import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.util.XmiParser;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.api.engine.IApplicationContext;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
@@ -247,6 +248,7 @@ public class MetadataService extends DatasourceService {
     }
 
     metadataFile = validateFileSize( metadataFile, domainId );
+    metadataFile = checkedModel( metadataFile );
 
     // domain ID comes with ".xmi" suffix when creating or editing domain
     // (see ModelerService.serializeModels( Domain, String, boolean ) ),
@@ -301,6 +303,28 @@ public class MetadataService extends DatasourceService {
 
   }
 
+  /**
+   * The model of an imported metadata file may not read the server's own databases (the rule datasets follow).
+   * Returns a stream with the same bytes, for the import to read again.
+   *
+   * @throws PlatformImportException with the reason when the model is refused or cannot be read
+   */
+  InputStream checkedModel( InputStream metadataFile ) throws IOException, PlatformImportException {
+    byte[] bytes = IOUtils.toByteArray( metadataFile );
+    String reason;
+    try {
+      reason = ModelSourceGuard.domainReason( new XmiParser().parseXmi( new ByteArrayInputStream( bytes ) ) );
+    } catch ( Exception e ) {
+      // a model that cannot be read cannot be checked
+      throw new PlatformImportException( String.valueOf( e.getMessage() ), PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
+    if ( reason != null ) {
+      throw new PlatformImportException( reason, PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
+    return new ByteArrayInputStream( bytes );
+  }
+
+  // visible for testing
   InputStream validateFileSize( InputStream metadataFile, String domainId )
     throws IOException, PlatformImportException {
     // maxFileLimit is 10 Mb by default
