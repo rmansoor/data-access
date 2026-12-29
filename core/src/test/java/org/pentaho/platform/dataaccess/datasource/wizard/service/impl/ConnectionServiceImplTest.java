@@ -333,7 +333,7 @@ public class ConnectionServiceImplTest {
   @Test
   public void testUpdateConnection() throws Exception {
     doNothing().when( connectionServiceImpl ).ensureDataAccessPermission();
-    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( nullable( String.class ), nullable( String.class ) );
+    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( nullable( IDatabaseConnection.class ) );
 
     assertTrue( connectionServiceImpl.updateConnection( mockDBConnection ) );
 
@@ -353,7 +353,7 @@ public class ConnectionServiceImplTest {
 
   private void testUpdateConnectionError( Exception ex ) throws Exception {
     doNothing().when( connectionServiceImpl ).ensureDataAccessPermission();
-    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( nullable( String.class ), nullable( String.class ) );
+    doReturn( "" ).when( connectionServiceImpl ).getConnectionPassword( nullable( IDatabaseConnection.class ) );
     doThrow( ex ).when( connectionServiceImpl.datasourceMgmtSvc ).updateDatasourceByName( CONN_NAME,  mockDBConnection );
     try {
       connectionServiceImpl.updateConnection( mockDBConnection );
@@ -391,7 +391,7 @@ public class ConnectionServiceImplTest {
 
   private void testTestConnection( DatabaseAccessType accessType, IDatabaseConnection connection, String database, boolean isPool ) throws Exception {
     doNothing().when( connectionServiceImpl ).ensureDataAccessPermission();
-    doReturn( "connectionPassword" ).when( connectionServiceImpl ).getConnectionPassword( nullable( String.class ), nullable( String.class ) );
+    doReturn( "connectionPassword" ).when( connectionServiceImpl ).getConnectionPassword( nullable( IDatabaseConnection.class ) );
 
     IDatabaseDialect dialect = mock( IDatabaseDialect.class );
     doReturn( "NativeDriver" ).when( dialect ).getNativeDriver();

@@ -41,6 +41,7 @@ import org.pentaho.platform.api.repository.datasource.NonExistingDatasourceExcep
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.IConnectionService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.ConnectionServiceHelper;
+import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.UtilHtmlSanitizer;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.engine.core.system.PentahoBase;
@@ -214,6 +215,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
       logger.error( message );
       throw new ConnectionServiceException( HttpServletResponse.SC_CONFLICT, message, duplicateDatasourceException );
     } catch ( Exception e ) {
+      refusedSecret( e );
       String message = Messages.getErrorString(
         "ConnectionServiceImpl.ERROR_0004_UNABLE_TO_ADD_CONNECTION", //$NON-NLS-1$
         connection.getName(),
@@ -228,11 +230,36 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
     return ConnectionServiceHelper.getConnectionPassword( name, password );
   }
 
+  /** The password the connection is saved or tried with: the saved one only for the same place and user. */
+  protected String getConnectionPassword( IDatabaseConnection connection ) throws ConnectionServiceException {
+    return ConnectionServiceHelper.getConnectionPassword( connection );
+  }
+
+  /**
+   * A failure that is the sender's to fix, not a server error: a secret the repository will not keep (the exception or
+   * one of its causes is a {@link ConnectorSecrets.Refused}), or a saved password that may not be used for this
+   * connection (a {@link ConnectionServiceException} of status 422). Throws it as a 422 with its own message, which names
+   * no value; returns normally when the failure is neither.
+   */
+  static void refusedSecret( Throwable failure ) throws ConnectionServiceException {
+    Throwable cause = failure;
+    for ( int depth = 0; cause != null && depth < 20; depth++, cause = cause.getCause() ) {
+      if ( cause instanceof ConnectorSecrets.Refused ) {
+        // logged without the cause, which might carry the value
+        logger.error( cause.getMessage() );
+        throw new ConnectionServiceException( 422, cause.getMessage() );
+      }
+      if ( cause instanceof ConnectionServiceException
+        && ( (ConnectionServiceException) cause ).getStatusCode() == 422 ) {
+        throw (ConnectionServiceException) cause;
+      }
+    }
+  }
+
   public boolean updateConnection( IDatabaseConnection connection ) throws ConnectionServiceException {
     ensureDataAccessPermission();
     try {
-      connection.setPassword( getConnectionPassword( connection.getName(), connection
-        .getPassword() ) );
+      connection.setPassword( getConnectionPassword( connection ) );
       datasourceMgmtSvc.updateDatasourceByName( connection.getName(), connection );
       clearDatasource( connection.getName() );
       return true;
@@ -244,6 +271,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
       );
       throw new ConnectionServiceException( HttpServletResponse.SC_NOT_FOUND, message, nonExistingDatasourceException );
     } catch ( Exception e ) {
+      refusedSecret( e );
       String message = Messages.getErrorString(
         "ConnectionServiceImpl.ERROR_0005_UNABLE_TO_UPDATE_CONNECTION", //$NON-NLS-1$
         connection.getName(),
@@ -324,7 +352,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
           } else {
             pentahoConnection = PentahoConnectionFactory.getConnection( IPentahoConnection.SQL_DATASOURCE, driverClass,
             dialect.getURLWithExtraOptions( connection ), connection.getUsername(),
-            getConnectionPassword( connection.getName(), connection.getPassword() ), null, this );
+            getConnectionPassword( connection ), null, this );
           }
         }
       } catch ( DatabaseDialectException e ) {

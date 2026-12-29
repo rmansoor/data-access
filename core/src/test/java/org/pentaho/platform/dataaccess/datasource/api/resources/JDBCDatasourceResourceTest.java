@@ -248,7 +248,8 @@ public class JDBCDatasourceResourceTest {
 
     Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
 
-    assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), response.getStatus() );
+    assertEquals( Response.Status.FORBIDDEN.getStatusCode(), response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
     verify( service, never() ).addConnection( any() );
     verify( service, never() ).updateConnection( any() );
   }
