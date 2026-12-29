@@ -121,7 +121,7 @@ public class SavedPasswordsTest {
   }
 
   @Test
-  public void maskedAnswersHaveNoPasswordAtAll() {
+  public void maskedAnswersHaveNoPasswordAtAll() throws Exception {
     ConnectionService service = new ConnectionService( impl, null, mock( UtilHtmlSanitizer.class ) );
     assertNull( service.getConnectionByName( "Sales" ).getPassword() );
   }
