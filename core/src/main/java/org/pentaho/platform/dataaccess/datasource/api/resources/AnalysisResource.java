@@ -18,6 +18,7 @@
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
 import org.glassfish.jersey.media.multipart.FormDataBodyPart;
+import com.crosswalkdata.dataaccess.datasource.api.resources.JsonRefusal;
 import com.crosswalkdata.dataaccess.multipart.AclFormField;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
 import org.glassfish.jersey.media.multipart.FormDataParam;
@@ -27,8 +28,10 @@ import org.codehaus.enunciate.jaxrs.ResponseCode;
 import org.codehaus.enunciate.jaxrs.StatusCodes;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.RepositoryException;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.dataaccess.datasource.api.AnalysisService;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
 import org.slf4j.Logger;
@@ -69,6 +72,8 @@ public class AnalysisResource {
   protected static final String PARAMETERS = "parameters";
   private static final String DATASOURCE_ACL = "acl";
   private static final int SUCCESS = 3;
+  /** The platform's error code of "Catalog ... not found" (MondrianCatalogHelper.ERROR_0015). */
+  private static final String CATALOG_NOT_FOUND = "MondrianCatalogHelper.ERROR_0015";
   protected static final Logger logger = LoggerFactory.getLogger( AnalysisResource.class );
 
   protected AnalysisService service;
@@ -142,6 +147,9 @@ public class AnalysisResource {
       return createAttachment( fileData, catalog );
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      // the message says which permission is missing
+      return JsonRefusal.forbidden( e.getMessage() );
     } catch ( RepositoryException e ) {
       throw new WebApplicationException( Response.Status.BAD_REQUEST );
     }
@@ -176,7 +184,24 @@ public class AnalysisResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( MondrianCatalogServiceException e ) {
+      return removalRefused( e );
     }
+  }
+
+  /**
+   * What a refused or failed removal answers, in JSON: 403 when the user may not delete the model, 404 when there is
+   * none the user can see, 500 for any other failure. The platform's "not found" has no reason of its own, so it is
+   * known by its error code, which does not depend on the language.
+   */
+  private Response removalRefused( MondrianCatalogServiceException e ) {
+    if ( e.getReason() == MondrianCatalogServiceException.Reason.ACCESS_DENIED ) {
+      return JsonRefusal.forbidden( e.getMessage() );
+    }
+    if ( e.getMessage() != null && e.getMessage().startsWith( CATALOG_NOT_FOUND ) ) {
+      return JsonRefusal.notFound( e.getMessage() );
+    }
+    return JsonRefusal.failed( e.getMessage() );
   }
 
   /**
@@ -352,7 +377,16 @@ public class AnalysisResource {
       int statusCode = PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL;
       logger.error( "Error putMondrianSchema " + pac.getMessage() + " status = " + statusCode );
       throw new ResourceUtil.AccessControlException( pac.getMessage() );
+    } catch ( MondrianCatalogServiceException mce ) {
+      if ( mce.getReason() != MondrianCatalogServiceException.Reason.ACCESS_DENIED ) {
+        logger.error( "Error putMondrianSchema " + mce.getMessage() );
+        throw new ResourceUtil.UnspecifiedErrorException( mce.getMessage() );
+      }
+      return forbiddenText( mce.getMessage() );
     } catch ( PlatformImportException pe ) {
+      if ( pe.getErrorStatus() == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+        return forbiddenText( pe.getMessage() );
+      }
 
 
       if ( pe.getErrorStatus() == PlatformImportException.PUBLISH_PROHIBITED_SYMBOLS_ERROR ) {
@@ -401,6 +435,10 @@ public class AnalysisResource {
     } catch ( PentahoAccessControlException pac ) {
       logger.error( pac.getMessage() );
       statusCode = PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL;
+    } catch ( MondrianCatalogServiceException mce ) {
+      logger.error( "Error putMondrianSchema " + mce.getMessage() );
+      statusCode = mce.getReason() == MondrianCatalogServiceException.Reason.ACCESS_DENIED
+        ? PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL : PlatformImportException.PUBLISH_GENERAL_ERROR;
     } catch ( PlatformImportException pe ) {
       statusCode = pe.getErrorStatus();
       logger.error( "Error putMondrianSchema " + pe.getMessage() + " status = " + statusCode );
@@ -412,6 +450,11 @@ public class AnalysisResource {
     response = buildOkResponse( String.valueOf( statusCode ) );
     logger.debug( "putMondrianSchema Response " + response );
     return response;
+  }
+
+  /** 403 with the message as plain text. */
+  private static Response forbiddenText( String message ) {
+    return Response.status( Response.Status.FORBIDDEN ).entity( message ).type( MediaType.TEXT_PLAIN ).build();
   }
 
   protected JaxbList<String> createNewJaxbList( List<String> DSWDatasources ) {
@@ -522,6 +565,8 @@ public class AnalysisResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
+    } catch ( MondrianCatalogServiceException e ) {
+      return removalRefused( e );
     }
   }
 

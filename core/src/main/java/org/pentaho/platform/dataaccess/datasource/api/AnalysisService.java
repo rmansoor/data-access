@@ -30,6 +30,7 @@ import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
@@ -251,20 +252,41 @@ public class AnalysisService extends DatasourceService {
     IPlatformImportBundle bundle =
         createPlatformBundle(
           parameters, dataInputStream, catalogName, overWriteInRepository, fileName, xmlaEnabledFlag, acl );
-    if ( isChangeCatalogName( origCatalogName, bundle ) ) {
-      IMondrianCatalogService catalogService =
-          PentahoSystem.get( IMondrianCatalogService.class, PentahoSessionHolder.getSession() );
-      catalogService.removeCatalog( origCatalogName, PentahoSessionHolder.getSession() );
+    IMondrianCatalogService catalogService =
+        PentahoSystem.get( IMondrianCatalogService.class, PentahoSessionHolder.getSession() );
+    boolean rename = isChangeCatalogName( origCatalogName, bundle );
+    if ( rename ) {
+      // before anything is stored: a user who may not change and delete the earlier catalog gets a refusal here. The
+      // settings made for it (its permissions) go to the new name, unless the caller sent permissions of their own
+      RepositoryFileAcl earlier = earlierSettings( origCatalogName, bundle.getName() );
+      if ( acl == null && earlier != null && bundle instanceof RepositoryFileImportBundle ) {
+        ( (RepositoryFileImportBundle) bundle ).setAcl( earlier );
+        ( (RepositoryFileImportBundle) bundle ).setApplyAclSettings( true );
+      }
     }
     if ( isOverwriteAnnotations( parameters, overWriteInRepository ) ) {
-      IMondrianCatalogService catalogService =
-          PentahoSystem.get( IMondrianCatalogService.class, PentahoSessionHolder.getSession() );
       MondrianCatalog catalog = catalogService.getCatalog( bundle.getName(), PentahoSessionHolder.getSession() );
       if ( catalog != null ) {
-        catalogService.removeCatalog( bundle.getName(), PentahoSessionHolder.getSession() );
+        // the catalog stays, with its settings: the schema is replaced in place, and what belongs to the earlier
+        // schema only (annotations, Mondrian's cached copy) is dropped
+        CatalogReplacement.prepare( bundle.getName() );
       }
     }
     importer.importFile( bundle );
+    if ( rename ) {
+      // MONDRIAN-1731: the old catalog goes only after the new one is stored, with the caller's own rights
+      catalogService.removeCatalog( origCatalogName, PentahoSessionHolder.getSession() );
+    }
+  }
+
+  private RepositoryFileAcl earlierSettings( String earlier, String name ) throws PlatformImportException {
+    try {
+      return CatalogReplacement.settingsForNewName( earlier, name );
+    } catch ( RuntimeException e ) {
+      throw e; // a refusal (MondrianCatalogServiceException) travels as it is
+    } catch ( Exception e ) {
+      throw new PlatformImportException( String.valueOf( e.getMessage() ), PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
   }
 
 

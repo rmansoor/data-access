@@ -24,6 +24,10 @@ import org.hamcrest.BaseMatcher;
 import org.hamcrest.Description;
 import org.junit.After;
 import org.junit.AfterClass;
+import org.mockito.ArgumentCaptor;
+import org.mockito.MockedStatic;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -135,13 +139,95 @@ public class AnalysisServiceTest {
   }
 
   @Test
-  public void testImportingSchemaRemovesExistingAnnotationsByDefault() throws Exception {
+  public void testImportingSchemaReplacesTheCatalogInPlaceByDefault() throws Exception {
     MondrianCatalog otherCatalog = new MondrianCatalog( "other", "", "", null );
     MondrianCatalog salesCatalog = new MondrianCatalog( "sales", "", "", null );
     when( catalogService.getCatalog( eq( "sales" ), nullable( IPentahoSession.class ) ) ).thenReturn( salesCatalog );
     putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true" );
     verify( importer ).importFile( argThat( matchBundle( true, acl ) ) );
-    verify( catalogService ).removeCatalog( eq( "sales" ), nullable( IPentahoSession.class ) );
+    // the catalog keeps its settings: it is replaced where it is, not removed and added again
+    verify( catalogService, never() ).removeCatalog( eq( "sales" ), nullable( IPentahoSession.class ) );
+  }
+
+  @Test
+  public void testTheCatalogIsPreparedBeforeItsSchemaIsReplaced() throws Exception {
+    MondrianCatalog salesCatalog = new MondrianCatalog( "sales", "", "", null );
+    when( catalogService.getCatalog( eq( "sales" ), nullable( IPentahoSession.class ) ) ).thenReturn( salesCatalog );
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true" );
+      replacement.verify( () -> CatalogReplacement.prepare( "sales" ) );
+      putMondrianSchemaWithSchemaFileName( "stubFileName", "overwrite=true;retainInlineAnnotations=true" );
+      replacement.verify( () -> CatalogReplacement.prepare( "sales" ) ); // still only once
+    }
+  }
+
+  private void putWithEarlierName( RepositoryFileAclDto sent ) throws Exception {
+    policyAccess();
+    FormDataContentDisposition info = mock( FormDataContentDisposition.class );
+    when( info.getFileName() ).thenReturn( "stubFileName" );
+    analysisService.putMondrianSchema( getSchemaAsStream(), info, "sample", "earlier", "sample", true, false,
+      "overwrite=false", sent );
+  }
+
+  private static RepositoryFileAcl earlierSettings() {
+    return new RepositoryFileAcl.Builder( "earlierOwner", RepositoryFileSid.Type.USER ).build();
+  }
+
+  @Test
+  public void testARenameTakesTheEarlierSettingsWhenNoneAreSent() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "earlier", "sales" ) ).thenReturn( earlierSettings() );
+      putWithEarlierName( null );
+    }
+    ArgumentCaptor<IPlatformImportBundle> bundle = ArgumentCaptor.forClass( IPlatformImportBundle.class );
+    verify( importer ).importFile( bundle.capture() );
+    RepositoryFileImportBundle imported = (RepositoryFileImportBundle) bundle.getValue();
+    assertEquals( "earlierOwner", imported.getAcl().getOwner().getName() );
+    assertTrue( imported.isApplyAclSettings() );
+  }
+
+  @Test
+  public void testASentAclWinsOverTheEarlierSettings() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "earlier", "sales" ) ).thenReturn( earlierSettings() );
+      putWithEarlierName( acl );
+    }
+    verify( importer ).importFile( argThat( matchBundle( false, acl ) ) );
+  }
+
+  @Test
+  public void testARenameWithoutTheRightsStoresNothingAndKeepsTheEarlierCatalog() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      replacement.when( () -> CatalogReplacement.settingsForNewName( "earlier", "sales" ) ).thenThrow(
+        new MondrianCatalogServiceException( "no", MondrianCatalogServiceException.Reason.ACCESS_DENIED ) );
+      try {
+        putWithEarlierName( null );
+        fail();
+      } catch ( MondrianCatalogServiceException e ) {
+        assertEquals( MondrianCatalogServiceException.Reason.ACCESS_DENIED, e.getReason() );
+      }
+    }
+    verify( importer, never() ).importFile( any() );
+    verify( catalogService, never() ).removeCatalog( nullable( String.class ), nullable( IPentahoSession.class ) );
+  }
+
+  @Test
+  public void testTheEarlierCatalogGoesOnlyAfterAGoodImport() throws Exception {
+    try ( MockedStatic<CatalogReplacement> replacement = mockStatic( CatalogReplacement.class ) ) {
+      putWithEarlierName( null );
+      verify( catalogService ).removeCatalog( eq( "earlier" ), nullable( IPentahoSession.class ) );
+
+      Mockito.reset( catalogService );
+      doThrow( new PlatformImportException( "bad", PlatformImportException.PUBLISH_GENERAL_ERROR ) ).when( importer )
+        .importFile( any() );
+      try {
+        putWithEarlierName( null );
+        fail();
+      } catch ( PlatformImportException e ) {
+        // expected
+      }
+      verify( catalogService, never() ).removeCatalog( eq( "earlier" ), nullable( IPentahoSession.class ) );
+    }
   }
 
   @Test
