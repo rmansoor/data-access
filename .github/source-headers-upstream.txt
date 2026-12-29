@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+# Files under paths no upstream branch has that are upstream content all the same (files moved to new paths).
+# They keep their upstream header; the source-headers check exempts them from both of its rules. One path per
+# line (a folder ends with "/"), then "#" and its upstream source.

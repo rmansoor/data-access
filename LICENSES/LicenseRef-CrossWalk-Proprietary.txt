@@ -1,0 +1,13 @@
+CrossWalk Data proprietary licence (LicenseRef-CrossWalk-Proprietary)
+
+Copyright (c) 2026 CrossWalk Data. All rights reserved.
+
+This licence applies to every file that carries the header
+  SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+
+The source of such a file is visible, but it is not open source. The file and its documentation are proprietary to
+CrossWalk Data. No licence or other right to use, copy, modify, merge, publish, distribute, sublicense or sell it, in
+whole or in part, is granted except under a written agreement with CrossWalk Data.
+
+Files that don't carry that header are not covered by this licence: they keep their own licence, as their headers and
+the repository's own licence files say.
