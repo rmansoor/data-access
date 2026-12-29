@@ -20,8 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      SCAN_COMMIT: 39a58dc34b901645542418602f8a0a1507a2056b
-      SCAN_SHA256: 042ab0e28cee0c68fa3f3db1444a128f7096fda2b8609011acf72080e8efc810
+      SCAN_COMMIT: 233827b233459a47566bd40dc9c50622052d9890
+      SCAN_SHA256: 09097ce2b66908dd9d84fdc8a2e11805784450e09fe8320f6e247f6204098eba
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,7 +37,12 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/scan.py" \
             "https://raw.githubusercontent.com/rmansoor/pentaho-platform/$SCAN_COMMIT/.github/provenance/scan.py"
           echo "$SCAN_SHA256  $RUNNER_TEMP/scan.py" | sha256sum -c -
+      # --notice-base: no change may remove a third party's licence notice (compared with the pull request's base, or
+      # with the branch before a push; a new branch has nothing to compare with)
       - name: Check the headers of files Helix added
-        run: >
-          python3 "$RUNNER_TEMP/scan.py" --added-headers --branch HEAD --upstream-refs 'refs/remotes/upstream/*'
-          --header-exceptions .github/source-headers-exceptions.txt --upstream-files .github/source-headers-upstream.txt
+        env:
+          NOTICE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -- --added-headers --branch HEAD --upstream-refs 'refs/remotes/upstream/*' --header-exceptions .github/source-headers-exceptions.txt --upstream-files .github/source-headers-upstream.txt
+          case "$NOTICE_BASE" in ''|0000000000000000000000000000000000000000) ;; *) set -- "$@" --notice-base "$NOTICE_BASE" ;; esac
+          python3 "$RUNNER_TEMP/scan.py" "$@"
