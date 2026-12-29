@@ -17,6 +17,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.api;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -28,6 +29,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -56,11 +59,16 @@ import jakarta.ws.rs.core.Response;
 
 import org.apache.tools.ant.filters.StringInputStream;
 import org.junit.After;
+import org.pentaho.metadata.model.Domain;
+import org.pentaho.metadata.model.SqlDataSource;
+import org.pentaho.metadata.model.SqlPhysicalModel;
+import org.pentaho.metadata.util.XmiParser;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.mockito.ArgumentMatcher;
-import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.LogicalModel;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
@@ -144,7 +152,8 @@ public class MetadataServiceTest {
       mock( IAclAwarePentahoMetadataDomainRepositoryImporter.class );
     metadataService.mondrianCatalogService = mock( IMondrianCatalogService.class );
     metadataService.pluginResourceLoader = mock( IPluginResourceLoader.class );
-
+    // the other tests import stand-in files: the check of the model has its own tests
+    doAnswer( call -> call.getArgument( 0 ) ).when( metadataService ).checkedModel( any( InputStream.class ) );
   }
 
   @After
@@ -708,5 +717,40 @@ public class MetadataServiceTest {
     assertNull( is );
 
   }
-}
 
+  private static byte[] xmiOn( SqlDataSource.DataSourceType type, String name ) throws Exception {
+    SqlDataSource ds = new SqlDataSource();
+    ds.setType( type );
+    ds.setDatabaseName( name );
+    SqlPhysicalModel model = new SqlPhysicalModel();
+    model.setDatasource( ds );
+    Domain domain = new Domain();
+    domain.addPhysicalModel( model );
+    return new XmiParser().generateXmi( domain, "UTF-8" ).getBytes( "UTF-8" );
+  }
+
+  @Test
+  public void testCheckedModelRefusesAnInternalConnectionAndPassesAnOrdinaryOne() throws Exception {
+    doCallRealMethod().when( metadataService ).checkedModel( any( InputStream.class ) );
+    TestConnections.modelsNameOrdinaryConnections();
+    try {
+      try {
+        metadataService.checkedModel( new ByteArrayInputStream( xmiOn( SqlDataSource.DataSourceType.JNDI, "Hibernate" ) ) );
+        fail();
+      } catch ( PlatformImportException e ) {
+        assertEquals( PlatformImportException.PUBLISH_GENERAL_ERROR, e.getErrorStatus() );
+      }
+      byte[] ordinary = xmiOn( SqlDataSource.DataSourceType.JNDI, "SampleData" );
+      assertArrayEquals( ordinary,
+        org.apache.commons.io.IOUtils.toByteArray( metadataService.checkedModel( new ByteArrayInputStream( ordinary ) ) ) );
+    } finally {
+      ModelSourceGuard.use( null );
+    }
+  }
+
+  @Test( expected = PlatformImportException.class )
+  public void testCheckedModelRefusesAFileThatIsNoModel() throws Exception {
+    doCallRealMethod().when( metadataService ).checkedModel( any( InputStream.class ) );
+    metadataService.checkedModel( new ByteArrayInputStream( "not xml".getBytes( "UTF-8" ) ) );
+  }
+}

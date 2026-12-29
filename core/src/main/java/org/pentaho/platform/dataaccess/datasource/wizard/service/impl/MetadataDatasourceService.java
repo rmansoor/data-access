@@ -19,6 +19,7 @@ package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
 import static jakarta.ws.rs.core.MediaType.TEXT_PLAIN;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -41,7 +42,10 @@ import jakarta.ws.rs.core.Response.ResponseBuilder;
 
 import org.codehaus.enunciate.Facet;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
+import org.apache.commons.io.IOUtils;
+import org.pentaho.metadata.util.XmiParser;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.dataaccess.datasource.api.DatasourceService;
 import org.pentaho.platform.dataaccess.datasource.api.resources.MetadataResource;
@@ -130,7 +134,12 @@ public class MetadataDatasourceService {
       DatasourceService.validateAccess();
       PentahoMetadataDomainRepository metadataImporter =
           new PentahoMetadataDomainRepository( PentahoSystem.get( IUnifiedRepository.class ) );
-      metadataImporter.storeDomain( metadataFile, domainId, true );
+      byte[] xmi = IOUtils.toByteArray( metadataFile );
+      String refused = modelRefusal( xmi );
+      if ( refused != null ) {
+        return Response.serverError().entity( refused ).build();
+      }
+      metadataImporter.storeDomain( new ByteArrayInputStream( xmi ), domainId, true );
       return Response.ok( "SUCCESS" ).type( MediaType.TEXT_PLAIN ).build();
     } catch ( PentahoAccessControlException e ) {
       return Response.serverError().entity( e.toString() ).build();
@@ -177,8 +186,15 @@ public class MetadataDatasourceService {
     try {
       String TMP_FILE_PATH = File.separatorChar + "system" + File.separatorChar + "tmp" + File.separatorChar;
       String sysTmpDir = PentahoSystem.getApplicationContext().getSolutionPath( TMP_FILE_PATH );
-      FileInputStream metadataInputStream = new FileInputStream( sysTmpDir + File.separatorChar + metadataFile );
-      metadataImporter.storeDomain( metadataInputStream, domainId, true );
+      byte[] xmi;
+      try ( FileInputStream metadataInputStream = new FileInputStream( sysTmpDir + File.separatorChar + metadataFile ) ) {
+        xmi = IOUtils.toByteArray( metadataInputStream );
+      }
+      String refused = modelRefusal( xmi );
+      if ( refused != null ) {
+        return Response.serverError().entity( refused ).build();
+      }
+      metadataImporter.storeDomain( new ByteArrayInputStream( xmi ), domainId, true );
       metadataDomainRepository.getDomain( domainId );
 
       StringTokenizer bundleEntriesParam = new StringTokenizer( localizeBundleEntries, ";" );
@@ -302,5 +318,17 @@ public class MetadataDatasourceService {
       @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
     return new MetadataResource().importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo, overwrite,
         localeFiles, localeFilesInfo, acl );
+  }
+
+  /**
+   * The reason a model may not be stored: it reads the server's own databases (the rule datasets follow), or it can't
+   * be read and so can't be checked. Null when it may be stored.
+   */
+  static String modelRefusal( byte[] xmi ) {
+    try {
+      return ModelSourceGuard.domainReason( new XmiParser().parseXmi( new ByteArrayInputStream( xmi ) ) );
+    } catch ( Exception e ) {
+      return String.valueOf( e.getMessage() );
+    }
   }
 }

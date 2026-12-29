@@ -277,8 +277,8 @@ public class MetadataResource {
       @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
     RepositoryFileAclDto aclDto = AclFormField.read( acl );
     try {
-      service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overwrite, localeFiles,
-          localeFilesInfo, aclDto );
+      service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, Boolean.TRUE.equals( overwrite ),
+          localeFiles, localeFilesInfo, aclDto );
       return Response.status( CREATED ).build();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );

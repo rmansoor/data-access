@@ -29,6 +29,7 @@ import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFileAcl;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
@@ -62,7 +63,7 @@ public class AnalysisService extends DatasourceService {
 
   public static final String METADATA_EXT = ".xmi";
   private static final String OVERWRITE_IN_REPOS = "overwrite";
-  private static final String DATASOURCE_NAME = "datasourceName";
+  private static final String DATASOURCE = "DataSource";
   private static final String ENABLE_XMLA = "EnableXmla";
   private static final String PARAMETERS = "parameters";
   private static final String DOMAIN_ID = "domain-id";
@@ -136,6 +137,10 @@ public class AnalysisService extends DatasourceService {
     PlatformImportException, Exception {
 
     accessValidation();
+    if ( dataInputStream == null || schemaFileInfo == null ) {
+      throw new PlatformImportException( Messages.getString( "AnalysisService.ERROR_003_NO_FILE" ),
+          PlatformImportException.PUBLISH_GENERAL_ERROR );
+    }
     String fileName = schemaFileInfo.getFileName();
     // sanity check to prevent common mistake - import of .xmi files.
     // See BISERVER-12815
@@ -161,6 +166,12 @@ public class AnalysisService extends DatasourceService {
       }
     }
     try {
+      parameters = connectionParameters( datasourceName, parameters, xmlaEnabledFlag );
+      // the connection text the importer will store: nothing is removed or imported before it has been checked
+      String refused = ModelSourceGuard.mondrianReason( parameters );
+      if ( refused != null ) {
+        throw new PlatformImportException( refused, PlatformImportException.PUBLISH_GENERAL_ERROR );
+      }
       processMondrianImport(
         dataInputStream, catalogName, origCatalogName, overwrite, xmlaEnabledFlag, parameters, fileName, acl );
       if ( annotations != null ) {
@@ -314,13 +325,11 @@ public class AnalysisService extends DatasourceService {
       logger.error( e );
     }
 
-    String datasource = getValue( parameters, "Datasource" );
     String domainId =
         this.determineDomainCatalogName( parameters, catalogName, fileName, new ByteArrayInputStream( bytes ) );
     String sep = ";";
     if ( StringUtils.isEmpty( parameters ) ) {
       parameters = "Provider=mondrian";
-      parameters += sep + DATASOURCE_NAME + "=" + datasource;
       parameters += sep + ENABLE_XMLA + "=" + xmlaEnabled;
     }
 
@@ -345,8 +354,38 @@ public class AnalysisService extends DatasourceService {
    * @return
    */
   private String getValue( String parameters, String key ) {
+    if ( StringUtils.isBlank( parameters ) ) {
+      return null;
+    }
     mondrian.olap.Util.PropertyList propertyList = mondrian.olap.Util.parseConnectString( parameters );
     return propertyList.get( key );
+  }
+
+  /**
+   * The connect string the schema is stored with. A DataSource entry of the parameters wins. Otherwise the connection
+   * is the name sent as datasourceName, put in as one quoted value so that nothing in it can add a setting. With
+   * neither, parameters that are blank are refused and others go on as they are.
+   *
+   * @throws PlatformImportException when there is no connection at all
+   */
+  String connectionParameters( String datasourceName, String parameters, boolean xmlaEnabledFlag )
+    throws PlatformImportException {
+    if ( StringUtils.isNotEmpty( getValue( parameters, DATASOURCE ) ) ) {
+      return parameters;
+    }
+    String name = StringUtils.trimToNull( datasourceName );
+    if ( name == null ) {
+      if ( StringUtils.isBlank( parameters ) ) {
+        throw new PlatformImportException( Messages.getString( "AnalysisService.ERROR_004_NO_CONNECTION" ),
+            PlatformImportException.PUBLISH_GENERAL_ERROR );
+      }
+      return parameters;
+    }
+    String connection = DATASOURCE + "=\"" + name.replace( "\"", "\"\"" ) + "\"";
+    if ( StringUtils.isBlank( parameters ) ) {
+      return "Provider=mondrian;" + connection + ";" + ENABLE_XMLA + "=" + xmlaEnabledFlag;
+    }
+    return parameters.replaceAll( "[;\\s]+$", "" ) + ";" + connection;
   }
 
   // for unit test
