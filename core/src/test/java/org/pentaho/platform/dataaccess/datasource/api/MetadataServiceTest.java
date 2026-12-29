@@ -251,7 +251,7 @@ public class MetadataServiceTest {
     InputStream metadataFile = new ByteArrayInputStream( bytes );
 
     FileResource mockFileResource = mock( FileResource.class );
-    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
+    jakarta.ws.rs.core.Response mockResponse = mock( jakarta.ws.rs.core.Response.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
 
     doNothing().when( metadataService ).accessValidation();
@@ -275,7 +275,7 @@ public class MetadataServiceTest {
     FormDataContentDisposition mockFormDataContentDisposition = mock( FormDataContentDisposition.class );
     localeFilesInfo.add( mockFormDataContentDisposition );
     FileResource mockFileResource = mock( FileResource.class );
-    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
+    jakarta.ws.rs.core.Response mockResponse = mock( jakarta.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -330,7 +330,7 @@ public class MetadataServiceTest {
     FormDataContentDisposition mockFormDataContentDisposition = mock( FormDataContentDisposition.class );
     localeFilesInfo.add( mockFormDataContentDisposition );
     FileResource mockFileResource = mock( FileResource.class );
-    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
+    jakarta.ws.rs.core.Response mockResponse = mock( jakarta.ws.rs.core.Response.class );
 
     doNothing().when( metadataService ).accessValidation();
     when( metadataFile.read( any() ) ).thenReturn( -1 );
@@ -368,7 +368,7 @@ public class MetadataServiceTest {
     FormDataContentDisposition mockFormDataContentDisposition = mock( FormDataContentDisposition.class );
     localeFilesInfo.add( mockFormDataContentDisposition );
     FileResource mockFileResource = mock( FileResource.class );
-    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
+    jakarta.ws.rs.core.Response mockResponse = mock( jakarta.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -426,7 +426,7 @@ public class MetadataServiceTest {
     List<String> localeFilesInfo = new ArrayList<>();
     localeFilesInfo.add( "fileName" );
     FileResource mockFileResource = mock( FileResource.class );
-    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
+    jakarta.ws.rs.core.Response mockResponse = mock( jakarta.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
@@ -652,7 +652,7 @@ public class MetadataServiceTest {
 
   private void fillServiceMock( String domainId, InputStream metadataFile ) throws Exception {
     FileResource mockFileResource = mock( FileResource.class );
-    javax.ws.rs.core.Response mockResponse = mock( javax.ws.rs.core.Response.class );
+    jakarta.ws.rs.core.Response mockResponse = mock( jakarta.ws.rs.core.Response.class );
     IPentahoSession mockIPentahoSession = mock( IPentahoSession.class );
     IPlatformImporter mockIPlatformImporter = mock( IPlatformImporter.class );
     IPlatformImportBundle mockIPlatformImportBundle = mock( IPlatformImportBundle.class );
