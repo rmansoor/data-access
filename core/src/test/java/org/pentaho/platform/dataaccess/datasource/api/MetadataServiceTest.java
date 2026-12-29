@@ -719,13 +719,16 @@ public class MetadataServiceTest {
   }
 
   private static byte[] xmiOn( SqlDataSource.DataSourceType type, String name ) throws Exception {
-    SqlDataSource ds = new SqlDataSource();
-    ds.setType( type );
-    ds.setDatabaseName( name );
-    SqlPhysicalModel model = new SqlPhysicalModel();
-    model.setDatasource( ds );
-    Domain domain = new Domain();
-    domain.addPhysicalModel( model );
+    // a real model of the test resources, moved to the connection under test
+    Domain domain;
+    try ( InputStream in = MetadataServiceTest.class.getClassLoader().getResourceAsStream( "SampleDataOlap.xmi" ) ) {
+      domain = new XmiParser().parseXmi( in );
+    }
+    for ( org.pentaho.metadata.model.IPhysicalModel model : domain.getPhysicalModels() ) {
+      SqlDataSource ds = ( (SqlPhysicalModel) model ).getDatasource();
+      ds.setType( type );
+      ds.setDatabaseName( name );
+    }
     return new XmiParser().generateXmi( domain ).getBytes( "UTF-8" );
   }
 
