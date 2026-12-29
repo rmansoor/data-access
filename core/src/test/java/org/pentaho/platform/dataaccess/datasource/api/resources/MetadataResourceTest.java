@@ -19,6 +19,7 @@ package org.pentaho.platform.dataaccess.datasource.api.resources;
 
 import static junit.framework.Assert.fail;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.mockito.Mockito.*;
 
 import java.io.FileNotFoundException;
@@ -37,6 +38,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.api.MetadataService;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.web.http.api.resources.FileResource;
@@ -197,12 +199,12 @@ public class MetadataResourceTest {
     doThrow( mockPentahoAccessControlException ).when( metadataResource.service )
       .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, false, localeFiles,
         localeFilesInfo, null );
-    doReturn( mockResponse ).when( metadataResource ).buildServerErrorResponse( mockPentahoAccessControlException );
 
     Response response = metadataResource.importMetadataDatasourceLegacy( domainId, metadataFile, metadataFileInfo,
       overwrite, localeFiles,
       localeFilesInfo, null );
-    assertEquals( mockResponse, response );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
 
     //Test 2
     PlatformImportException mockPlatformImportException = mock( PlatformImportException.class );
@@ -364,5 +366,48 @@ public class MetadataResourceTest {
     verify( metadataResource, times( 1 ) ).uploadMetadataFilesToTempDir( metadataFile, schemaFileInfo, localeFiles );
     assertEquals( metaDto.toJSONString(), res );
   }
-}
 
+  private static void assertRefused( Response response ) {
+    assertEquals( 403, response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
+    assertEquals( MediaType.TEXT_PLAIN_TYPE, response.getMediaType() );
+  }
+
+  @Test
+  public void importMetadataFromTempRefusedAnswers403() throws Exception {
+    doThrow( new PentahoAccessControlException( "secret path /etc/x" ) ).when( metadataResource.service )
+      .importMetadataFromTemp( any(), any(), anyBoolean(), any() );
+    Response response = metadataResource.importMetadataFromTemp( "domainId", "{}", false, null );
+    assertRefused( response );
+    assertFalse( String.valueOf( response.getEntity() ).contains( "secret" ) );
+    assertFalse( String.valueOf( response.getEntity() ).contains( "domainId" ) );
+  }
+
+  @Test
+  public void aServiceAnswerOf403IsRefusedToo() throws Exception {
+    ConnectionServiceException forbidden = new ConnectionServiceException( 403, "no" );
+    doThrow( forbidden ).when( metadataResource.service )
+      .importMetadataDatasource( any(), any(), any(), anyBoolean(), any(), any(), any() );
+    assertRefused( metadataResource.importMetadataDatasourceLegacy( "d", null, null, "true", null, null, null ) );
+
+    doThrow( forbidden ).when( metadataResource.service )
+      .importMetadataFromTemp( any(), any(), anyBoolean(), any() );
+    assertRefused( metadataResource.importMetadataFromTemp( "d", "{}", false, null ) );
+
+    doThrow( forbidden ).when( metadataResource.service ).setMetadataAcl( any(), any() );
+    assertRefused( metadataResource.doSetMetadataAcl( "d", null ) );
+
+    // another status stays a server error
+    doThrow( new ConnectionServiceException( 500, "no" ) ).when( metadataResource.service )
+      .setMetadataAcl( any(), any() );
+    assertEquals( 500, metadataResource.doSetMetadataAcl( "d", null ).getStatus() );
+  }
+
+  @Test
+  public void aMissingOverwriteMeansNo() throws Exception {
+    metadataResource.importMetadata( "d", null, null, null, null, null, null );
+    verify( metadataResource.service ).importMetadataDatasource( eq( "d" ), any(), any(), eq( false ), any(), any(), any() );
+    metadataResource.importMetadata( "d", null, null, Boolean.TRUE, null, null, null );
+    verify( metadataResource.service ).importMetadataDatasource( eq( "d" ), any(), any(), eq( true ), any(), any(), any() );
+  }
+}

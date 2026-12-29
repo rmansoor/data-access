@@ -111,6 +111,24 @@ public class DataSourceWizardService extends DatasourceService {
     return new DSWDatasourceServiceImpl();
   }
 
+  /**
+   * The models the caller may see in the given context (for example "analyzer" or "reporting").
+   *
+   * @throws DatasourceServiceException when the caller may not view data sources, or the models can't be listed
+   */
+  public List<LogicalModelSummary> getLogicalModels( String context ) throws DatasourceServiceException {
+    return dswService.getLogicalModels( context );
+  }
+
+  /**
+   * Deletes one model of a domain.
+   *
+   * @return false when the caller may not do it
+   */
+  public boolean deleteLogicalModel( String domainId, String modelName ) throws DatasourceServiceException {
+    return dswService.deleteLogicalModel( domainId, modelName );
+  }
+
   public Map<String, InputStream> doGetDSWFilesAsDownload( String dswId ) throws PentahoAccessControlException {
     if ( !canManageACL() ) {
       throw new PentahoAccessControlException();
