@@ -26,12 +26,10 @@ jobs:
     name: JDK ${{ matrix.jdk }}
     env:
       HELIX_DEPS_TOKEN: ${{ secrets.HELIX_DEPS_TOKEN }}
-      # Versions of the registry artifacts (see helix-10.1-deps sources.yml): platform and Kettle (pdi) at helix2, the rest at helix1.
+      # Versions of the registry artifacts the poms still name as SNAPSHOT (see helix-10.1-deps sources.yml); the platform,
+      # modeler and xul versions are in the poms (data-access #136).
       REGISTRY_VERSIONS: >-
-        -Dplatform.version=10.1.0.0-helix2
         -Dpdi.version=10.1.0.0-helix2
-        -Dpentaho-modeler.version=10.1.0.0-helix1
-        -Dcommons-xul.version=10.1.0.0-helix1
         -Dcommons-database.version=10.1.0.0-helix1
         -Dpentaho-actionsequence-dom.version=10.1.0.0-helix1
         -Dmetastore.version=10.1.0.0-helix1
