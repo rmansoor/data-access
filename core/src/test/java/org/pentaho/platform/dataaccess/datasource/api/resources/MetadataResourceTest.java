@@ -437,7 +437,7 @@ public class MetadataResourceTest {
     doThrow( new PlatformImportException( "no rights", PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
       .when( metadataResource.service ).importMetadataFromTemp( any(), any(), anyBoolean(), any() );
     try {
-      metadataResource.importMetadataFromTemp( "d", "{}", false, null );
+      metadataResource.importMetadataFromTemp( "d", TEMP_FILES, false, null );
       fail();
     } catch ( WebApplicationException e ) {
       assertEquals( 403, e.getResponse().getStatus() );
