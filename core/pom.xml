@@ -142,6 +142,11 @@
       <artifactId>commons-database-model</artifactId>
     </dependency>
     <dependency>
+      <groupId>org.pentaho.helix</groupId>
+      <artifactId>helix-plugin-core</artifactId>
+      <version>${helix-plugin-core.version}</version>
+    </dependency>
+    <dependency>
       <groupId>pentaho</groupId>
       <artifactId>pentaho-modeler</artifactId>
     </dependency>

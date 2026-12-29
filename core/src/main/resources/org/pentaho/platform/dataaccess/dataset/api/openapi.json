@@ -1,0 +1,2342 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Pentaho Datasets API",
+    "version": "2.0",
+    "description": "Create, change, share, validate and publish datasets: a source (database tables, a SQL query or an uploaded file), its columns, an optional model, row-level security and refresh settings.\n\nEvery read returns the dataset's version as an ETag. Every update and delete must send it back as If-Match; the server refuses with 412 if the dataset changed in between, and with 428 if If-Match is missing. Sharing has its own ETag. Errors are always JSON (see Error), never an HTML page; clients switch on `code`, which never changes meaning.\n\nThe v1 data source endpoints are unchanged."
+  },
+  "servers": [{ "url": "/pentaho/plugin", "description": "This Pentaho server" }],
+  "tags": [
+    { "name": "Datasets" },
+    { "name": "Sharing" },
+    { "name": "About this API" }
+  ],
+  "paths": {
+    "/data-access/api/v2/datasets": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listDatasets",
+        "summary": "List the datasets you can see, by name",
+        "responses": {
+          "200": { "description": "The datasets", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetList" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "createDataset",
+        "summary": "Create a draft dataset",
+        "description": "Only `name` is required for a draft. Without an `id`, one is made from the name (\"Monthly orders\" becomes `monthly-orders`, then `monthly-orders-2`). The owner defaults to you.",
+        "requestBody": { "$ref": "#/components/requestBodies/Definition" },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "Location": { "description": "The new dataset's address", "schema": { "type": "string" } },
+              "ETag": { "$ref": "#/components/headers/ETag" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/AlreadyExists" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDataset",
+        "summary": "Read a dataset",
+        "description": "A dataset shared restrictively with others answers 404 to you, as if it did not exist.",
+        "parameters": [{ "$ref": "#/components/parameters/IfNoneMatch" }],
+        "responses": {
+          "200": {
+            "description": "The definition",
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+          },
+          "304": { "description": "Unchanged since the version named in If-None-Match" },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "updateDataset",
+        "summary": "Replace a dataset's definition",
+        "description": "The `id` can't change. Leaving `owner` out keeps the current owner; only the owner or an administrator can hand the dataset to someone else.",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "$ref": "#/components/requestBodies/Definition" },
+        "responses": {
+          "200": {
+            "description": "Updated",
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "deleteDataset",
+        "summary": "Delete a dataset",
+        "description": "The dataset goes to the repository trash and can be restored from there. When reports use what it published (CWBA-80), the repository is scanned for changes and the delete is refused with 409 `in-use`, each report in `problems`, unless `confirm=true`. That scan is time-boxed (5 s): when report files are left to read, the delete is refused with 409 `in-use` too (\"still being worked out\"), never treated as unused.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false }, "description": "Delete even though reports use it." }
+        ],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Reports use the dataset: confirm to delete it", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "428": { "$ref": "#/components/responses/VersionRequired" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/access": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetAccess",
+        "summary": "Whether the caller may change the dataset",
+        "description": "CWBA-1039. The same checks as saving the dataset: the Manage Datasets permission, then owner, administrator or write access under its sharing. A caller who can't read the dataset gets 404, as for a missing one, so ids can't be probed. Studio's data pickers ask it for a dataset they can't use, to link to its editor only for those who may change it.",
+        "responses": {
+          "200": {
+            "description": "Whether the caller may change the dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["canEdit"],
+                  "properties": { "canEdit": { "type": "boolean" } },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/validate": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "validateDataset",
+        "summary": "List what still blocks publishing",
+        "responses": {
+          "200": { "description": "The result; `valid` is false when there are problems", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Validation" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/acl": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Sharing"],
+        "operationId": "getDatasetSharing",
+        "summary": "Read who the dataset is shared with",
+        "responses": {
+          "200": {
+            "description": "The sharing",
+            "headers": { "ETag": { "$ref": "#/components/headers/SharingETag" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sharing" } } }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "put": {
+        "tags": ["Sharing"],
+        "operationId": "setDatasetSharing",
+        "summary": "Change who the dataset is shared with",
+        "description": "Only the owner or an administrator may. A restricted dataset always keeps its owner, with WRITE access. Send `{\"restricted\": false}` to share with everyone again.",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sharing" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "The sharing as stored",
+            "headers": { "ETag": { "$ref": "#/components/headers/SharingETag" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sharing" } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/sample": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "sampleDataset",
+        "summary": "Read the first rows of the dataset's source",
+        "description": "Columns as the source reports them, and up to `limit` rows. SQL must be a single read-only query; it runs on a read-only connection in a transaction that is rolled back, with a 30-second timeout. Values are strings, numbers, booleans, ISO-8601 dates and timestamps, or null.",
+        "parameters": [
+          { "name": "limit", "in": "query", "required": false, "description": "Rows wanted, 1 to 1000", "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 } },
+          { "name": "table", "in": "query", "required": false, "description": "For a TABLES source, which of its tables (as listed in the definition); the first by default", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "The sample", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sample" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "description": "`validation-failed`: the source isn't complete or its SQL isn't a single read-only query (`path` names the field). `source-failed`: the database or file refused or failed, or the query took too long.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/profile": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "profileDataset",
+        "summary": "Profile the source's columns",
+        "description": "Reads the source's first rows (a file's up to limit; a SQL or tables source's first 1,000) and profiles each column: empty and distinct values, smallest and largest, a small histogram, the share of values that read as the column's type, and problems worth a look (as codes, with example values and the lines they are on).",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000000, "default": 100000 } },
+          { "name": "table", "in": "query", "description": "A TABLES source's table to profile; the first by default", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "The profile", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Profile" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/file": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "uploadDatasetFile",
+        "summary": "Upload the dataset's CSV file, Excel workbook or Parquet file",
+        "description": "The request body is the file itself, sent as is (any content type, such as text/csv). The server stores it under a name it chooses, in a folder for the dataset that isn't served to browsers, and sets `source.file.path` and `source.file.originalName`. A dataset without a source gets a FILE source (CSV, header row). The file it replaces is deleted; the staging table stays until the next load. The largest file accepted is set by `data-access-dataset-upload-max-mb` (500 MB by default).",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "name", "in": "query", "required": false, "description": "The file's name on the uploader's computer: .csv, .txt or .tsv, .xlsx for an Excel workbook (source.file.format becomes XLSX; an old .xls is refused) or .parquet for a Parquet file (PARQUET; its columns and types come from its schema)", "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "*/*": { "schema": { "type": "string", "format": "binary" } } } },
+        "responses": {
+          "200": { "description": "Stored", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "413": { "description": "`too-large`: the file is larger than the server accepts", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "415": { "description": "`unsupported-file`: not a .csv, .txt, .tsv, .xlsx or .parquet file, empty, not text, or not the workbook or Parquet file its name says", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "428": { "$ref": "#/components/responses/VersionRequired" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/keep-table": {
+      "parameters": [ { "$ref": "#/components/parameters/Id" } ],
+      "post": {
+        "tags": [ "Datasets" ],
+        "operationId": "keepWizardTable",
+        "summary": "Administrators: keep the table a Data Source Wizard upgrade loaded",
+        "description": "For a dataset upgraded from a Data Source Wizard CSV source before the server checked staged tables: keeps the table its record names (as the dataset's message gives it to administrators), so it previews and publishes again. Only that table, never one of the server's own tables or another dataset's. Loading the file again is the other way out.",
+        "parameters": [ { "name": "table", "in": "query", "required": true, "schema": { "type": "string" } } ],
+        "responses": {
+          "200": { "description": "The dataset, with its new version as the ETag" },
+          "403": { "description": "Not an administrator, or a table that can't be kept" },
+          "404": { "description": "No such dataset" },
+          "422": { "description": "Not the table this dataset's wizard upgrade loaded" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/stage": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "stageDataset",
+        "summary": "Load the dataset's uploaded file into a staging table",
+        "description": "For a FILE source only. Reads the whole file and checks every value against the type detected from its first lines; a column with a value that doesn't fit is loaded as text and reported in `warnings`. Then creates a new table on the staging connection (`data-access-staging-jndi`), loads every row in one transaction, and points the dataset at it. Columns the definition lists are loaded as the type it gives them (values that don't fit load as empty and are counted in `warnings`); other columns use the detected type (`source.connection`, `source.file.stagingTable`). The table the dataset used before is dropped. If the load fails, the dataset is unchanged.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "async", "in": "query", "required": false, "description": "true: answer 202 with a job at once and load in the background (follow it with GET, stop it with DELETE)", "schema": { "type": "boolean", "default": false } }
+        ],
+        "responses": {
+          "202": { "description": "Started in the background (async=true)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoadJob" } } } },
+          "200": { "description": "Loaded", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagedTable" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "`already-exists`: a background load of this dataset is running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "description": "`validation-failed`: the file settings aren't complete, or `source.connection` names a connection other than the staging one. `source-failed`: the file couldn't be read or has too many rows, or the staging database refused the load.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "428": { "$ref": "#/components/responses/VersionRequired" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      },
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetLoad",
+        "summary": "Follow the dataset's background load",
+        "description": "The running or last background load: rows read and loaded so far, then how it ended. Kept in memory: a server restart forgets it.",
+        "responses": {
+          "200": { "description": "The load", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoadJob" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "cancelDatasetLoad",
+        "summary": "Stop the dataset's background load",
+        "description": "It stops within the next thousand rows, drops what it loaded and leaves the dataset as it was.",
+        "responses": {
+          "202": { "description": "Asked to stop", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoadJob" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/export": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "exportDataset",
+        "summary": "Export the dataset as files",
+        "description": "A zip to review and promote (CWBA-81): `dataset.json` (the definition; connections by name, never their passwords; without the owner, certification, or a loaded file's location), `versions.json` (its published versions), the metadata domain (`<domain>.xmi`) and Mondrian schema (`<catalog>.mondrian.xml`) publishing generates now, and a README. The same dataset gives the same bytes.",
+        "responses": {
+          "200": { "description": "The zip", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/import": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "importDataset",
+        "summary": "Import an exported dataset",
+        "description": "The body is an exported zip, or a `dataset.json`. Without `apply`, the checks and what would change, nothing stored: the definition is valid, its connection exists here (by name), and the names it publishes under aren't another data source's. With `apply=true`, a new dataset is created (with its published versions) or the one with its id updated, keeping the names it was published with; with `publish=true` too, it is published as the next version and generates the same files as where it came from. A file dataset's data isn't exported: load its file after importing.",
+        "parameters": [
+          { "name": "apply", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+          { "name": "publish", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } },
+          { "name": "note", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Why, for the version a publish records (default \"Imported\")" }
+        ],
+        "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } }, "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+        "responses": {
+          "200": { "description": "What the import would do, or did", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetImport" } } } },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "description": "The package is too large", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listDatasetVersions",
+        "summary": "List the dataset's published versions",
+        "description": "Each publish of the dataset, newest first (up to 200 kept): who published it, when and why. Without the definitions.",
+        "responses": {
+          "200": { "description": "The versions", "content": { "application/json": { "schema": { "type": "object", "required": ["versions"], "properties": { "versions": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetVersion" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetVersion",
+        "summary": "Read a published version, with its definition",
+        "responses": {
+          "200": { "description": "The version", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetVersion" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}/diff": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "diffDatasetVersions",
+        "summary": "Compare a version with another, or with the dataset now",
+        "description": "What changed from version `number` to version `to` (or, without `to`, to the dataset as it is now): its name and description, source, fields, dimensions, measures, relationships and row rules.",
+        "parameters": [{ "name": "to", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1 } }],
+        "responses": {
+          "200": { "description": "The changes", "content": { "application/json": { "schema": { "type": "object", "required": ["changes"], "properties": { "changes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetChange" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/versions/{number}/restore": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "$ref": "#/components/parameters/VersionNumber" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "restoreDatasetVersion",
+        "summary": "Publish an earlier version again, as a new version",
+        "description": "Restores the version's name, description, fields, model, relationships and row rules, and its source unless the dataset reads a loaded file (whose data stays current), then publishes them as the dataset's next version. The published ids are kept, so reports keep working. Needs the permission to change the dataset.",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VersionNote" } } } },
+        "responses": {
+          "200": { "description": "Published", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Published" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/publish": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "publishDataset",
+        "summary": "Publish the dataset for reports and analysis",
+        "description": "Generates the metadata domain (XMI) for Interactive Reports and Report Designer and, when the model has measures, the Mondrian schema for Analyzer, the way the Data Source Wizard did, and stores them (replacing an earlier publish). A definition without a model gets the Agile BI modeler's suggestion. The domain id, model id and catalog name are fixed on the first publish (from the dataset's id and name, made unique against other data sources) and kept in `legacy`, so the version changes then; renaming the dataset later doesn't change them. A FILE source must be loaded first; a TABLES source must name one table. Republishing an unchanged definition writes identical files. Each publish is recorded as the dataset's next version (CWBA-76), with an optional note.",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VersionNote" } } } },
+        "responses": {
+          "200": {
+            "description": "Published",
+            "headers": { "ETag": { "$ref": "#/components/headers/ETag" } },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Published" } } }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/detach": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "operationId": "detachDataset",
+        "summary": "Make what the dataset published independent of it",
+        "description": "Makes the metadata domain, the Mondrian catalog or both that the dataset published independent of it (CWBA-348), so they can be changed in a model designer: publishing and refreshing the dataset then leave them as they are (the publish answer warns), and deleting the dataset leaves them in place. Recorded in `legacy` (`domainDetached`, `catalogDetached`: when, and by whom). For those who may change the dataset; only once it has been published (422 before). Detaching what is detached already changes nothing.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "artifact"
+                ],
+                "properties": {
+                  "artifact": {
+                    "enum": [
+                      "domain",
+                      "catalog",
+                      "both"
+                    ],
+                    "description": "The metadata domain, the Mondrian catalog, or both."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dataset, with the change in `legacy`",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "412": {
+            "$ref": "#/components/responses/StaleVersion"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/reattach": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Datasets"
+        ],
+        "operationId": "reattachDataset",
+        "summary": "Give independent models back to the dataset",
+        "description": "Undoes a detach (CWBA-348): the next publish replaces the domain and/or catalog with what the dataset generates, and changes made to them meanwhile are lost then.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "artifact"
+                ],
+                "properties": {
+                  "artifact": {
+                    "enum": [
+                      "domain",
+                      "catalog",
+                      "both"
+                    ],
+                    "description": "The metadata domain, the Mondrian catalog, or both."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dataset, with the change in `legacy`",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "412": {
+            "$ref": "#/components/responses/StaleVersion"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/model/suggestion": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetModel",
+        "summary": "Suggest a model for the dataset",
+        "description": "The Agile BI modeler's suggestion for the kept columns, as the Data Source Wizard made it: every column a dimension, numeric columns also a summed measure. Same shape as `model` in the definition; nothing is stored. A FILE source must be loaded first.",
+        "responses": {
+          "200": { "description": "The suggested model", "content": { "application/json": { "schema": { "$ref": "dataset-definition.schema.json#/$defs/model" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/preview": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "previewDataset",
+        "summary": "Preview what reports will see",
+        "description": "A small query on the model publishing would generate, through Pentaho Metadata as Interactive Reports and Report Designer query it: `fields` grouped by, `measures` totalled with the model's aggregation. Without either, the model's measures by its first dimension's top level, or with no measures the first columns' rows. With `definition`, the editor's unsaved definition of this dataset is previewed instead of the stored one (only for those who may change it). The query stops after 15 seconds; at most 1000 rows. A newer preview by the same user stops the older one's query (which then answers 422 `source-failed`). Rows are ordered by the fields, and limited by the dataset's row security for the caller (or `asRole`). A draft is previewed under the draft's own rules: those who may change a dataset can change its rules, so the rules don't bind them. Nothing is stored or published.",
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewRequest" } } } },
+        "responses": {
+          "200": { "description": "The preview", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "description": "`validation-failed`: the definition can't be published as it is (`problems` says where). `source-failed`: the database failed, or took longer than 15 seconds.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/draft-table": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "prepareDraftTable",
+        "summary": "Load a file's first rows for previews before the first save",
+        "description": "For a file dataset that isn't loaded yet: loads the first 1000 rows of its file (stopping after about 2 MB of text) into a temporary table for this user and browser session only, so the preview and the assistant's example values work before the dataset is saved. Nothing about the table is answered but its row count. Kept while used; dropped when the dataset loads, is deleted or changes its file, when the session ends, after 30 minutes unused, and when the server restarts. A call without a browser session (a bearer token) gets `ready: false` and a `reason` to show. The table lives on the server node that answered; another node answers `ready: false` too. For those who may change the dataset.",
+        "responses": {
+          "200": { "description": "Whether previews can read the file's rows now", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DraftTable" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "dropDraftTable",
+        "summary": "Drop this session's preview table",
+        "description": "The editor closed without saving: drops the temporary table `POST` made for this user and session, if any.",
+        "responses": {
+          "204": { "description": "Dropped, or there was none" },
+          "400": { "$ref": "#/components/responses/InvalidRequest" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/relationships/suggestions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetJoins",
+        "summary": "Suggest joins between the dataset's tables",
+        "description": "For a TABLES source with several tables: the foreign keys the database declares among them, then columns named like another table's one-column primary key. Each from its many side; composite keys and joins the dataset already has are left out. Nothing is stored.",
+        "responses": {
+          "200": { "description": "The suggestions", "content": { "application/json": { "schema": { "type": "object", "required": ["suggestions"], "properties": { "suggestions": { "type": "array", "items": { "$ref": "#/components/schemas/JoinSuggestion" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/files": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "refreshDatasetWithFile",
+        "summary": "Refresh a file dataset with a new file: replace or append",
+        "description": "The request body is the file. `mode=replace` loads it instead of the dataset's files; `mode=append` loads it after them (the dataset keeps the list, so a reload reads them all). The file must have the columns the dataset was loaded with, by name, with values that fit their types: otherwise 422 with every difference, and nothing is stored. The load runs in the background (follow it at GET .../stage) and is strict: a value that doesn't fit its column fails it and the dataset keeps its data. A successful load swaps the new table in and republishes a published dataset under the same names. Every load is recorded at GET .../refreshes.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "mode", "in": "query", "required": true, "schema": { "type": "string", "enum": ["replace", "append"] } },
+          { "name": "name", "in": "query", "required": false, "description": "The file's name on the uploader's computer", "schema": { "type": "string" } }
+        ],
+        "requestBody": { "required": true, "content": { "*/*": { "schema": { "type": "string", "format": "binary" } } } },
+        "responses": {
+          "202": { "description": "Started", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LoadJob" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/AlreadyExists" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/schedule": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetSchedule",
+        "summary": "The file dataset's scheduled reload",
+        "responses": {
+          "200": { "description": "The schedule", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setDatasetSchedule",
+        "summary": "Schedule the file dataset's reload, replacing its schedule",
+        "description": "A job in the platform scheduler, owned by the caller: it shows on the Schedules page, can be paused there, and blockouts apply. Each run loads the dataset's files again strictly (a value that doesn't fit fails the run and the dataset keeps its data), republishes a published dataset, and is recorded at GET .../refreshes. The dataset must have been loaded once.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+        "responses": {
+          "200": { "description": "Scheduled", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "removeDatasetSchedule",
+        "summary": "Stop the dataset's scheduled reloads",
+        "responses": {
+          "204": { "description": "Unscheduled (or it wasn't scheduled)" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/refreshes": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listDatasetRefreshes",
+        "summary": "The dataset's loads, newest first",
+        "description": "Up to the last 100 loads of a file dataset, whatever started them (the console, the API or a schedule): rows, start and finish, and the error or warnings.",
+        "responses": {
+          "200": { "description": "The loads", "content": { "application/json": { "schema": { "type": "object", "properties": { "refreshes": { "type": "array", "items": { "$ref": "#/components/schemas/Refresh" } } } } } } },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listWizardSources",
+        "summary": "List the server's Data Source Wizard sources",
+        "description": "Metadata domains the Data Source Wizard made (CSV uploads, SQL queries, joined tables), each READY to upgrade to a dataset, UPGRADED (with the dataset's id), or UNREADABLE (with the reason; it is left as it is). Needs the permission to manage datasets. Reading changes nothing.",
+        "responses": {
+          "200": { "description": "The sources", "content": { "application/json": { "schema": { "type": "object", "required": ["sources"], "properties": { "sources": { "type": "array", "items": { "$ref": "#/components/schemas/WizardSource" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources/{domainId}": {
+      "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "previewWizardSource",
+        "summary": "Open a Data Source Wizard source read-only",
+        "description": "The definition upgrading would store (`definition`), what it doesn't carry over (`notes`), and what publishing the upgraded dataset would change for saved reports (`publish.differences`: fields, categories, cube, dimensions, levels or measures reports would no longer find; `publish.unpublishable`: why it can't be published until edited). Nothing is stored.",
+        "responses": {
+          "200": { "description": "The source as a dataset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WizardPreview" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/wizard-sources/{domainId}/upgrade": {
+      "parameters": [{ "$ref": "#/components/parameters/DomainId" }],
+      "post": {
+        "parameters": [ { "name": "keepTable", "in": "query", "required": false, "schema": { "type": "string" }, "description": "Administrators: the table the wizard loaded, kept when its CSV file can no longer be loaded again (the refusal names it)" } ],
+        "tags": ["Datasets"],
+        "operationId": "upgradeWizardSource",
+        "summary": "Upgrade a Data Source Wizard source to a dataset",
+        "description": "Stores the source as a dataset owned by the caller, marked as upgraded (`legacy.upgradedFrom`), keeping its domain id, model id and Mondrian catalog name and the ids saved reports use, and keeps a copy of the source's original files with it. The source itself is left as it is: reports keep running on it until the dataset is published. Upgrading again returns the same dataset (200), and finishes an upgrade that failed halfway.",
+        "responses": {
+          "201": { "description": "Upgraded", "headers": { "ETag": { "$ref": "#/components/headers/ETag" }, "Location": { "schema": { "type": "string" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "200": { "description": "Upgraded earlier: the same dataset", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/wizard-original": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getWizardOriginal",
+        "summary": "Download the original files of an upgraded source",
+        "description": "A zip with the Data Source Wizard source's domain (XMI) and, when it had one, its Mondrian schema, as they were when the dataset was upgraded. They hold the source's data or SQL, so only those who may change the dataset (Manage Data Sources and write access) get them.",
+        "responses": {
+          "200": { "description": "The original files", "content": { "application/zip": { "schema": { "type": "string", "format": "binary" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/certification": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "certifyDataset",
+        "summary": "Certify the dataset as trusted",
+        "description": "Records the caller, now and an optional note as the dataset's certification, replacing an earlier one. Needs the Certify Datasets permission (granted per role) and that the caller can see the dataset. No If-Match: authors don't edit it. Editing the dataset's source, columns, model, joins or row security withdraws it.",
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "note": { "type": "string", "maxLength": 500 } } } } } },
+        "responses": {
+          "200": { "description": "Certified", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "400": { "$ref": "#/components/responses/InvalidDefinition" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "uncertifyDataset",
+        "summary": "Withdraw the dataset's certification",
+        "description": "Needs the Certify Datasets permission. Nothing changes when the dataset isn't certified.",
+        "responses": {
+          "200": { "description": "Not certified", "headers": { "ETag": { "$ref": "#/components/headers/ETag" } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testConnection",
+        "summary": "Try a database connection without saving it",
+        "description": "CWBA-438. Opens the connection once and closes it; no SQL is run. The body is a connection as the JDBC data source API takes it. Without a password, the saved one of the connection with that name is used, but only when the type, access, host, port, database and all options are the same as saved. The answer never has the password or the driver's own text. Needs the permission to manage data sources. At most 15 seconds.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["databaseType", "accessType"], "properties": { "name": { "type": "string" }, "databaseType": { "type": "object", "properties": { "shortName": { "type": "string" } } }, "accessType": { "type": "string", "enum": ["NATIVE", "JNDI"] }, "hostname": { "type": "string" }, "databasePort": { "type": "string" }, "databaseName": { "type": "string", "description": "The database, or the JNDI name" }, "username": { "type": "string" }, "password": { "type": ["string", "null"] }, "attributes": { "type": "object" }, "extraOptions": { "type": "object" } } } } } },
+        "responses": {
+          "200": { "description": "How it went", "content": { "application/json": { "schema": { "type": "object", "required": ["connected"], "properties": { "connected": { "type": "boolean" }, "reason": { "type": "string", "description": "Only when it didn't connect", "enum": ["sign-in", "database", "unreachable", "timeout", "driver", "other"] } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "`validation-failed` at `password`: the saved connection's address or options were changed, so the password has to be sent. At `databaseType` or `accessType`: missing or unknown.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "`busy`: too many tests are running, for this user or on the server. Try again in a moment.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/{name}/tables": {
+      "parameters": [{ "name": "name", "in": "path", "required": true, "description": "A database connection's name", "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listConnectionTables",
+        "summary": "List the tables and views on a connection",
+        "description": "For choosing a TABLES source. Sorted by schema and name, leaving out the database's own catalog schemas; at most 5000. Read-only, with the same timeout as sampling. Needs the permission to manage datasets.",
+        "responses": {
+          "200": { "description": "The tables", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TableList" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "`validation-failed`: no connection has that name. `source-failed`: the database refused or failed.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/runlogs/{logId}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }, { "name": "logId", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetRunLog",
+        "summary": "A transformation dataset's run log",
+        "description": "CWBA-78. The PDI log of one run of the dataset's transformation, as text; each refresh of such a dataset names its run log (`runLog`). The last 20 are kept. Only those who may change the dataset: a Kettle log can print parameter values and database URLs.",
+        "responses": {
+          "200": { "description": "The log", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/transformation": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "describeTransformation",
+        "summary": "A PDI transformation's steps and parameters",
+        "description": "CWBA-78. For a dataset fed by a transformation: its steps (one is the dataset's rows) and its parameters with their defaults. Read as the caller.",
+        "parameters": [{ "name": "path", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Such as /public/etl/orders.ktr" }],
+        "responses": {
+          "200": { "description": "The transformation", "content": { "application/json": { "schema": { "type": "object", "properties": { "steps": { "type": "array", "items": { "type": "string" } }, "parameters": { "type": "object", "additionalProperties": { "type": ["string", "null"] } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/connector-output": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "writeDatasetToConnector",
+        "summary": "Write the dataset's loaded rows to its connector table now",
+        "description": "CWBA-628. To `connectorOutput`, as the dataset's owner after checking you: both need Write on the connection. Recorded in the dataset's history as a WRITE, whether it worked or not. The error never holds a secret.",
+        "responses": {
+          "200": { "description": "Written: the WRITE recorded", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Refresh" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "The dataset has no loaded rows yet" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/pull": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "pullDatasetFile",
+        "summary": "Fetch a remote file dataset's file now",
+        "description": "CWBA-77/78. For a FILE dataset with `source.file.remote`: the newest file matching its pattern in its folder of a PDI VFS connection, what its path answers on a named API connection, or the rows a PDI transformation's step writes (it is run now; its log is kept). It is stored as an upload would be and becomes the dataset's file (the version changes); load it afterwards. Scheduled reloads fetch first; with `onlyNew`, a file no newer than the last is left alone. A transformation queried live (`dataServiceConnection`, CWBA-197) is never fetched: 400.",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "onlyNew", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Fetched (or unchanged); the ETag is the dataset's new version",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "file": { "type": "object", "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" }, "fetchedAt": { "type": "string" } } }, "unchanged": { "type": "boolean" } } } } }
+          },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "412": { "$ref": "#/components/responses/StaleVersion" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "428": { "$ref": "#/components/responses/VersionRequired" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/apis": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listApiConnectionNames",
+        "summary": "The API connections' names",
+        "description": "CWBA-785. The named API connections a REST dataset may read from, by name only: never the base URL or a header, so the console can list them for everyone who manages datasets.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "object", "properties": { "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/files": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listFileConnections",
+        "summary": "PDI's VFS connections",
+        "description": "CWBA-77. The named connections (S3, Azure Blob, Google Cloud Storage, and others PDI has plugins for) a remote file dataset may read from: names and types only; their settings and credentials stay in PDI.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "object", "properties": { "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/file-types": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listFileConnectionTypes",
+        "summary": "The VFS connection types this server can create",
+        "description": "Each type's key (such as s3) and label, from PDI's connection providers.",
+        "responses": {
+          "200": { "description": "The types", "content": { "application/json": { "schema": { "type": "object", "properties": { "types": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/files/{name}": {
+      "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "saveFileConnection",
+        "summary": "Create or replace a VFS connection",
+        "description": "Administrators only. Through PDI's ConnectionManager, kept where PDI keeps connections (the repository's metastore). `properties` are the connection type's settings by PDI's names (for s3: endpoint, accessKey, secretKey, region, pathStyleAccess, authType…). Tested first unless test=false. Settings are never returned.",
+        "parameters": [{ "name": "test", "in": "query", "required": false, "schema": { "type": "boolean", "default": true } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["type"], "properties": { "type": { "type": "string" }, "properties": { "type": "object", "additionalProperties": { "type": ["string", "null"] } } } } } }
+        },
+        "responses": {
+          "204": { "description": "Saved" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "deleteFileConnection",
+        "summary": "Delete a VFS connection",
+        "description": "Administrators only.",
+        "responses": {
+          "204": { "description": "Deleted" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listRemoteFiles",
+        "summary": "The files in a folder of a VFS connection",
+        "description": "Matching `pattern` (a glob such as orders-*.csv), newest first: the first is what a remote file dataset reads.",
+        "parameters": [
+          { "name": "folder", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "pattern", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "The files", "content": { "application/json": { "schema": { "type": "object", "properties": { "files": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" } } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/file-connections": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "Which VFS connections datasets may use",
+        "description": "Administrators. Every VFS connection on the server, whether datasets may use it, and the folder they're limited to: `[{name, type, allowed, root?}]`. A connection not allowed is refused (403) for listing and fetching.",
+        "responses": { "200": { "description": "The connections" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["Settings"],
+        "summary": "Choose the VFS connections datasets may use",
+        "description": "Administrators. `[{name, root?}]` replaces the list; `root` limits a connection to folders under it (no `..`). Kept in /etc/datasets/secure, administrator-only.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "root": { "type": "string" } }, "required": ["name"] } } } } },
+        "responses": { "200": { "description": "The connections, as GET answers" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
+    "/data-access/api/v2/settings/former-cloud-connections": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "The former cloud connections file",
+        "description": "CWBA-542. Administrators. Whether the former cloud connections file (/etc/datasets/secure/cloud-connections.json) is still there, when it last changed, the connections it holds (name, type, and whether each is still a VFS connection; never a secret), how many earlier versions it has, and whether it can be removed (`refusal` says why not). `present: false` and nothing else when it is gone.",
+        "responses": {
+          "200": { "description": "Its status", "content": { "application/json": { "schema": { "type": "object", "properties": { "present": { "type": "boolean" }, "changed": { "type": "integer", "description": "Last change, milliseconds since 1970" }, "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" }, "stillThere": { "type": "boolean" } } } }, "versions": { "type": "integer" }, "removable": { "type": "boolean" }, "refusal": { "type": "string" } }, "required": ["present"] } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "delete": {
+        "tags": ["Settings"],
+        "summary": "Remove the former cloud connections file",
+        "description": "CWBA-542. Administrators. Deletes the file permanently, not to the trash, and writes an audit line. Refused (409) when there is no former file, when its connections haven't been copied to vfs-connections.json yet, or when either file can't be read or trusted.",
+        "responses": {
+          "200": { "description": "Its status afterwards (`present: false`)", "content": { "application/json": { "schema": { "type": "object", "properties": { "present": { "type": "boolean" }, "changed": { "type": "integer", "description": "Last change, milliseconds since 1970" }, "connections": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "type": "string" }, "stillThere": { "type": "boolean" } } } }, "versions": { "type": "integer" }, "removable": { "type": "boolean" }, "refusal": { "type": "string" } }, "required": ["present"] } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "It can't be removed now; the message says why", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/transformations": {
+      "get": {
+        "tags": ["Settings"],
+        "summary": "Where datasets' transformations come from",
+        "description": "Administrators. `{folder, allowCodeSteps}`. Only administrators choose a dataset's transformation, step and parameters; their save records the file's version. Each run checks that the file is in `folder`, that only administrators can write it (its permissions and the folders it inherits from), that it is the version saved, and, unless `allowCodeSteps`, that it has no step that runs code (Execute a process, User Defined Java Class or Expression, JavaScript, Script, SSH, XSLT, rules, or steps running other transformations or jobs). A refused run answers 403, and a refused scheduled reload is a failed refresh.",
+        "responses": { "200": { "description": "The settings" }, "403": { "$ref": "#/components/responses/Forbidden" } }
+      },
+      "put": {
+        "tags": ["Settings"],
+        "summary": "Choose where datasets' transformations come from",
+        "description": "Administrators. `{folder, allowCodeSteps}`; the folder (default /public/datasets/transformations) must be writable by administrators only. Kept in /etc/datasets/secure.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "folder": { "type": "string" }, "allowCodeSteps": { "type": "boolean" } } } } } },
+        "responses": { "200": { "description": "The settings" }, "403": { "$ref": "#/components/responses/Forbidden" }, "422": { "$ref": "#/components/responses/ValidationFailed" } }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getApiConnections",
+        "summary": "Named API connections for REST sources",
+        "description": "CWBA-77. Each connection's name, base URL and header names; header values (secrets) are never returned. For those who manage datasets.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "baseUrl": { "type": "string" }, "headers": { "type": "array", "items": { "type": "string" } } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setApiConnections",
+        "summary": "Replace the named API connections",
+        "description": "Administrators only. A header whose value is null keeps the value saved for that connection and header. A dataset gives only a path under a connection's base URL; redirects aren't followed.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "required": ["name", "baseUrl"], "properties": { "name": { "type": "string" }, "baseUrl": { "type": "string" }, "headers": { "type": "object", "additionalProperties": { "type": ["string", "null"] } } } } } } }
+        },
+        "responses": {
+          "200": { "description": "Saved" },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/lineage": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetLineage",
+        "summary": "What feeds the dataset and which reports use it",
+        "description": "CWBA-80. Upstream: the source (connection, tables or SQL, file and staging table), its scheduled reload and the wizard source it came from. Downstream: the .prpt, .prpti, .xanalyzer, .cda, .xdash and Studio (.xview, .xtable, .xboard) files that read the metadata domain or Mondrian catalog the dataset published, and dashboards showing one of those (`via`). From the lineage index, scanned nightly at 02:00 and before a delete; `refresh=true` scans for changed files first. Reports the caller can't open are counted in `hidden`, not named. Best-effort: report files are read for the names they use (decoding XML escapes, CDATA and either quote); a file over 50 MB is skipped and listed in the index's `skipped`, a zip is read for at most 10,000 entries.",
+        "parameters": [{ "name": "refresh", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
+        "responses": {
+          "200": { "description": "The lineage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Lineage" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/impact": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "getDatasetChangeImpact",
+        "summary": "Which reports a change would break",
+        "description": "CWBA-80. Compares the names the last published version offers reports (logical column ids, cube members such as `[Measures].[Sales]`) with those the changed definition would publish, and lists the reports that read a removed one, with dashboards showing them. Nothing is stored.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["definition"], "properties": { "definition": { "$ref": "#/components/schemas/DatasetDefinition" } } } } }
+        },
+        "responses": {
+          "200": { "description": "The impact", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Impact" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/lineage/scan": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "scanLineage",
+        "summary": "Scan the repository's reports now",
+        "description": "Reads the report files new or changed since the last scan. For those who manage datasets.",
+        "responses": {
+          "200": {
+            "description": "The scan",
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "scannedAt": { "type": "string" }, "scanMillis": { "type": "integer" }, "scanned": { "type": "integer" }, "read": { "type": "integer" } } } } }
+          },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/datasets/{id}/suggestions": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "suggestDatasetModel",
+        "summary": "Ask the modeling assistant for suggestions",
+        "description": "CWBA-79. Field types the values contradict, measures for numbers that aren't identifiers (averaged for prices and rates), a time hierarchy from year, quarter and month columns, a geography from territory, country, state and city, one-level dimensions for the other categories, and joins: worked out on the server, nothing sent anywhere. When an administrator configured a language model, also business descriptions and a short explanation; the model is sent column names, labels, types, simple statistics (not for a dataset with row rules) and up to three values per column the caller may see. Nothing is applied: each suggestion's `change` says what accepting it does. Optional body `{definition}`: the editor's unsaved definition. For those who may change the dataset. 404 when the assistant is turned off.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "definition": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The suggestions", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Suggestions" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/assistant": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getAssistantSettings",
+        "summary": "The modeling assistant's settings",
+        "description": "Whether the assistant is offered, and the AI provider and model shared by all assistants (set under `ai-providers`). No address and no key are returned. Anyone who may see datasets reads it.",
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setAssistantSettings",
+        "summary": "Turn the modeling assistant on or off",
+        "description": "Administrators only. Only `enabled` may be sent: a provider, model or key is refused (422), because they are set for all assistants under `ai-providers`.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettingsChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantSettings" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/ai-providers": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getAiProviders",
+        "summary": "The AI provider of all assistants",
+        "description": "Administrators only. The provider, model and connection details used by the Datasets, Studio Pipelines and Studio Dashboards assistants. Keys, secret access keys and session tokens are never returned, only whether one is saved. The first time it is read and no setting exists, the first assistant with its own provider set up is imported (Datasets, then Studio Pipelines, then Studio Dashboards); their own settings are left as they are. Imports, changes and tests are recorded in the audit log (`org.pentaho.platform.ai.audit`).",
+        "responses": {
+          "200": { "description": "The setting", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProviders" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setAiProviders",
+        "summary": "Change the AI provider of all assistants",
+        "description": "Administrators only. A key left out is kept while the provider stays the same; changing the provider never carries a saved key over. Fields that don't belong to the provider are cleared.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProvidersChange" } } }
+        },
+        "responses": {
+          "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProviders" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/ai-providers/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testAiProviders",
+        "summary": "Test the AI provider",
+        "description": "Administrators only. Makes one small call with the setting as sent (applied as a change to the saved one; a key left out is the saved one, for the same provider). Nothing is saved. A failure is an answer, not an error: `ok` false with the provider's message, without any key.",
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AiProvidersChange" } } }
+        },
+        "responses": {
+          "200": { "description": "The result", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AssistantTest" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move/plan": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "planApiConnectionMove",
+        "summary": "What moving the API connections to the REST connector would do",
+        "description": "Administrators only (CWBA-1055). Calls nothing outside. Each API connection with how it would sign in on the REST connector (never a value) or why it can't move; each dataset on one, with its path and the names of its query parameters (never their values); and `calls`, how many outside calls a check makes.",
+        "responses": {
+          "200": { "description": "The plan", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiConnectionMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "apiConnectionMove",
+        "summary": "The check or move of API connections running now, or the last one",
+        "description": "Administrators only (CWBA-1055). 404 when none ran since the server started.",
+        "responses": {
+          "200": { "description": "The report", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiConnectionMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "moveApiConnections",
+        "summary": "Check, or move, datasets on API connections to the REST connector",
+        "description": "Administrators only (CWBA-1055). Starts in the background (202). With `dryRun=true` (the default), a check: each dataset is read through its API connection and through the REST connection it would get, one read at a time with a pause between reads and a limit on the whole run, and the rows are compared (column names, row count, the first 1,000 rows); nothing changes. With `dryRun=false`, the same check, then for each API connection a REST connection is made (shared for reading with the owners of the datasets it takes; a 120 s timeout and the server's file limit, as before) and each dataset whose rows were the same is switched to it, refused if it changed meanwhile. The report has counts, column names and where rows differ, never a value or a header value. A check or move already running is returned instead.",
+        "parameters": [
+          { "name": "dryRun", "in": "query", "schema": { "type": "boolean", "default": true } }
+        ],
+        "responses": {
+          "202": { "description": "Started", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ApiConnectionMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move/undo": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "undoApiConnectionMove",
+        "summary": "Move datasets back to their API connections",
+        "description": "Administrators only (CWBA-1055). Every moved dataset reads through its API connection again, and the REST connections the move made that no dataset reads are deleted. Each dataset gets an audit line.",
+        "responses": {
+          "200": { "description": "How many datasets", "content": { "application/json": { "schema": { "type": "object", "properties": { "datasets": { "type": "integer" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/api-connections/move/finish": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "finishApiConnectionMove",
+        "summary": "Finish a move of API connections",
+        "description": "Administrators only (CWBA-1055). The moved datasets forget their API connection, and each API connection no dataset reads any more is removed; undo is no longer possible. Connections other datasets still read stay.",
+        "responses": {
+          "200": { "description": "How many datasets", "content": { "application/json": { "schema": { "type": "object", "properties": { "datasets": { "type": "integer" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/staging/move": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "moveStaging",
+        "summary": "Move the data of datasets loaded from files to another database",
+        "description": "Administrators only. With `dryRun=true` (the default) nothing changes: the answer lists each dataset loaded from a file, its rows, whether its files are still there to load it again, and whether it can move and why not. With `dryRun=false` the move starts in the background (202) and runs a dataset at a time: its table is copied to the connection `to`, the row counts are compared, the dataset is switched to the copy (refused if it changed meanwhile) and, if published, republished under the same names. The old table is kept until the move is finished. A dataset that fails or is loading keeps its old table and goes on working; running the move again moves what is left. From then on uploaded files load into `to`. The server's own databases, and moves between different database products, are refused. Each dataset moved is recorded in the audit log (`org.pentaho.platform.datasets.audit`).",
+        "parameters": [
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "string" }, "description": "The connection to move to, such as Datasets." },
+          { "name": "schema", "in": "query", "schema": { "type": "string" }, "description": "The schema on it; empty for the connection's default." },
+          { "name": "dryRun", "in": "query", "schema": { "type": "boolean", "default": true } }
+        ],
+        "responses": {
+          "200": { "description": "What the move would do", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingMove" } } } },
+          "202": { "description": "Started; or the move already running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      },
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getStagingMove",
+        "summary": "The move of uploaded data running now, or the last one",
+        "description": "Administrators only. Each dataset's state (READY, MOVED, SKIPPED, FAILED) with its reason or error.",
+        "responses": {
+          "200": { "description": "The move", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingMove" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/staging/move/undo": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "undoStagingMove",
+        "summary": "Move datasets back to where they were moved from",
+        "description": "Administrators only. Each moved dataset still reading the copy the move made goes back to its old table (republished if published), and the copy is dropped. A dataset loaded again since the move keeps its newer data (SKIPPED). Uploaded files load again where most of them came from. Refused (409) while a move runs. Each dataset gets an audit line.",
+        "responses": {
+          "200": { "description": "What happened to each moved dataset", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/StagingMoveOutcome" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "A move is running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/staging/move/finish": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "finishStagingMove",
+        "summary": "Finish a move: drop the old tables",
+        "description": "Administrators only. Drops each moved dataset's old table when it has the shape this server gives a dataset's tables and no dataset reads it (otherwise SKIPPED, with the reason, and left in place), and forgets it; undo is no longer possible. Refused (409) while a move runs. Each dataset gets an audit line.",
+        "responses": {
+          "200": { "description": "What happened to each moved dataset", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/StagingMoveOutcome" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "A move is running", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/settings/staging": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getStagingSettings",
+        "summary": "Where uploaded files are loaded",
+        "description": "The connection and schema in effect, what an administrator saved, and the defaults from data-access/settings.xml (`data-access-staging-jndi`, `data-access-staging-schema`) used for anything not saved. Needs the permission to manage datasets.",
+        "responses": {
+          "200": { "description": "The settings", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingState" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "setStagingSettings",
+        "summary": "Change where uploaded files are loaded",
+        "description": "Administrators only. Empty values go back to the settings.xml defaults. The connection must be one the server can open. Datasets already loaded keep their tables until they are next loaded, which moves them.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingSettings" } } } },
+        "responses": {
+          "200": { "description": "Saved", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StagingState" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" },
+          "500": { "$ref": "#/components/responses/Internal" },
+          "501": { "$ref": "#/components/responses/NotImplemented" }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/files/{name}/folders": {
+      "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "fileConnectionFolders",
+        "summary": "The subfolders of a folder of a file connection",
+        "description": "CWBA-367. For browsing under a connection's root: only a cloud connection shared with the caller, or a PDI connection an administrator allowed. Paths with .., an absolute path, %, $, backslashes and similar are refused.",
+        "parameters": [{ "name": "folder", "in": "query", "required": false, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The folders", "content": { "application/json": { "schema": { "type": "object", "properties": { "folders": { "type": "array", "items": { "type": "string" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listConnectorConnections",
+        "summary": "List the native connector connections",
+        "description": "CWBA-717. Connections on native (non-JDBC) connector plugins. Each shows its settings, whether each secret is saved (`secrets: {name: true}`), never a secret, its shares and whether its connector is installed. Needs Manage Data Sources and Create Content.",
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/ConnectorConnection" } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "description": "The file that holds them isn't administrator-only any more, or no longer reads: none is used or changed until it is restored" }
+        }
+      },
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "createConnectorConnection",
+        "summary": "Make a native connector connection",
+        "description": "Secrets go in `secrets` and are sealed with the server's key; a secret sent as a setting is refused. Shares grant READ and WRITE to roles and users. Needs Manage Data Sources and Create Content.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnectionChange" } } } },
+        "responses": {
+          "201": { "description": "Made", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnection" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/AlreadyExists" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listSharedConnectorConnections",
+        "summary": "The connector connections shared with you",
+        "description": "By name and connector, with what each share grants you; `access` keeps those granting READ or WRITE. Roles are read now.",
+        "parameters": [{ "name": "access", "in": "query", "required": false, "schema": { "enum": ["READ", "WRITE"] } }],
+        "responses": {
+          "200": { "description": "The connections", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" }, "connector": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/tables": {
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "listConnectorTables",
+        "summary": "The tables a connector connection shared with you offers",
+        "description": "CWBA-627. As you, who need Read on the connection; at most 5000. One answer whether the connection doesn't exist or isn't shared with you.",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The tables", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" } } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/columns": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "describeConnectorTable",
+        "summary": "A table's columns, through a connector connection shared with you",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": {
+          "200": { "description": "The columns", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object", "properties": { "name": { "type": "string" }, "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "DOUBLE", "BOOLEAN", "DATE", "TIMESTAMP", "TIMESTAMP_TZ", "BINARY", "JSON"] }, "nullable": { "type": "boolean" } } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/shared/{name}/preview": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "previewConnectorTable",
+        "summary": "A table's first rows, before a dataset is saved",
+        "parameters": [
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "default": 100 } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["name"], "properties": { "namespace": { "type": "array", "items": { "type": "string" } }, "name": { "type": "string" }, "columns": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": {
+          "200": { "description": "The rows", "content": { "application/json": { "schema": { "type": "object", "properties": { "columns": { "type": "array", "items": { "type": "object" } }, "rows": { "type": "array", "items": { "type": "array" } }, "truncated": { "type": "boolean" } } } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "422": { "description": "The connector failed; the reason never holds a secret" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/{id}": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "tags": ["Datasets"],
+        "operationId": "getConnectorConnection",
+        "summary": "A native connector connection, without its secrets",
+        "responses": {
+          "200": { "description": "The connection", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnection" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "put": {
+        "tags": ["Datasets"],
+        "operationId": "updateConnectorConnection",
+        "summary": "Change a native connector connection",
+        "description": "A secret left out keeps its saved value while the settings stay the same; \"\" removes it. When any setting changes, every saved secret must be sent again (422 on `secrets.<name>`). The connector can't change. A connection datasets read from can't be renamed (409).",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnectionChange" } } } },
+        "responses": {
+          "200": { "description": "Changed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnection" } } } },
+          "400": { "$ref": "#/components/responses/InvalidRequest" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Renamed while datasets read from it, or the file that holds the connections can't be trusted" },
+          "422": { "$ref": "#/components/responses/ValidationFailed" }
+        }
+      },
+      "delete": {
+        "tags": ["Datasets"],
+        "operationId": "deleteConnectorConnection",
+        "summary": "Delete a native connector connection",
+        "parameters": [{ "name": "confirm", "in": "query", "required": false, "schema": { "type": "boolean", "default": false } }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "description": "Datasets read from it (listed); send confirm=true to delete it anyway" }
+        }
+      }
+    },
+    "/data-access/api/v2/connector-connections/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testConnectorConnection",
+        "summary": "Test a native connector connection without saving it",
+        "description": "With id, the saved connection, whose secrets fill those left out of the body while the settings stay the same. The error never contains a secret. Needs Manage Data Sources and Create Content.",
+        "parameters": [{ "name": "id", "in": "query", "required": false, "schema": { "type": "string" } }],
+        "requestBody": { "required": false, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ConnectorConnectionChange" } } } },
+        "responses": {
+          "200": { "description": "Whether it works", "content": { "application/json": { "schema": { "type": "object", "properties": { "ok": { "type": "boolean" }, "error": { "type": "string" } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/data-access/api/v2/openapi.json": {
+      "get": {
+        "tags": ["About this API"],
+        "operationId": "getOpenApi",
+        "summary": "This document",
+        "security": [],
+        "responses": { "200": { "description": "OpenAPI 3.1", "content": { "application/json": {} } } }
+      }
+    },
+    "/data-access/api/v2/dataset-definition.schema.json": {
+      "get": {
+        "tags": ["About this API"],
+        "operationId": "getDefinitionSchema",
+        "summary": "The JSON Schema of a dataset definition",
+        "security": [],
+        "responses": { "200": { "description": "JSON Schema 2020-12", "content": { "application/schema+json": {} } } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "VersionNumber": { "name": "number", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } },
+      "DomainId": { "name": "domainId", "in": "path", "required": true, "description": "The metadata domain's id, such as \"Sales.xmi\"", "schema": { "type": "string", "minLength": 1 } },
+      "Id": {
+        "name": "id", "in": "path", "required": true,
+        "description": "The dataset's id: letters, digits, '.', '-' and '_', starting with a letter or digit, at most 100 characters",
+        "schema": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$" }
+      },
+      "IfMatch": {
+        "name": "If-Match", "in": "header", "required": true,
+        "description": "The ETag from your last read. `*` means whatever is current (use with care). Weak tags (W/\"…\") are accepted.",
+        "schema": { "type": "string" }
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match", "in": "header", "required": false,
+        "description": "An ETag you hold; answers 304 if the dataset still has that version",
+        "schema": { "type": "string" }
+      }
+    },
+    "headers": {
+      "ETag": { "description": "The dataset's version; send it back as If-Match", "schema": { "type": "string" } },
+      "SharingETag": { "description": "The sharing's version (starts with `acl-`); send it back as If-Match", "schema": { "type": "string" } }
+    },
+    "requestBodies": {
+      "Definition": {
+        "required": true,
+        "description": "A dataset definition. Drafts may leave out everything but `name`; validate lists what publishing needs.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetDefinition" } } }
+      }
+    },
+    "responses": {
+      "InvalidDefinition": { "description": "`invalid-definition`: the body is not a readable definition, or the id is not valid. `path` names the field.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "InvalidRequest": { "description": "`invalid-request`: the body can't be read. `path` names the field.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "ValidationFailed": { "description": "`validation-failed`: readable but incomplete or inconsistent; see `problems`", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Forbidden": { "description": "`forbidden`: you don't have permission", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotFound": { "description": "`not-found`: no such dataset, or none you may see", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "AlreadyExists": { "description": "`already-exists`: the id is taken", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "StaleVersion": { "description": "`stale-version`: it changed since you read it; read it again and reapply your change", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "VersionRequired": { "description": "`version-required`: send If-Match", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NotImplemented": { "description": "`not-implemented`: planned but not built yet", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "Internal": { "description": "`internal`: something else went wrong; the details are in the server log", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+    },
+    "schemas": {
+      "ConnectorConnection": {
+        "type": "object",
+        "description": "CWBA-717: a native connector connection as its managers see it; never a secret",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "connector": { "type": "string", "description": "The connector's id, as in its connector.json" },
+          "installed": { "type": "boolean", "description": "Whether its connector is installed now" },
+          "settings": { "type": "object", "additionalProperties": { "type": "string" } },
+          "secrets": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "Whether each secret is saved" },
+          "timeoutSeconds": { "type": "integer", "description": "The longest a call may take, in seconds, when shorter than the connector's limit (CWBA-1055)" },
+          "shares": { "type": "array", "items": { "type": "object", "properties": { "kind": { "enum": ["role", "user"] }, "name": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } },
+          "createdBy": { "type": "string" },
+          "created": { "type": "string" },
+          "changedBy": { "type": "string" },
+          "changed": { "type": "string" }
+        }
+      },
+      "ConnectorConnectionChange": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$" },
+          "connector": { "type": "string" },
+          "settings": { "type": "object", "additionalProperties": { "type": "string" } },
+          "secrets": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Write-only" },
+          "timeoutSeconds": { "type": "integer", "description": "1 to 3600 s, only ever shorter than the connector's limit; left out keeps the saved value, 0 goes back to the connector's limit (CWBA-1055)" },
+          "shares": { "type": "array", "maxItems": 200, "items": { "type": "object", "properties": { "kind": { "enum": ["role", "user"] }, "name": { "type": "string" }, "access": { "type": "array", "items": { "enum": ["READ", "WRITE"] } } } } }
+        }
+      },
+      "WizardSource": {
+        "type": "object",
+        "required": ["domainId", "kind", "status"],
+        "properties": {
+          "domainId": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+          "status": { "type": "string", "enum": ["READY", "UPGRADED", "UNREADABLE"] },
+          "reason": { "type": "string", "description": "Why it can't be upgraded (UNREADABLE)" },
+          "datasetId": { "type": "string", "description": "The dataset it was upgraded to (UPGRADED)" }
+        }
+      },
+      "WizardPreview": {
+        "type": "object",
+        "required": ["domainId", "kind", "notes"],
+        "properties": {
+          "domainId": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+          "datasetId": { "type": "string", "description": "Present once upgraded" },
+          "unreadable": { "type": "string", "description": "Why its saved state can't be read; then there is no definition" },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" },
+          "notes": { "type": "array", "items": { "type": "string" }, "description": "What the definition doesn't carry over" },
+          "publish": {
+            "type": "object",
+            "properties": {
+              "unpublishable": { "type": "string" },
+              "differences": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      },
+      "DatasetDefinition": { "$ref": "dataset-definition.schema.json" },
+      "Schedule": {
+        "type": "object",
+        "required": ["cron"],
+        "properties": {
+          "cron": { "type": "string", "description": "Quartz cron, seconds first; days of the week 1 = Sunday … 7 = Saturday. A six-field expression gets the year field (*). One the platform scheduler can't read is refused (400).", "example": "0 0 6 ? * 2-6" },
+          "timeZone": { "type": "string", "example": "Europe/Berlin" },
+          "jobId": { "type": "string", "readOnly": true },
+          "state": { "type": "string", "readOnly": true, "description": "NORMAL, PAUSED, BLOCKED, …" },
+          "owner": { "type": "string", "readOnly": true },
+          "nextRun": { "type": "string", "format": "date-time", "readOnly": true },
+          "lastRun": { "type": "string", "format": "date-time", "readOnly": true }
+        }
+      },
+      "Refresh": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "mode": { "type": "string", "enum": ["LOAD", "REPLACE", "APPEND", "WRITE"], "description": "WRITE: the rows were written to the dataset's connector table (CWBA-628)" },
+          "trigger": { "type": "string", "enum": ["USER", "SCHEDULE"] },
+          "user": { "type": "string" },
+          "runLog": { "type": "string", "description": "A transformation dataset (CWBA-78): its run's log, GET datasets/{id}/runlogs/{runLog}" },
+          "file": { "type": "string", "description": "The new file's name (REPLACE, APPEND)" },
+          "started": { "type": "string", "format": "date-time" },
+          "finished": { "type": "string", "format": "date-time" },
+          "state": { "type": "string", "enum": ["SUCCEEDED", "FAILED"] },
+          "rows": { "type": "integer" },
+          "error": { "type": "string" },
+          "warnings": { "type": "array", "items": { "type": "string" } },
+          "republished": { "type": "boolean", "description": "Whether the published domain and catalog were brought up to date" }
+        }
+      },
+      "DatasetImport": {
+        "type": "object",
+        "required": ["datasetId", "exists", "applied", "problems"],
+        "properties": {
+          "datasetId": { "type": "string" },
+          "exists": { "type": "boolean", "description": "Whether this server has a dataset with the id (updated) or not (created)" },
+          "applied": { "type": "boolean" },
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
+          "changes": { "type": "array", "items": { "$ref": "#/components/schemas/DatasetChange" }, "description": "What would change, or changed, in the dataset here" },
+          "versions": { "type": "integer", "description": "For a new dataset, how many published versions came with it" },
+          "published": { "type": "object" },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "VersionNote": { "type": "object", "properties": { "note": { "type": "string", "maxLength": 1000, "description": "Why it was published" } } },
+      "DatasetVersion": {
+        "type": "object",
+        "required": ["number", "author", "at"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1 },
+          "author": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" },
+          "note": { "type": "string" },
+          "restoredFrom": { "type": "integer", "description": "The version this one published again" },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" }
+        }
+      },
+      "DatasetChange": {
+        "type": "object",
+        "required": ["section", "kind"],
+        "properties": {
+          "section": { "enum": ["name", "description", "source", "columns", "dimensions", "measures", "relationships", "security"] },
+          "kind": { "enum": ["ADDED", "REMOVED", "CHANGED"] },
+          "name": { "type": "string", "description": "The column, dimension, measure, relationship or rule" },
+          "fields": { "type": "array", "items": { "type": "string" }, "description": "For a changed item, its properties that differ" },
+          "before": {},
+          "after": {}
+        }
+      },
+      "Published": {
+        "type": "object",
+        "required": ["domainId", "modelId", "catalogName", "analysis", "warnings"],
+        "properties": {
+          "domainId": { "type": "string", "description": "The metadata domain, as Interactive Reports and Report Designer name it" },
+          "modelId": { "type": "string", "description": "The reporting model in the domain" },
+          "catalogName": { "type": "string", "description": "The Mondrian catalog, also the cube's name in Analyzer" },
+          "analysis": { "type": "boolean", "description": "Whether a Mondrian catalog was published (the model has measures)" },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "What was published differently from the definition" }
+        }
+      },
+      "DatasetList": {
+        "type": "object",
+        "required": ["datasets"],
+        "properties": {
+          "canCertify": { "type": "boolean", "description": "Whether the caller may certify datasets" },
+          "datasets": { "type": "array", "description": "Certified first, then by name", "items": { "$ref": "#/components/schemas/DatasetSummary" } }
+        }
+      },
+      "DatasetSummary": {
+        "type": "object",
+        "required": ["id", "name", "version", "updated"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "owner": { "type": "string" },
+          "sourceType": { "type": "string", "enum": ["TABLES", "SQL", "FILE"] },
+          "version": { "type": "string", "description": "The same value as the dataset's ETag" },
+          "updated": { "type": "string", "format": "date-time" },
+          "published": {
+            "type": "object",
+            "description": "Present once the dataset has been published: the names reports find it by",
+            "properties": { "domainId": { "type": "string" }, "catalogName": { "type": "string" } }
+          },
+          "certification": {
+            "type": "object",
+            "description": "Present while the dataset is certified",
+            "properties": { "by": { "type": "string" }, "at": { "type": "string", "format": "date-time" }, "note": { "type": "string" } }
+          },
+          "upgraded": {
+            "type": "object",
+            "description": "Present when the dataset was upgraded from a Data Source Wizard source",
+            "properties": {
+              "from": { "type": "string", "enum": ["CSV", "SQL", "MULTI_TABLE"] },
+              "domainId": { "type": "string" },
+              "at": { "type": "string", "format": "date-time" }
+            }
+          },
+          "warning": {
+            "type": "object",
+            "description": "Present while the dataset's latest load has failed, so its data is older than it should be; cleared by the next load that succeeds",
+            "properties": {
+              "kind": { "const": "REFRESH_FAILED" },
+              "at": { "type": "string", "format": "date-time" },
+              "trigger": { "type": "string", "enum": ["USER", "SCHEDULE"] },
+              "message": { "type": "string" }
+            }
+          }
+        }
+      },
+      "Profile": {
+        "type": "object",
+        "required": ["rows", "truncated", "columns"],
+        "properties": {
+          "rows": { "type": "integer", "description": "Rows read" },
+          "truncated": { "type": "boolean", "description": "The source has more rows than were read" },
+          "typesFrom": { "type": "string", "enum": ["FILE", "DATABASE"], "description": "FILE: types detected from the text, with a confidence; DATABASE: the source's own types" },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "table": { "type": "string" },
+                "type": { "type": "string", "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+                "values": { "type": "integer" },
+                "empty": { "type": "integer" },
+                "distinct": { "type": "integer" },
+                "distinctAtLeast": { "type": "boolean", "description": "More distinct values than were counted (10,000): distinct is a lower bound" },
+                "typeConfidence": { "type": "number", "description": "Share (0 to 1) of non-empty values that read as type" },
+                "min": { "type": ["string", "number"] },
+                "max": { "type": ["string", "number"] },
+                "minLength": { "type": "integer" },
+                "maxLength": { "type": "integer" },
+                "histogram": {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "enum": ["RANGE", "TOP"] },
+                    "approximate": { "type": "boolean" },
+                    "bins": { "type": "array", "items": { "type": "object", "properties": { "from": { "type": "number" }, "to": { "type": "number" }, "value": { "type": "string" }, "count": { "type": "integer" } } } }
+                  }
+                },
+                "problems": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "enum": ["ALL_EMPTY", "MOSTLY_EMPTY", "TYPE_MISMATCH", "MOSTLY_NUMBERS", "CONSTANT"] },
+                      "share": { "type": "number" },
+                      "examples": { "type": "array", "items": { "type": "object", "properties": { "value": { "type": "string" }, "line": { "type": "integer" } } } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "Sample": {
+        "type": "object",
+        "required": ["columns", "rows", "truncated"],
+        "properties": {
+          "columns": { "type": "array", "items": { "$ref": "#/components/schemas/SourceColumn" } },
+          "rows": { "type": "array", "items": { "type": "array", "items": { "type": ["string", "number", "boolean", "null"] } } },
+          "truncated": { "type": "boolean", "description": "The source has more rows than were returned" },
+          "sheets": { "type": "array", "items": { "type": "string" }, "description": "An Excel workbook's sheets, in order, so the one to read (source.file.sheet) can be chosen; absent for other sources" }
+        }
+      },
+      "SourceColumn": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string", "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+          "sourceType": { "type": "string", "description": "The database's type name, or for a file the detected format mask" },
+          "nullable": { "type": "boolean" },
+          "table": { "type": "string", "description": "For a TABLES source, the table the column belongs to" }
+        }
+      },
+      "StagedTable": {
+        "type": "object",
+        "required": ["connection", "table", "rows", "columns", "warnings"],
+        "properties": {
+          "connection": { "type": "string", "description": "The staging connection" },
+          "table": { "type": "string", "description": "The new table, as `schema.table` when a staging schema is set" },
+          "rows": { "type": "integer", "minimum": 0 },
+          "columns": { "type": "array", "items": { "$ref": "#/components/schemas/StagedColumn" } },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "What was loaded differently from what was detected; at most 20" }
+        }
+      },
+      "StagedColumn": {
+        "type": "object",
+        "required": ["sourceName", "name", "type", "sqlType"],
+        "properties": {
+          "sourceName": { "type": "string", "description": "The column's name in the file" },
+          "name": { "type": "string", "description": "The column's name in the table: letters, digits and underscores" },
+          "type": { "type": "string", "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+          "sqlType": { "type": "string", "description": "The type the column was created with, in the staging database's terms" }
+        }
+      },
+      "TableList": {
+        "type": "object",
+        "required": ["tables", "truncated"],
+        "properties": {
+          "tables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "type", "qualifiedName"],
+              "properties": {
+                "schema": { "type": "string" },
+                "name": { "type": "string" },
+                "type": { "type": "string", "description": "TABLE or VIEW" },
+                "qualifiedName": { "type": "string", "description": "`schema.name`, or `name` without a schema: what a TABLES source lists" }
+              }
+            }
+          },
+          "truncated": { "type": "boolean", "description": "The connection has more tables than were listed" }
+        }
+      },
+      "StagingMove": {
+        "type": "object",
+        "properties": {
+          "to": { "type": "string" },
+          "schema": { "type": "string" },
+          "state": { "type": "string", "enum": ["DRY_RUN", "RUNNING", "DONE"] },
+          "by": { "type": "string" },
+          "started": { "type": "string", "format": "date-time" },
+          "finished": { "type": "string", "format": "date-time" },
+          "moved": { "type": "integer" },
+          "failed": { "type": "integer" },
+          "left": { "type": "integer", "description": "Datasets that can move and haven't yet." },
+          "wizardModels": { "type": "array", "items": { "type": "string" }, "description": "Data Source Wizard models from uploaded files that weren't upgraded to datasets; they stay where they are." },
+          "datasets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "connection": { "type": "string" },
+                "table": { "type": "string" },
+                "rows": { "type": "integer" },
+                "appended": { "type": "integer" },
+                "reloadable": { "type": "boolean", "description": "False when a file it was loaded from is gone: its data still moves, but it can't be loaded again." },
+                "published": { "type": "boolean" },
+                "canMove": { "type": "boolean" },
+                "reason": { "type": "string" },
+                "state": { "type": "string", "enum": ["READY", "MOVED", "SKIPPED", "FAILED"] },
+                "movedTo": { "type": "string" },
+                "error": { "type": "string" },
+                "warning": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "ApiConnectionMove": {
+        "type": "object",
+        "description": "A plan, check or move of API connections to the REST connector (CWBA-1055). Never a header value, a query value or row data.",
+        "properties": {
+          "state": { "type": "string", "enum": ["PLAN", "CHECKING", "MOVING", "DONE"] },
+          "by": { "type": "string" },
+          "started": { "type": "string" },
+          "finished": { "type": "string" },
+          "restInstalled": { "type": "boolean" },
+          "calls": { "type": "integer", "description": "Outside calls a check makes per run: three for each dataset that can be checked (the old read; the REST connector reads a page to learn the columns, then the rows)" },
+          "stoppedEarly": { "type": "boolean", "description": "The run reached its time limit; datasets not reached are NOT_CHECKED" },
+          "pending": { "type": "integer", "description": "Datasets moved earlier and not yet undone or finished, worked out again at each read" },
+          "finishRemoves": { "type": "array", "items": { "type": "string" }, "description": "The API connections finishing now would remove: moved from, and read by no dataset any more. Worked out again at each read, with the same rule finish uses" },
+          "moved": { "type": "integer" },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "moveTo": { "type": "string", "description": "The REST connection's name" },
+                "signIn": { "type": "string", "enum": ["NONE", "TOKEN", "PASSWORD", "API_KEY"] },
+                "headers": { "type": "array", "items": { "type": "string" }, "description": "Header names only" },
+                "canMove": { "type": "boolean" },
+                "reason": { "type": "string" },
+                "readersBefore": { "type": "string" },
+                "readersAfter": { "type": "array", "items": { "type": "string" } },
+                "datasets": { "type": "integer" },
+                "created": { "type": "boolean" }
+              }
+            }
+          },
+          "datasets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "owner": { "type": "string" },
+                "connection": { "type": "string" },
+                "path": { "type": "string" },
+                "query": { "type": "array", "items": { "type": "string" }, "description": "Query parameter names only" },
+                "resource": { "type": "string" },
+                "result": { "type": "string", "enum": ["NOT_CHECKED", "SAME", "DIFFERS", "CANT_MAP", "FAILS"] },
+                "detail": { "type": "string" },
+                "moved": { "type": "string", "enum": ["NO", "MOVED", "SKIPPED", "FAILED"] }
+              }
+            }
+          }
+        }
+      },
+      "StagingMoveOutcome": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "state": { "type": "string", "enum": ["MOVED", "SKIPPED", "FAILED"], "description": "MOVED: moved back (undo) or its old table dropped (finish)." },
+          "reason": { "type": "string" },
+          "warning": { "type": "string" }
+        }
+      },
+      "StagingSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "connection": { "type": "string", "description": "A database connection's name" },
+          "schema": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_$]{0,127}$" }
+        }
+      },
+      "StagingState": {
+        "type": "object",
+        "required": ["saved", "defaults"],
+        "properties": {
+          "connection": { "type": "string", "description": "In effect" },
+          "schema": { "type": "string", "description": "In effect" },
+          "saved": { "$ref": "#/components/schemas/StagingSettings" },
+          "defaults": { "$ref": "#/components/schemas/StagingSettings" },
+          "moved": { "type": "integer", "description": "For administrators: datasets moved to another database whose old tables are kept until the move is undone or finished (see /settings/staging/move)." }
+        }
+      },
+      "LoadJob": {
+        "type": "object",
+        "required": ["id", "datasetId", "state", "rowsRead", "rowsLoaded", "started"],
+        "properties": {
+          "id": { "type": "string" },
+          "datasetId": { "type": "string" },
+          "state": { "type": "string", "enum": ["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"] },
+          "rowsRead": { "type": "integer", "description": "Rows checked so far (first pass), updated every thousand rows" },
+          "rowsLoaded": { "type": "integer", "description": "Rows inserted so far (second pass), updated every thousand rows" },
+          "started": { "type": "string", "format": "date-time" },
+          "finished": { "type": "string", "format": "date-time" },
+          "table": { "$ref": "#/components/schemas/StagedTable" },
+          "version": { "type": "string", "description": "When it succeeded: the dataset's new version (ETag)" },
+          "error": { "$ref": "#/components/schemas/Error" }
+        }
+      },
+      "Validation": {
+        "type": "object",
+        "required": ["valid", "problems"],
+        "properties": {
+          "valid": { "type": "boolean" },
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } },
+          "warnings": { "type": "array", "items": { "type": "string" }, "description": "What wouldn't stop publishing but would make totals wrong: a join whose looked-up column repeats a value. Checked only when there are no problems." }
+        }
+      },
+      "PreviewRequest": {
+        "type": "object",
+        "properties": {
+          "fields": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Definition columns to group by" },
+          "measures": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "Names of the model's measures to total" },
+          "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
+          "definition": { "$ref": "#/components/schemas/DatasetDefinition" },
+          "asRole": { "type": "string", "description": "Administrators: the rows a member of this role would see under the dataset's row security (CWBA-75). Without it, the rows the caller would see." }
+        }
+      },
+      "DraftTable": {
+        "type": "object",
+        "required": ["ready", "loaded", "rows", "capped", "cap", "warnings"],
+        "properties": {
+          "ready": { "type": "boolean", "description": "Previews can read the file's rows now." },
+          "loaded": { "type": "boolean", "description": "The dataset is loaded (or isn't a file): previews read its own table." },
+          "rows": { "type": "integer", "description": "Rows in the temporary table." },
+          "capped": { "type": "boolean", "description": "The file has more rows than the table holds." },
+          "cap": { "type": "integer", "description": "The most rows the table holds (1000)." },
+          "warnings": { "type": "array", "items": { "type": "string" } },
+          "reason": { "type": "string", "description": "Why previews can't read the rows yet, in words to show." }
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "required": ["columns", "rows", "truncated", "millis"],
+        "properties": {
+          "columns": { "type": "array", "items": { "type": "object", "required": ["name", "label", "role", "type"], "properties": {
+            "name": { "type": "string", "description": "The definition column (FIELD) or the measure's name (MEASURE)" },
+            "label": { "type": "string" },
+            "role": { "enum": ["FIELD", "MEASURE"] },
+            "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+            "aggregation": { "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVERAGE", "MINIMUM", "MAXIMUM"] },
+            "format": { "type": "string" } } } },
+          "rows": { "type": "array", "items": { "type": "array", "items": {} } },
+          "truncated": { "type": "boolean", "description": "There were more rows than the limit" },
+          "millis": { "type": "integer", "description": "How long the preview took on the server" }
+        }
+      },
+      "Lineage": {
+        "type": "object",
+        "required": ["upstream", "published", "downstream", "hidden"],
+        "properties": {
+          "upstream": {
+            "type": "object",
+            "properties": {
+              "type": { "type": "string", "enum": ["FILE", "SQL", "TABLES"] },
+              "connection": { "type": "string" },
+              "tables": { "type": "array", "items": { "type": "string" } },
+              "sql": { "type": "string" },
+              "file": { "type": "string" },
+              "stagingTable": { "type": "string" },
+              "schedule": { "type": "string", "description": "The reload's cron expression." },
+              "upgradedFrom": { "type": "string" }
+            }
+          },
+          "published": { "type": "boolean" },
+          "domainId": { "type": "string" },
+          "catalogName": { "type": "string" },
+          "downstream": { "type": "array", "items": { "$ref": "#/components/schemas/LineageReport" } },
+          "hidden": { "type": "integer", "description": "Reports the caller can't open that use it too." },
+          "scannedAt": { "type": "string" },
+          "scanned": { "type": "integer" },
+          "scanMillis": { "type": "integer" }
+        }
+      },
+      "LineageReport": {
+        "type": "object",
+        "required": ["path", "title", "type"],
+        "properties": {
+          "path": { "type": "string" },
+          "title": { "type": "string" },
+          "type": { "type": "string", "description": "The file's extension: prpt, prpti, xanalyzer, cda, xdash, xview, xtable, xboard." },
+          "via": { "type": "string", "description": "For a dashboard: the report on it that uses the dataset." },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string", "enum": ["DOMAIN", "CATALOG"] },
+                "name": { "type": "string" },
+                "model": { "type": "string" },
+                "fields": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      },
+      "Impact": {
+        "type": "object",
+        "required": ["removed", "affected", "hidden"],
+        "properties": {
+          "removed": { "type": "array", "items": { "type": "string" } },
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": { "type": "string" },
+                "title": { "type": "string" },
+                "type": { "type": "string" },
+                "via": { "type": "string" },
+                "missing": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "hidden": { "type": "integer" }
+        }
+      },
+      "AssistantSettings": {
+        "type": "object",
+        "required": ["enabled", "provider", "apiKeySet", "sendsData"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "BEDROCK", "ON_PREM"], "description": "The AI provider shared by all assistants, NONE while it isn't set up. ON_PREM: any other OpenAI-compatible endpoint." },
+          "providerLabel": { "type": "string", "description": "The provider's name as shown to administrators, such as AWS Bedrock." },
+          "model": { "type": "string", "description": "The model; for AZURE_OPENAI, the deployment." },
+          "apiKeySet": { "type": "boolean", "description": "Whether the shared AI provider is set up completely." },
+          "sendsData": { "type": "boolean", "description": "Whether suggestions send anything outside the server (every provider but ON_PREM)." }
+        }
+      },
+      "AssistantTest": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "error": { "type": "string", "description": "When it failed: the provider's own words, without any key." }
+        }
+      },
+      "AssistantSettingsChange": {
+        "type": "object",
+        "required": ["enabled"],
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean" }
+        }
+      },
+      "AiProviders": {
+        "type": "object",
+        "required": ["provider", "keySaved", "ready", "missing", "providers"],
+        "properties": {
+          "provider": { "type": ["string", "null"], "enum": ["claude", "openai", "azure-openai", "gemini", "bedrock", "openai-compatible", null], "description": "null while none is chosen." },
+          "model": { "type": "string" },
+          "endpoint": { "type": "string", "description": "For azure-openai (https) and openai-compatible." },
+          "deployment": { "type": "string", "description": "For azure-openai." },
+          "apiVersion": { "type": "string", "description": "For azure-openai, such as 2024-10-21." },
+          "keySaved": { "type": "boolean", "description": "Whether an API key (for bedrock, a secret access key) is saved." },
+          "region": { "type": "string", "description": "For bedrock, such as us-east-1." },
+          "accessKeyId": { "type": "string", "description": "For bedrock." },
+          "sessionTokenSaved": { "type": "boolean", "description": "For bedrock: whether a session token is saved." },
+          "ready": { "type": "boolean" },
+          "missing": { "type": "array", "items": { "type": "string" }, "description": "What the provider still needs." },
+          "updatedBy": { "type": ["string", "null"] },
+          "updatedAt": { "type": "integer", "format": "int64" },
+          "problem": { "type": "string", "description": "Why the saved setting can't be used, if so." },
+          "providers": {
+            "type": "array",
+            "description": "The providers to choose from and the fields each one uses.",
+            "items": {
+              "type": "object",
+              "required": ["id", "label", "usesModel", "usesEndpoint", "usesDeployment", "needsKey", "usesAws"],
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "usesModel": { "type": "boolean" },
+                "usesEndpoint": { "type": "boolean" },
+                "usesDeployment": { "type": "boolean" },
+                "needsKey": { "type": "boolean" },
+                "usesAws": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "AiProvidersChange": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string", "enum": ["claude", "openai", "azure-openai", "gemini", "bedrock", "openai-compatible", ""], "description": "Empty for none." },
+          "model": { "type": "string" },
+          "endpoint": { "type": "string" },
+          "deployment": { "type": "string" },
+          "apiVersion": { "type": "string" },
+          "apiKey": { "type": "string", "description": "Left out or empty keeps the saved key (for the same provider)." },
+          "clearApiKey": { "type": "boolean", "description": "Removes the saved key (and a Bedrock session token)." },
+          "region": { "type": "string" },
+          "accessKeyId": { "type": "string" },
+          "secretAccessKey": { "type": "string", "description": "For bedrock, in place of apiKey." },
+          "sessionToken": { "type": "string" },
+          "clearSessionToken": { "type": "boolean" }
+        }
+      },
+      "Suggestions": {
+        "type": "object",
+        "required": ["provider", "sentData", "suggestions", "warnings"],
+        "properties": {
+          "provider": { "type": "string", "enum": ["NONE", "CLAUDE", "OPENAI", "AZURE_OPENAI", "GEMINI", "BEDROCK", "ON_PREM"], "description": "The AI provider that described the dataset; NONE for the rules alone." },
+          "sentData": { "type": "boolean", "description": "Whether anything about the dataset left the server." },
+          "explanation": { "type": "string" },
+          "suggestions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "source", "title", "change"],
+              "properties": {
+                "id": { "type": "string", "description": "Stable for the same proposal." },
+                "kind": { "type": "string", "enum": ["TYPE", "MEASURE", "HIERARCHY", "DESCRIPTION", "JOIN"] },
+                "source": { "type": "string", "enum": ["RULES", "MODEL"] },
+                "title": { "type": "string" },
+                "reason": { "type": "string" },
+                "change": {
+                  "type": "object",
+                  "description": "TYPE {column, type}; MEASURE {measure: {name, column, aggregation, format?}}; HIERARCHY {dimension: {name, levels, time?}}; DESCRIPTION {column | measure, description}; JOIN {relationship}."
+                }
+              }
+            }
+          },
+          "warnings": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "JoinSuggestion": {
+        "type": "object",
+        "required": ["fromTable", "fromColumn", "toTable", "toColumn", "reason"],
+        "description": "A join read from its many side: fromTable.fromColumn looks up toTable.toColumn.",
+        "properties": {
+          "fromTable": { "type": "string" },
+          "fromColumn": { "type": "string" },
+          "toTable": { "type": "string" },
+          "toColumn": { "type": "string" },
+          "reason": { "enum": ["FOREIGN_KEY", "NAME"], "description": "FOREIGN_KEY: the database declares it. NAME: the column is named like the other table's one-column primary key." }
+        }
+      },
+      "Sharing": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "restricted": { "type": "boolean", "default": false, "description": "false: everyone with the data-access view permission. true: only the entries, the owner and administrators." },
+          "entries": { "type": "array", "maxItems": 500, "items": { "$ref": "#/components/schemas/ShareEntry" } }
+        },
+        "example": { "restricted": true, "entries": [{ "recipient": "suzy", "type": "USER", "access": "WRITE" }, { "recipient": "Sales", "type": "ROLE", "access": "READ" }] }
+      },
+      "ShareEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["recipient", "type", "access"],
+        "properties": {
+          "recipient": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "type": { "type": "string", "enum": ["USER", "ROLE"] },
+          "access": { "type": "string", "enum": ["READ", "WRITE"], "description": "READ: see and use it. WRITE: also change and delete it." }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": ["path", "message"],
+        "properties": {
+          "path": { "type": "string", "description": "The field at fault, such as `columns[1].name`; empty for the whole body" },
+          "message": { "type": "string" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["invalid-definition", "invalid-request", "validation-failed", "source-failed", "forbidden", "not-found", "already-exists", "conflict", "in-use", "stale-version", "version-required", "too-large", "unsupported-file", "busy", "not-implemented", "internal"]
+          },
+          "message": { "type": "string" },
+          "path": { "type": "string" },
+          "problems": { "type": "array", "items": { "$ref": "#/components/schemas/Problem" } }
+        }
+      }
+    }
+  }
+}
