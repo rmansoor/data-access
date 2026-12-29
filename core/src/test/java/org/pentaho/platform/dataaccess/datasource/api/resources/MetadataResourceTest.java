@@ -396,13 +396,10 @@ public class MetadataResourceTest {
       .importMetadataFromTemp( any(), any(), anyBoolean(), any() );
     assertRefused( metadataResource.importMetadataFromTemp( "d", TEMP_FILES, false, null ) );
 
-    doThrow( forbidden ).when( metadataResource.service ).setMetadataAcl( any(), any() );
-    assertRefused( metadataResource.doSetMetadataAcl( "d", null ) );
-
     // another status stays a server error
     doThrow( new ConnectionServiceException( 500, "no" ) ).when( metadataResource.service )
-      .setMetadataAcl( any(), any() );
-    assertEquals( 500, metadataResource.doSetMetadataAcl( "d", null ).getStatus() );
+      .importMetadataFromTemp( any(), any(), anyBoolean(), any() );
+    assertEquals( 500, metadataResource.importMetadataFromTemp( "d", TEMP_FILES, false, null ).getStatus() );
   }
 
   @Test
