@@ -117,33 +117,56 @@ public class DatasetPreviewTest {
         if ( "close".equals( method.getName() ) ) {
           return null;
         }
-        Object out = method.invoke( db, args );
+        if ( "prepareStatement".equals( method.getName() ) ) {
+          // CWBA-1256: the preview describes its prepared statement before it runs it. The query is noted when it is
+          // sent, as the database may refuse it already when it is prepared.
+          queries.add( (String) args[ 0 ] );
+        }
+        Object out;
+        try {
+          out = method.invoke( db, args );
+        } catch ( java.lang.reflect.InvocationTargetException e ) {
+          throw e.getCause();
+        }
         if ( "createStatement".equals( method.getName() ) ) {
-          Statement real = (Statement) out;
-          java.util.concurrent.CountDownLatch cancelled = new java.util.concurrent.CountDownLatch( 1 );
-          return Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { Statement.class }, ( p, m, a ) -> {
-            if ( "setQueryTimeout".equals( m.getName() ) || "setMaxRows".equals( m.getName() ) ) {
-              statementCalls.add( m.getName() + "=" + a[ 0 ] );
-            }
-            if ( "cancel".equals( m.getName() ) ) {
-              cancelled.countDown();
-              return null;
-            }
-            if ( "executeQuery".equals( m.getName() ) ) {
-              queries.add( (String) a[ 0 ] );
-              if ( slowNext.compareAndSet( true, false ) ) {
-                // A slow query: runs until it is cancelled.
-                started.countDown();
-                if ( cancelled.await( 10, java.util.concurrent.TimeUnit.SECONDS ) ) {
-                  throw new java.sql.SQLException( "Statement cancelled", "HY008" );
-                }
-              }
-            }
-            return m.invoke( real, a );
-          } );
+          return recording( Statement.class, (Statement) out );
+        }
+        if ( "prepareStatement".equals( method.getName() ) ) {
+          return recording( java.sql.PreparedStatement.class, (java.sql.PreparedStatement) out );
         }
         return out;
       } );
+  }
+
+  /** A statement that reports its timeout and row cap, and can be made slow until it is cancelled. */
+  private Object recording( Class<?> type, Statement real ) {
+    java.util.concurrent.CountDownLatch cancelled = new java.util.concurrent.CountDownLatch( 1 );
+    return Proxy.newProxyInstance( getClass().getClassLoader(), new Class<?>[] { type }, ( p, m, a ) -> {
+      if ( "setQueryTimeout".equals( m.getName() ) || "setMaxRows".equals( m.getName() ) ) {
+        statementCalls.add( m.getName() + "=" + a[ 0 ] );
+      }
+      if ( "cancel".equals( m.getName() ) ) {
+        cancelled.countDown();
+        return null;
+      }
+      if ( "executeQuery".equals( m.getName() ) ) {
+        if ( a != null ) {
+          queries.add( (String) a[ 0 ] );
+        }
+        if ( slowNext.compareAndSet( true, false ) ) {
+          // A slow query: runs until it is cancelled.
+          started.countDown();
+          if ( cancelled.await( 10, java.util.concurrent.TimeUnit.SECONDS ) ) {
+            throw new java.sql.SQLException( "Statement cancelled", "HY008" );
+          }
+        }
+      }
+      try {
+        return m.invoke( real, a );
+      } catch ( java.lang.reflect.InvocationTargetException e ) {
+        throw e.getCause();
+      }
+    } );
   }
 
   @After
