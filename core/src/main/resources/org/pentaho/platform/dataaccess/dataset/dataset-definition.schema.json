@@ -1,0 +1,349 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pentaho.com/schemas/dataset-definition/1.json",
+  "title": "Pentaho dataset definition",
+  "description": "A dataset's source, columns, model, relationships, row-level security and refresh. Version 1. The server checks references between parts (for example that a measure's column exists) beyond what this schema expresses.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "source", "columns"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "description": { "type": "string" },
+    "owner": { "type": "string" },
+    "source": { "$ref": "#/$defs/source" },
+    "columns": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/column" } },
+    "excludedColumns": {
+      "description": "The source's columns the author chose to leave out, so an edit can tell them from columns the source added since. Absent when not recorded.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/columnRef" }
+    },
+    "model": { "$ref": "#/$defs/model" },
+    "relationships": { "type": "array", "items": { "$ref": "#/$defs/relationship" } },
+    "security": { "$ref": "#/$defs/security" },
+    "refresh": { "$ref": "#/$defs/refresh" },
+    "connectorOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nativeConnection", "nativeTable", "mode"],
+      "description": "CWBA-628: where the dataset's loaded rows are written: a table of a native connector connection, which the caller and the owner need Write on. REPLACE only on connectors that replace in one transaction (they declare replace and transactions). UPSERT (CWBA-728) only on connectors that declare upsert, matched on keys: loaded columns of the dataset.",
+      "properties": {
+        "nativeConnection": { "type": "string", "minLength": 1 },
+        "nativeTable": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "namespace": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "name": { "type": "string", "minLength": 1 },
+            "columns": { "type": "array", "maxItems": 0, "description": "Not used here: the dataset's columns are written" }
+          }
+        },
+        "mode": { "enum": ["APPEND", "REPLACE", "UPSERT"] },
+        "keys": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "UPSERT only, and required for it: the dataset columns a row is matched on" },
+        "afterLoad": { "type": "boolean", "description": "Write after each successful load, scheduled ones included" }
+      }
+    },
+    "certification": {
+      "description": "Who certified the dataset as trusted, when and why. Set by the server (PUT .../certification); cleared when the dataset's content changes.",
+      "$ref": "#/$defs/certification"
+    },
+    "legacy": { "$ref": "#/$defs/legacy" }
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["TABLES", "SQL", "FILE"] },
+        "connection": { "type": "string", "minLength": 1 },
+        "tables": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+        "aliases": {
+          "type": "object",
+          "description": "TABLES: a table used more than once under other names, alias to table (\"schema.table\" or \"table\"), such as ORDER_DATE and SHIP_DATE for DIM_TIME. Each alias is listed in tables; columns, relationships and the model name the alias.",
+          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "sql": { "type": "string", "minLength": 1 },
+        "file": { "$ref": "#/$defs/file" }
+      },
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "TABLES" } } }, "then": { "required": ["connection", "tables"] } },
+        { "if": { "properties": { "type": { "const": "SQL" } } }, "then": { "required": ["connection", "sql"] } },
+        { "if": { "properties": { "type": { "const": "FILE" } } }, "then": { "required": ["file"] } }
+      ]
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format"],
+      "anyOf": [{ "required": ["path"] }, { "required": ["remote"] }],
+      "properties": {
+        "format": { "enum": ["CSV", "XLSX", "PARQUET", "JSON"] },
+        "remote": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Where the file comes from when it isn't uploaded (CWBA-77): the newest file matching pattern in folder of a PDI VFS connection, or what url answers on a named API connection. Credentials stay in the connections.",
+          "properties": {
+            "connection": { "type": "string", "minLength": 1, "description": "The connection's name: a Helix VFS connection (Administration › VFS connections) or a PDI VFS connection an administrator allowed for datasets" },
+            "connectionKind": { "enum": ["vfs", "pdi"], "description": "CWBA-393: which kind connection names, set by the server on save. vfs: a Helix VFS connection, read through IVfsConnectionService as the dataset's owner. pdi: a PDI VFS connection. Left out by a dataset saved before; decided once by the name then." },
+            "connectionId": { "type": "string", "description": "CWBA-393: a Helix VFS connection's id, set by the server on save, so a rename doesn't break the dataset and another connection that takes the name isn't used in its place" },
+            "folder": { "type": "string", "description": "Bucket and prefix under the connection; empty or left out for its root" },
+            "pattern": { "type": "string", "description": "File names to consider, such as orders-*.csv; the newest is read" },
+            "apiConnection": { "type": "string", "minLength": 1, "description": "A named API connection: base URL and headers" },
+            "url": { "type": "string", "description": "Path and query under the API connection's base URL" },
+            "transformation": { "type": "string", "minLength": 1, "description": "A PDI transformation's repository path (CWBA-78); each load runs it" },
+            "step": { "type": "string", "description": "The transformation's step whose rows the dataset reads" },
+            "parameters": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values for the transformation's parameters" },
+            "dataServiceConnection": { "type": "string", "description": "CWBA-197: for a transformation, a PDI Data Services connection to query it through live; nothing is fetched, loaded or scheduled, and parameters are not allowed. Administrators only. Every report query runs the transformation (a dashboard with 8 widgets runs it 8 times at once), so live mode is for small, fast transformations; stage anything heavier." },
+            "transformationVersion": { "type": "string", "description": "The transformation file's version an administrator approved by saving the dataset; set by the server. A run of another version is refused." },
+            "nativeConnection": { "type": "string", "minLength": 1, "description": "CWBA-627: a native connector connection by name; each load reads nativeTable through it as the dataset's owner, who needs Read on it, and stages the rows" },
+            "nativeTable": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "description": "The table the connector connection reads",
+              "properties": {
+                "namespace": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Such as a schema or a database; the connector's default when empty" },
+                "name": { "type": "string", "minLength": 1 },
+                "columns": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "The columns to read, in this order; all when empty" }
+              }
+            },
+            "onlyNew": { "type": "boolean", "description": "Scheduled reloads load only when a newer file arrived" },
+            "lastFile": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The file the last fetch read; set by the server",
+              "properties": { "name": { "type": "string" }, "modified": { "type": "string" }, "size": { "type": "integer" }, "fetchedAt": { "type": "string" }, "rows": { "type": "integer" }, "runLog": { "type": "string" } }
+            }
+          }
+        },
+        "jsonPath": { "type": "string", "description": "JSON: where the rows are, such as data.items[*] or orders[*].lines[*]" },
+        "path": { "type": "string", "minLength": 1 },
+        "originalName": { "type": "string" },
+        "encoding": { "type": "string" },
+        "delimiter": { "type": "string", "minLength": 1, "maxLength": 1 },
+        "enclosure": { "type": "string", "maxLength": 1 },
+        "headerRow": { "type": "boolean" },
+        "sheet": { "type": "string", "description": "XLSX: the sheet to read; the first when not set" },
+        "startRow": { "type": "integer", "minimum": 1, "description": "XLSX: the row the table starts at, from 1" },
+        "appended": {
+          "type": "array",
+          "description": "Files appended after this one, loaded after it in order; set by the server",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path"],
+            "properties": { "path": { "type": "string" }, "originalName": { "type": "string" } }
+          }
+        },
+        "stagingTable": { "type": "string" },
+        "keptTable": { "type": "string", "readOnly": true, "description": "A Data Source Wizard table an administrator kept at upgrade; set by the server only" },
+        "movedFrom": {
+          "type": "object",
+          "readOnly": true,
+          "description": "Where the staged table was before an administrator moved it to another database (CWBA-413), kept until the move is undone or finished; set by the server only",
+          "properties": {
+            "connection": { "type": "string" },
+            "table": { "type": "string" },
+            "movedToConnection": { "type": "string" },
+            "movedTo": { "type": "string" },
+            "at": { "type": "string" },
+            "by": { "type": "string" }
+          }
+        },
+        "apiMove": {
+          "type": "object",
+          "readOnly": true,
+          "description": "The API connection this dataset read before an administrator moved it to the REST connector (CWBA-1055), kept until the move is undone or finished; set by the server only",
+          "properties": {
+            "apiConnection": { "type": "string" },
+            "url": { "type": "string" },
+            "jsonPath": { "type": "string" },
+            "connection": { "type": "string" },
+            "resource": { "type": "string" },
+            "at": { "type": "string" },
+            "by": { "type": "string" }
+          }
+        },
+        "stagedColumns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceName", "name"],
+            "properties": { "sourceName": { "type": "string" }, "name": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "table": { "type": "string" },
+        "sourceName": { "type": "string" },
+        "type": { "enum": ["STRING", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP"] },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "format": { "type": "string" },
+        "hidden": { "type": "boolean" },
+        "expression": { "type": "string", "minLength": 1, "description": "A calculated column (CWBA-74): worked out on each row from other columns of one table, such as [Quantity] * [Price]. It has no sourceName." },
+        "synonyms": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Other names people use for the column" }
+      }
+    },
+    "certification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "by": { "type": "string" },
+        "at": { "type": "string", "format": "date-time" },
+        "note": { "type": "string", "maxLength": 500 }
+      }
+    },
+    "columnRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceName"],
+      "properties": {
+        "table": { "type": "string", "minLength": 1 },
+        "sourceName": { "type": "string", "minLength": 1 }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dimensions": { "type": "array", "items": { "$ref": "#/$defs/dimension" } },
+        "measures": { "type": "array", "items": { "$ref": "#/$defs/measure" } }
+      }
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "levels"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "levels": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "time": { "type": "boolean" }
+      }
+    },
+    "measure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "description": "A column totalled with an aggregation, or a calculated measure (CWBA-74): an expression over other measures' totals, such as [Profit] / [Sales].",
+      "oneOf": [{ "required": ["column", "aggregation"] }, { "required": ["expression"] }],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "column": { "type": "string", "minLength": 1 },
+        "aggregation": { "enum": ["SUM", "COUNT", "COUNT_DISTINCT", "AVERAGE", "MINIMUM", "MAXIMUM"] },
+        "expression": { "type": "string", "minLength": 1 },
+        "format": { "type": "string" },
+        "description": { "type": "string" },
+        "synonyms": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "relationship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromTable", "fromColumn", "toTable", "toColumn", "joinType"],
+      "properties": {
+        "fromTable": { "type": "string", "minLength": 1 },
+        "fromColumn": { "type": "string", "minLength": 1 },
+        "toTable": { "type": "string", "minLength": 1 },
+        "toColumn": { "type": "string", "minLength": 1 },
+        "joinType": { "enum": ["INNER", "LEFT_OUTER"] },
+        "cardinality": { "enum": ["MANY_TO_ONE", "ONE_TO_ONE", "ONE_TO_MANY"] }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/rowRule" } }
+      }
+    },
+    "rowRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who sees which rows (reports only: a dataset with rules isn't offered to Analyzer). A role or a user sees rows whose column is one of values, or equals their user attribute; with allRows, every row. A rule with an attribute may name no role or user: it applies to everyone. Anyone no rule grants sees no rows.",
+      "properties": {
+        "role": { "type": "string", "minLength": 1 },
+        "user": { "type": "string", "minLength": 1 },
+        "column": { "type": "string", "minLength": 1 },
+        "values": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "attribute": { "type": "string", "minLength": 1, "description": "A session attribute of the user (such as region) the column must equal" },
+        "allRows": { "type": "boolean" }
+      },
+      "not": { "required": ["role", "user"] },
+      "oneOf": [
+        { "required": ["column", "values"], "anyOf": [{ "required": ["role"] }, { "required": ["user"] }] },
+        { "required": ["column", "attribute"] },
+        { "required": ["allRows"], "anyOf": [{ "required": ["role"] }, { "required": ["user"] }] }
+      ]
+    },
+    "refresh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["MANUAL", "SCHEDULED"] },
+        "cron": { "type": "string", "minLength": 1 },
+        "timeZone": { "type": "string" }
+      },
+      "if": { "properties": { "mode": { "const": "SCHEDULED" } } },
+      "then": { "required": ["cron"] }
+    },
+    "detached": {
+      "description": "Server-managed. When a published artifact was made independent of the dataset: publishing no longer replaces it and deleting the dataset leaves it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "by": { "type": "string" }
+      }
+    },
+    "legacy": {
+      "description": "Server-managed. Ids reports use to find the published dataset, kept across republishing; for a dataset upgraded from a Data Source Wizard source also what it was, when, and the wizard's category and field ids, which publishing keeps.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "domainId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "catalogName": { "type": "string" },
+        "cubeName": { "type": "string" },
+        "upgradedFrom": { "enum": [ "CSV", "SQL", "MULTI_TABLE" ] },
+        "upgradedAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "domainDetached": { "$ref": "#/$defs/detached" },
+        "catalogDetached": { "$ref": "#/$defs/detached" },
+        "categoryIds": { "type": "array", "items": { "$ref": "#/$defs/legacyCategoryId" } },
+        "columnIds": { "type": "array", "items": { "$ref": "#/$defs/legacyColumnId" } }
+      }
+    },
+    "legacyCategoryId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "id" ],
+      "properties": {
+        "table": { "type": "string" },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "legacyColumnId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "sourceName", "id" ],
+      "properties": {
+        "table": { "type": "string" },
+        "sourceName": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
