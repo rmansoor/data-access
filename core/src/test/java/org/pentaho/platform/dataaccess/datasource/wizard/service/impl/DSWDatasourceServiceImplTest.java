@@ -52,7 +52,6 @@ import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
 import org.pentaho.platform.dataaccess.datasource.beans.SerializedResultSet;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.CsvFileInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.DatasourceDTO;
-import org.pentaho.platform.dataaccess.datasource.wizard.models.DatasourceModel;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ModelInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.DatasourceServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.SqlQueriesNotSupportedException;
@@ -753,13 +752,9 @@ public class DSWDatasourceServiceImplTest {
   public void testDeSerializeModelStateValidString() throws Exception {
     PentahoSystem.registerObjectFactory( new TestObjectFactory() );
 
-    DatasourceModel datasourceModel = spy( new DatasourceModel() );
-    doReturn( "testdatasource" ).when( datasourceModel ).generateTableName();
-    datasourceModel.setDatasourceName( "testDatasource" );
-    datasourceModel.setDatasourceType( DatasourceType.CSV );
-
-    DatasourceDTO dto = DatasourceDTO.generateDTO( datasourceModel );
-    assertNotNull( dto );
+    DatasourceDTO dto = new DatasourceDTO();
+    dto.setDatasourceName( "testDatasource" );
+    dto.setDatasourceType( DatasourceType.CSV );
 
     String serializedDTO = dswService.serializeModelState( dto );
     dswService.deSerializeModelState( serializedDTO );

@@ -24,7 +24,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.agilebi.modeler.ModelerMessagesHolder;
 import org.pentaho.agilebi.modeler.ModelerWorkspace;
-import org.pentaho.agilebi.modeler.gwt.GwtModelerWorkspaceHelper;
+import org.pentaho.agilebi.modeler.util.ModelerWorkspaceHelper;
 import org.pentaho.agilebi.modeler.util.SpoonModelerMessages;
 import org.pentaho.agilebi.modeler.util.TableModelerSource;
 import org.pentaho.database.model.IDatabaseConnection;
@@ -205,7 +205,7 @@ public class SerializeServiceIT {
     Domain domain = generateModel();
     ModelerService service = new ModelerService();
 
-    ModelerWorkspace model = new ModelerWorkspace(new GwtModelerWorkspaceHelper());
+    ModelerWorkspace model = new ModelerWorkspace(new ModelerWorkspaceHelper( "en_US" ));
     model.setModelName("ORDERS");
     model.setDomain(domain);
     model.getWorkspaceHelper().populateDomain(model);

@@ -22,10 +22,10 @@ import org.pentaho.database.model.DatabaseType;
 import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.database.model.IDatabaseConnectionPoolParameter;
 import org.pentaho.database.model.IDatabaseType;
-import org.pentaho.ui.database.event.DefaultDatabaseConnectionList;
-import org.pentaho.ui.database.event.DefaultDatabaseConnectionPoolParameterList;
-import org.pentaho.ui.database.event.DefaultDatabaseDialectList;
-import org.pentaho.ui.database.event.DefaultDatabaseTypesList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseConnectionList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseConnectionPoolParameterList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseDialectList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseTypesList;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.DeserializationFeature;
