@@ -577,8 +577,54 @@
             <user.timezone>UTC</user.timezone>
             <file.encoding>UTF-8</file.encoding>
             <java.locale.providers>COMPAT,SPI</java.locale.providers>
+            <poi.server.dir>${project.build.directory}/poi/server</poi.server.dir>
+            <poi.plugin.dir>${project.build.directory}/poi/plugin</poi.plugin.dir>
           </systemPropertyVariables>
         </configuration>
+      </plugin>
+      <plugin>
+        <!-- PluginClassLoaderPoiTest: the two Apache POI releases it loads side by side, as files -->
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <id>copy-poi-releases</id>
+            <phase>process-test-resources</phase>
+            <goals>
+              <goal>copy</goal>
+            </goals>
+            <configuration>
+              <artifactItems>
+                <!-- what Kettle ships, on the server's class path -->
+                <artifactItem>
+                  <groupId>org.apache.poi</groupId>
+                  <artifactId>poi</artifactId>
+                  <version>4.1.1</version>
+                  <outputDirectory>${project.build.directory}/poi/server</outputDirectory>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>org.apache.poi</groupId>
+                  <artifactId>poi-ooxml</artifactId>
+                  <version>4.1.1</version>
+                  <outputDirectory>${project.build.directory}/poi/server</outputDirectory>
+                </artifactItem>
+                <!-- what the plugin would carry in its lib -->
+                <artifactItem>
+                  <groupId>org.apache.poi</groupId>
+                  <artifactId>poi</artifactId>
+                  <version>5.5.1</version>
+                  <outputDirectory>${project.build.directory}/poi/plugin/lib</outputDirectory>
+                </artifactItem>
+                <artifactItem>
+                  <groupId>org.apache.poi</groupId>
+                  <artifactId>poi-ooxml</artifactId>
+                  <version>5.5.1</version>
+                  <outputDirectory>${project.build.directory}/poi/plugin/lib</outputDirectory>
+                </artifactItem>
+              </artifactItems>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <artifactId>maven-source-plugin</artifactId>
