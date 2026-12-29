@@ -17,6 +17,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import com.crosswalkdata.dataaccess.multipart.AclFormField;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_XML;
 import static jakarta.ws.rs.core.MediaType.WILDCARD;
@@ -193,7 +194,7 @@ public class MetadataResource {
                                                   @FormDataParam( "localeFiles" )
                                                   List<FormDataContentDisposition> localeFilesInfo,
                                                   @FormDataParam( DATASOURCE_ACL )
-                                                  RepositoryFileAclDto acl ) {
+                                                  FormDataBodyPart acl ) {
     return importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overwrite, localeFiles, localeFilesInfo,
       acl );
   }
@@ -273,10 +274,11 @@ public class MetadataResource {
       @FormDataParam( OVERWRITE_IN_REPOS ) Boolean overwrite,
       @FormDataParam( "localeFiles" ) List<FormDataBodyPart> localeFiles,
       @FormDataParam( "localeFiles" ) List<FormDataContentDisposition> localeFilesInfo,
-      @FormDataParam( DATASOURCE_ACL ) RepositoryFileAclDto acl ) {
+      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
+    RepositoryFileAclDto aclDto = AclFormField.read( acl );
     try {
       service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overwrite, localeFiles,
-          localeFilesInfo, acl );
+          localeFilesInfo, aclDto );
       return Response.status( CREATED ).build();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
@@ -311,11 +313,12 @@ public class MetadataResource {
                                             @FormDataParam( "localeFiles" )
                                             List<FormDataContentDisposition> localeFilesInfo,
                                             @FormDataParam( DATASOURCE_ACL )
-                                            RepositoryFileAclDto acl ) {
+                                            FormDataBodyPart acl ) {
+    RepositoryFileAclDto aclDto = AclFormField.read( acl );
     try {
       boolean overWriteInRepository = "True".equalsIgnoreCase( overwrite ) ? true : false;
       service.importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overWriteInRepository, localeFiles,
-          localeFilesInfo, acl );
+          localeFilesInfo, aclDto );
       return Response.ok().status( new Integer( SUCCESS ) ).type( MediaType.TEXT_PLAIN ).build();
     } catch ( PentahoAccessControlException e ) {
       return buildServerErrorResponse( e );
@@ -558,7 +561,7 @@ public class MetadataResource {
                                             @FormDataParam( "localeFiles" )
                                             List<FormDataContentDisposition> localeFilesInfo,
                                             @FormDataParam( DATASOURCE_ACL )
-                                            RepositoryFileAclDto acl ) {
+                                            FormDataBodyPart acl ) {
     return importMetadataDatasource( domainId, metadataFile, metadataFileInfo, overwrite, localeFiles, localeFilesInfo, acl );
   }
 

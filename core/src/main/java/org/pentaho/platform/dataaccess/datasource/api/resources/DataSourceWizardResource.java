@@ -17,6 +17,8 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import org.glassfish.jersey.media.multipart.FormDataBodyPart;
+import com.crosswalkdata.dataaccess.multipart.AclFormField;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_XML;
 import static jakarta.ws.rs.core.MediaType.WILDCARD;
@@ -232,9 +234,10 @@ public class DataSourceWizardResource {
       @FormDataParam( "metadataFile" ) InputStream metadataFile,
       @FormDataParam( "overwrite" ) @DefaultValue( "false" ) boolean overwrite,
       @FormDataParam( "checkConnection" ) @DefaultValue( "false" ) boolean checkConnection,
-      @FormDataParam( DATASOURCE_ACL ) RepositoryFileAclDto acl ) {
+      @FormDataParam( DATASOURCE_ACL ) FormDataBodyPart acl ) {
+    RepositoryFileAclDto aclDto = AclFormField.read( acl );
     try {
-      final String dswId = service.publishDsw( domainId, metadataFile, overwrite, checkConnection, acl );
+      final String dswId = service.publishDsw( domainId, metadataFile, overwrite, checkConnection, aclDto );
       return buildOkResponse( dswId );
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
