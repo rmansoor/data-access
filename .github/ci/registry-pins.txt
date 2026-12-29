@@ -5,4 +5,14 @@
 # build no longer resolves, fails the job. A published version never changes, so a new build of a source is a new
 # version: change the version in the poms and the line here together.
 # Format: <groupId>:<artifactId>:<version>[:<classifier>]  <sha256 of the jar>
-# Filled in once the platform modules (10.1.0.0-helix2), the modeler and xul-swt are published.
+# Platform modules: crosswalk-helix/helix-10.1-deps run 52588302489 (rmansoor/pentaho-platform helix-10.1 8dc2b6a2).
+pentaho:pentaho-platform-api:10.1.0.0-helix2  9af113b6df7fbb374d41359c89ea75e6b40870af1d72e4e9a32a2b90fd869285
+pentaho:pentaho-platform-core:10.1.0.0-helix2  1d32f8d2eb64e560e8c2ec78fe6586b66fda703682e0cd059ae648b197463b09
+pentaho:pentaho-platform-core:10.1.0.0-helix2:tests  3d2564156441537f1dc0b3fb6aed62bbccfee0c5edf6da80f26d74cc00cd4aaf
+pentaho:pentaho-platform-repository:10.1.0.0-helix2  1940cd6d57e1edc221e3205acb484f57ccadd89d449850f0bdde87d25ee56ce0
+pentaho:pentaho-platform-repository:10.1.0.0-helix2:tests  d636be9320c30666bfa7f19979eb3ac391075f4e0f07c9c05926ab5129e54f4c
+pentaho:pentaho-platform-extensions:10.1.0.0-helix2  fccc732054fc5b5c5d7d860a5156708eeaef2a82e3d53dbb5d5b4c10d4c4fce3
+# pentaho-modeler (pentaho/modeler 10.1 cee0fd31 plus patches/pentaho-modeler.patch): run 52607675211.
+pentaho:pentaho-modeler:10.1.0.0-helix1  af7ee952b5d4d904b6f84fdf865479b7a05bca818d0c7e4c5eba047161d53c76
+# helix-plugin-core v0.4.0: run 52557682335.
+org.pentaho.helix:helix-plugin-core:0.4.0  c32d2d8733f97811d993fcef96f2715931838b5edaa9cb2c807723247ced426f
