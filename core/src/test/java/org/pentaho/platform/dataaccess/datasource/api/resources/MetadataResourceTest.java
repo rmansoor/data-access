@@ -50,6 +50,8 @@ import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 
 public class MetadataResourceTest {
 
+  private static final String TEMP_FILES = "{\"xmiFileName\":\"a.xmi\",\"bundles\":[]}";
+
   private static MetadataResource metadataResource;
 
   private class MetadataResourceMock extends MetadataResource {
@@ -210,7 +212,7 @@ public class MetadataResourceTest {
     //Test 2
     PlatformImportException mockPlatformImportException = mock( PlatformImportException.class );
     doThrow( mockPlatformImportException ).when( metadataResource.service )
-      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, true, localeFiles,
+      .importMetadataDatasource( domainId, metadataFile, metadataFileInfo, false, localeFiles,
         localeFilesInfo, null );
     doReturn( 10 ).when( mockPlatformImportException ).getErrorStatus();
     doReturn( mockFileResource ).when( metadataResource ).createFileResource();
@@ -378,7 +380,7 @@ public class MetadataResourceTest {
   public void importMetadataFromTempRefusedAnswers403() throws Exception {
     doThrow( new PentahoAccessControlException( "secret path /etc/x" ) ).when( metadataResource.service )
       .importMetadataFromTemp( any(), any(), anyBoolean(), any() );
-    Response response = metadataResource.importMetadataFromTemp( "domainId", "{}", false, null );
+    Response response = metadataResource.importMetadataFromTemp( "domainId", TEMP_FILES, false, null );
     assertRefused( response );
     assertFalse( String.valueOf( response.getEntity() ).contains( "secret" ) );
     assertFalse( String.valueOf( response.getEntity() ).contains( "domainId" ) );
@@ -393,7 +395,7 @@ public class MetadataResourceTest {
 
     doThrow( forbidden ).when( metadataResource.service )
       .importMetadataFromTemp( any(), any(), anyBoolean(), any() );
-    assertRefused( metadataResource.importMetadataFromTemp( "d", "{}", false, null ) );
+    assertRefused( metadataResource.importMetadataFromTemp( "d", TEMP_FILES, false, null ) );
 
     doThrow( forbidden ).when( metadataResource.service ).setMetadataAcl( any(), any() );
     assertRefused( metadataResource.doSetMetadataAcl( "d", null ) );

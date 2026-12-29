@@ -334,8 +334,9 @@ public class DataSourceWizardResourceTest {
     String script = new String( java.nio.file.Files.readAllBytes( java.nio.file.Paths.get(
       "../assemblies/data-access-plugin/src/main/resources/resources/gwt/DatasourceEditor.nocache.js" ) ),
       java.nio.charset.StandardCharsets.UTF_8 );
-    assertTrue( script.contains( "dsw/logicalModels?context=" ) );
-    assertTrue( script.contains( "dsw/logicalModels?domainId=" ) );
+    assertTrue( script.contains( "datasource/dsw/" ) );
+    assertTrue( script.contains( "'logicalModels?context='" ) );
+    assertTrue( script.contains( "'logicalModels?domainId='" ) );
     assertEquals( "/data-access/api/datasource/dsw",
       DataSourceWizardResource.class.getAnnotation( jakarta.ws.rs.Path.class ).value() );
     assertEquals( "/logicalModels", DataSourceWizardResource.class
