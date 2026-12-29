@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+# sha256 of each artifact the data-access build takes from the helix-10.1 dependency registry (crosswalk-helix/helix-10.1-deps)
+# under a fixed release version. CI checks them after the build (check-registry-pins.py): a jar that differs, or that the
+# build no longer resolves, fails the job. A published version never changes, so a new build of a source is a new
+# version: change the version in the poms and the line here together.
+# Format: <groupId>:<artifactId>:<version>[:<classifier>]  <sha256 of the jar>
+# Filled in once the platform modules (10.1.0.0-helix2), the modeler and xul-swt are published.
