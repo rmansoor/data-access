@@ -1,31 +1,27 @@
 # Beispiel-Datasets
 
-Helix liefert einige Beispiel-Datasets mit (CWBA-525). Die Demo- und Testversions-Downloads installieren sie einmal, beim ersten Start eines neuen Servers, damit eine neue Installation etwas zum Ausprobieren hat. Ein Produktionsserver installiert keine, solange Sie sie nicht einschalten. Es sind gewöhnliche Datasets: Ein Administrator kann sie ändern, freigeben oder löschen wie jedes andere.
+Die Beispiel-Datasets von Helix kommen mit den **Beispielpaketen** (CWBA-1126): Das Paket jedes Unternehmens bringt seine eigenen mit. Ein Server installiert sie nur, wenn ein Administrator das Paket mit dem Plugin-Manager installiert. Ein Server ohne Beispielpakete hat kein Beispiel-Dataset. Es sind gewöhnliche Datasets: Ein Administrator kann sie wie jedes andere ändern, freigeben oder löschen.
 
 [English](sample-datasets.md)
 
-| Dataset | Daten | Zeigt |
-|---|---|---|
-| `healthcare-encounters-by-region` | Beispieldatenbank Healthcare | Zeilensicherheit: Die Rolle **Regional Analyst** sieht nur die Region West |
-| `saas-mrr-by-plan` | Beispieldatenbank SaaS (Flowboard) | Monatlich wiederkehrender Umsatz, Lizenzen und Netto-Neu-MRR nach Tarif und Monat |
-| `retail-sales-by-region` (seit Version 2 des Beispielsatzes) | Beispieldatenbank Retail | Zeilensicherheit: Die Rolle **Regional Analyst** sieht nur Kunden der Region West |
+| Dataset | Beispielpaket | Daten | Zeigt |
+|---|---|---|---|
+| `healthcare-encounters-by-region` | `samples-meridian-health` | Beispieldatenbank Healthcare | Zeilensicherheit: Die Rolle **Regional Analyst** sieht nur die Region West |
+| `saas-mrr-by-plan` | `samples-flowboard-saas` | Beispieldatenbank SaaS (Flowboard) | Monatlich wiederkehrender Umsatz, Lizenzen und neuer Netto-MRR nach Tarif und Monat |
+| `retail-sales-by-region` | `samples-retail` | Beispieldatenbank Retail | Zeilensicherheit: **Regional Analyst** sieht nur Kunden der Region West |
 
 ## Wie sie installiert werden
-- Der Installer läuft im Hintergrund, nachdem der Server gestartet ist. Er verzögert den Start nicht.
-- Er installiert und veröffentlicht die Datasets als **Administrator**: als der dem Namen nach erste Benutzer mit der Administratorrolle. Einen festen Benutzernamen verwendet er nie. Dieser Administrator wird ihr Eigentümer. Hat noch kein Benutzer die Rolle, wartet er, schreibt eine Warnung ins Log und versucht es alle 30 Sekunden erneut.
-- Er wartet auf die Beispielverbindungen (`Healthcare`, `SaaS`, `Retail`), die der Standardinhalt beim ersten Start anlegt. Ein Beispiel, dessen Verbindung fehlt, wartet, die anderen werden installiert. Nach einer halben Stunde hört er bis zum nächsten Start auf. Ein Server, der vor dem Retail-Beispiel eingerichtet wurde, hat keine Verbindung `Retail`: Importieren Sie `samples.zip` (oder legen Sie die Verbindung an), um das Retail-Beispiel zu erhalten.
-- Ein Dataset, dessen ID schon vergeben ist, bleibt unverändert.
+- Der Beispiel-Importer der Plattform installiert die Datasets eines Pakets beim Start nach der Installation des Pakets, nach der Verbindung des Pakets (`Healthcare`, `SaaS`, `Retail`). Den Start hält das nicht auf.
+- Dieses Plugin legt jedes Dataset an, prüft und veröffentlicht es, als **Administrator**: der erste Benutzer, nach Namen ohne Groß- und Kleinschreibung, der die Administratorrolle hat. Dieser Administrator wird Eigentümer. Solange niemand die Rolle hat, warten die Datasets, und der nächste Start versucht es erneut.
+- Der Importer vermerkt jedes Dataset im Datensatz des Pakets (`/etc/samples/<Paket>.json`). Ein gelöschtes Dataset wird **nicht** erneut installiert, auch nicht von einer neuen Version des Pakets.
+- Ein Dataset, dessen ID schon vergeben ist, bleibt, wie es ist.
+- Eine neue Version eines Pakets ersetzt ein Dataset nur, wenn niemand es geändert hat. Das Entfernen des Pakets entfernt ein unverändertes Dataset, außer Berichte verwenden, was es veröffentlicht hat.
 
-## Die Markierung
-Der Installer vermerkt im Repository unter `/etc/datasets/samples-installed.json`, was er installiert hat: die Version des Beispielsatzes und die ID jedes installierten Beispiels mit der Version, die es gebracht hat. Eine ID bleibt dauerhaft vermerkt. Ein gelöschtes Beispiel wird deshalb weder beim nächsten Start noch von einer späteren Helix-Version wieder angelegt. Eine spätere Version mit neuen Beispielen installiert nur die neuen.
+## Server, die die Beispiel-Datasets schon hatten
+Vor CWBA-1126 installierte dieses Plugin die Beispiel-Datasets selbst, wenn der Server mit `helix.samples.install=true` (oder `HELIX_SAMPLES_INSTALL=true`) startete, und vermerkte sie in `/etc/datasets/samples-installed.json`. Diese Einstellung gibt es nicht mehr: Sie wird ignoriert. Bekommt ein solcher Server die Beispielpakete, liest der Importer diese Datei einmal: Ein darin aufgeführtes Dataset übernimmt sein Paket, und eines, das ein Administrator gelöscht hat, bleibt gelöscht. Die Datei bleibt, wie sie ist.
 
-## Ein- und Ausschalten
-Der Installer ist standardmäßig **aus**, also auch im Download für Produktionsserver. Er läuft nur, wenn der Server mit `-Dhelix.samples.install=true` (zum Beispiel in `JAVA_OPTS_EXTRA`) oder mit der Umgebungsvariable `HELIX_SAMPLES_INSTALL=true` startet. Nur der Wert `true` schaltet ihn ein. Die Eigenschaft hat Vorrang vor der Umgebungsvariable: `-Dhelix.samples.install=false` lässt ihn aus, egal was die Variable sagt. Ein Demo- oder Testversions-Download wird mit `true` gebaut, der normale Server-Download nicht.
+## Zeilensicherheit in den Beispielen Healthcare und Retail
+`healthcare-encounters-by-region` und `retail-sales-by-region` haben dieselben Zeilenregeln, auf der Region der Einrichtung und der Region des Kunden: **Regional Analyst** sieht die Region West; Administrator, Power User, Business Analyst, Report Author und Schedule Power User sehen alle Zeilen. Sobald ein Dataset eine Zeilenregel hat, sieht eine Rolle ohne Regel **keine Zeilen**. Der Beispielbenutzer `viewer` (ohne Rolle) sieht daher das Dataset, aber keine Daten. Das ist Absicht: Es zeigt die Regel. Die Pakete legen die Rolle Regional Analyst an. Die Beispielbenutzer werden unter Verwaltung › Server › Wartung › **Beispielbenutzer…** angelegt.
 
-Späteres Abschalten entfernt bereits installierte Beispiele nicht. Wird er für einen Server eingeschaltet, der ihn aus hatte, installiert dieser die Beispiele beim nächsten Start, sofern die Beispielverbindungen vorhanden sind.
-
-## Zeilensicherheit im Healthcare- und im Retail-Beispiel
-`healthcare-encounters-by-region` und `retail-sales-by-region` haben dieselben Zeilenregeln, auf die Region der Einrichtung bzw. des Kunden: **Regional Analyst** sieht die Region West; Administrator, Power User, Business Analyst, Report Author und Schedule Power User sehen alle Zeilen. Sobald ein Dataset irgendeine Zeilenregel hat, sieht eine Rolle ohne Regel **keine Zeilen**. Der Beispielbenutzer `viewer` (ohne Rolle) sieht das Dataset deshalb, aber keine Daten. Das ist Absicht: So wird die Regel sichtbar. Die Beispielbenutzer legen Sie unter Administration › Server › Wartung › **Beispielbenutzer…** an.
-
-## Log-Meldungen
-Die Meldungen beginnen mit `Sample datasets:` oder `Installed the sample dataset`. Sie kommen von den Loggern `org.pentaho.platform.dataaccess.dataset.service.SampleDatasets` und `…SampleDatasetsStarter`. Die mitgelieferte `log4j2.xml` des Servers zeigt für `org.pentaho` nur Fehler. Um sie zu sehen, fügen Sie diese beiden Logger mit Stufe `INFO` hinzu.
+## Protokollmeldungen
+Die Meldungen beginnen mit `Installed the dataset` oder `The dataset`, vom Logger `org.pentaho.platform.dataaccess.dataset.service.PackageDatasetInstaller`; die `log4j2.xml` des Servers zeigt ihn mit Stufe `INFO`. Die eigenen Zeilen des Beispiel-Importers (`Samples package …` und `helix.audit.samples`) sagen, was jeder Start getan hat.
