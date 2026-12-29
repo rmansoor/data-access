@@ -12,13 +12,15 @@ public final class DatasetPaths {
 
   public static final String ROOT = "/etc/datasets";
   public static final String DEFINITION_FILE = "dataset.json";
+  /** What an id may be: the rule of DatasetValidator, which comes with the dataset definition classes. */
+  static final String ID_PATTERN = "[A-Za-z0-9][A-Za-z0-9_.-]{0,99}";
 
   private DatasetPaths() {
   }
 
-  /** True when {@code id} is safe to use as a repository folder name (see {@link DatasetValidator}). */
+  /** True when {@code id} is safe to use as a repository folder name (the pattern {@link #ID_PATTERN}). */
   public static boolean isValidId( String id ) {
-    return id != null && id.matches( DatasetValidator.ID_PATTERN );
+    return id != null && id.matches( ID_PATTERN );
   }
 
   /** "/etc/datasets/{id}". */
