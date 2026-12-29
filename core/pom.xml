@@ -183,7 +183,7 @@
       <artifactId>mondrian</artifactId>
     </dependency>
     <dependency>
-      <groupId>eigenbase</groupId>
+      <groupId>net.hydromatic</groupId>
       <artifactId>eigenbase-xom</artifactId>
     </dependency>
     <dependency>
@@ -200,7 +200,8 @@
     </dependency>
     <dependency>
       <groupId>org.safehaus.jug</groupId>
-      <artifactId>jug-lgpl</artifactId>
+      <artifactId>jug</artifactId>
+      <classifier>asl</classifier>
     </dependency>
     <dependency>
       <groupId>org.dom4j</groupId>
