@@ -45,8 +45,9 @@ public class SqlSourceAdapter extends JdbcSourceSupport {
     String sql = SqlGuard.check( source.getSql() );
     return withConnection( source.getConnection(), c -> {
       // One row more than asked for, to tell whether there are more.
-      try ( PreparedStatement ps = capped( c.prepareStatement( sql ), limit + 1 ); ResultSet rs = ps.executeQuery() ) {
-        return JdbcValues.read( rs, JdbcValues.columns( rs.getMetaData(), null ), limit );
+      // The columns are read before the rows (CWBA-1256), so no metadata lookup runs while the cursor is open.
+      try ( PreparedStatement ps = capped( c.prepareStatement( sql ), limit + 1 ) ) {
+        return JdbcValues.sample( ps, null, limit );
       }
     } );
   }

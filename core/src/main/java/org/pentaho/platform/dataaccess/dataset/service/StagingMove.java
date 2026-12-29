@@ -483,10 +483,14 @@ public class StagingMove {
     DatabaseMetaData smd = source.getMetaData();
     DatabaseMetaData tmd = target.getMetaData();
     List<String> names = new ArrayList<>();
+    int[] largeText;
     StringBuilder ddl = new StringBuilder( "CREATE TABLE " ).append( CsvStager.qualified( tmd, into ) ).append( " (" );
     try ( Statement s = source.createStatement(); ResultSet r = s.executeQuery( "SELECT * FROM " + CsvStager.qualified( smd, table )
       + " WHERE 1 = 0" ) ) {
       ResultSetMetaData m = r.getMetaData();
+      // Read here, before the rows are read below: asking again while that cursor is open can need a second cursor on
+      // the connection, which CockroachDB refuses (CWBA-1256).
+      largeText = largeTextTypes( m, m.getColumnCount() );
       for ( int i = 1; i <= m.getColumnCount(); i++ ) {
         names.add( m.getColumnName( i ) );
         ddl.append( i == 1 ? "" : ", " ).append( CsvStager.quote( tmd, m.getColumnName( i ) ) ).append( ' ' ).append( type( m, i ) );
@@ -517,7 +521,6 @@ public class StagingMove {
         read.setFetchSize( BATCH );
         try ( ResultSet r = read.executeQuery( select.toString() ) ) {
           int width = names.size();
-          int[] largeText = largeTextTypes( r.getMetaData(), width );
           int pending = 0;
           while ( r.next() ) {
             for ( int c = 1; c <= width; c++ ) {

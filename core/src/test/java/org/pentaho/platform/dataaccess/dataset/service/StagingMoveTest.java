@@ -510,6 +510,42 @@ public class StagingMoveTest {
     largeTextMovesWhole( hibernate, refusesForeignClobs( h2 ) );
   }
 
+  /** CWBA-1256: the columns are read with the empty query, before the rows' cursor opens; CockroachDB refuses a second cursor. */
+  @Test
+  public void copyReadsTheColumnMetadataBeforeTheRowCursorOpens() throws Exception {
+    try ( Statement st = hibernate.createStatement() ) {
+      st.execute( "CREATE TABLE ORDER_CHECK (ID INTEGER NOT NULL, NAME VARCHAR(40), BODY CLOB)" );
+      st.execute( "INSERT INTO ORDER_CHECK VALUES (1, 'a', 'text'), (2, 'b', NULL)" );
+    }
+    List<String> events = new ArrayList<>();
+    Connection source = wrap( Connection.class, hibernate, ( method, result ) -> method.getName().equals( "createStatement" )
+      ? wrap( Statement.class, result, ( m, r ) -> m.getName().equals( "executeQuery" )
+          ? wrap( ResultSet.class, r, ( m2, r2 ) -> {
+              if ( m2.getName().equals( "getMetaData" ) ) {
+                events.add( "metadata" );
+              }
+              return r2;
+            } )
+          : r, ( m, args ) -> {
+            if ( m.getName().equals( "executeQuery" ) ) {
+              events.add( "query " + args[ 0 ] );
+            }
+          } )
+      : result );
+
+    assertEquals( 2, StagingMove.copy( source, "ORDER_CHECK", datasets, "ORDER_CHECK_COPY" ) );
+
+    int rowsQuery = -1;
+    for ( int i = 0; i < events.size(); i++ ) {
+      if ( events.get( i ).startsWith( "query " ) && !events.get( i ).contains( "1 = 0" ) ) {
+        rowsQuery = i;
+      }
+    }
+    assertTrue( "the rows were queried: " + events, rowsQuery > 0 );
+    assertTrue( "the columns were read first: " + events, events.subList( 0, rowsQuery ).contains( "metadata" ) );
+    assertFalse( "no metadata call once the rows' cursor is open: " + events, events.subList( rowsQuery, events.size() ).contains( "metadata" ) );
+  }
+
   private static Connection refusesForeignClobs( Connection real ) {
     return wrap( Connection.class, real, ( method, result ) -> result instanceof PreparedStatement
       ? wrap( PreparedStatement.class, result, ( m, r ) -> r, ( m, args ) -> {

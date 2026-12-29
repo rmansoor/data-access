@@ -30,7 +30,7 @@ import org.pentaho.platform.dataaccess.dataset.source.Sample;
 import org.pentaho.platform.dataaccess.dataset.source.SourceColumn;
 
 import java.sql.Connection;
-import java.sql.ResultSet;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.sql.Statement;
@@ -248,7 +248,7 @@ public final class DatasetPreview {
       throw new DatasetApiException( Code.INTERNAL, "", "The preview query could not be written: " + e.getMessage(), null, e );
     }
     Running mine = null;
-    try ( Connection c = connections.open( source.getConnection() ); Statement st = c.createStatement() ) {
+    try ( Connection c = connections.open( source.getConnection() ); PreparedStatement st = c.prepareStatement( sql ) ) {
       st.setQueryTimeout( TIMEOUT_SECONDS );
       st.setMaxRows( limit + 1 );
       if ( caller != null ) {
@@ -263,17 +263,16 @@ public final class DatasetPreview {
           }
         }
       }
-      try ( ResultSet rs = st.executeQuery( sql ) ) {
-        List<SourceColumn> read = JdbcValues.columns( rs.getMetaData(), null );
-        Sample s = JdbcValues.read( rs, read, limit );
-        List<PreviewColumn> typed = new ArrayList<>();
-        for ( int i = 0; i < columns.size(); i++ ) {
-          PreviewColumn pc = columns.get( i );
-          ColumnType type = pc.type != null ? pc.type : i < read.size() ? read.get( i ).getType() : ColumnType.STRING;
-          typed.add( new PreviewColumn( pc.name, pc.label, pc.role, type, pc.aggregation, pc.format ) );
-        }
-        return new Result( typed, s.getRows(), s.isTruncated(), ( System.nanoTime() - started ) / 1_000_000 );
+      // The columns are read before the rows (CWBA-1256), so no metadata lookup runs while the cursor is open.
+      Sample s = JdbcValues.sample( st, null, limit );
+      List<SourceColumn> read = s.getColumns();
+      List<PreviewColumn> typed = new ArrayList<>();
+      for ( int i = 0; i < columns.size(); i++ ) {
+        PreviewColumn pc = columns.get( i );
+        ColumnType type = pc.type != null ? pc.type : i < read.size() ? read.get( i ).getType() : ColumnType.STRING;
+        typed.add( new PreviewColumn( pc.name, pc.label, pc.role, type, pc.aggregation, pc.format ) );
       }
+      return new Result( typed, s.getRows(), s.isTruncated(), ( System.nanoTime() - started ) / 1_000_000 );
     } catch ( SQLException e ) {
       if ( mine != null && mine.superseded ) {
         throw new DatasetApiException( Code.SOURCE_FAILED, "", "A newer preview replaced this one", null, e );

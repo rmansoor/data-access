@@ -5,7 +5,11 @@ package org.pentaho.platform.dataaccess.dataset.source;
 
 import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.ColumnType;
 
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+
 import java.math.BigDecimal;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -16,6 +20,8 @@ import java.util.List;
 
 /** Maps JDBC types to dataset column types, and reads result rows as JSON-ready values. */
 public final class JdbcValues {
+
+  private static final Log LOG = LogFactory.getLog( JdbcValues.class );
 
   private JdbcValues() {
   }
@@ -60,6 +66,33 @@ public final class JdbcValues {
         table ) );
     }
     return columns;
+  }
+
+  /**
+   * The statement's columns, read before it runs, then up to {@code limit} of its rows (CWBA-1256).
+   * <p>
+   * Column metadata can need a statement of its own (PostgreSQL's driver looks up nullability and type names in the
+   * catalog). Asked while the query's result set is still open with a fetch size, that is a second open cursor on one
+   * connection: PostgreSQL allows it, CockroachDB refuses ("multiple active portals is in preview"). So the columns
+   * come first, from the prepared statement, and nothing asks the driver about them while rows are being read. A driver
+   * that can't describe a query before it runs gets the old order.
+   */
+  public static Sample sample( PreparedStatement ps, String table, int limit ) throws SQLException {
+    List<SourceColumn> columns = describe( ps, table );
+    try ( ResultSet rs = ps.executeQuery() ) {
+      return read( rs, columns != null ? columns : columns( rs.getMetaData(), table ), limit );
+    }
+  }
+
+  /** The columns the statement will return, read before it runs; null when the driver can't describe it before. */
+  static List<SourceColumn> describe( PreparedStatement ps, String table ) {
+    try {
+      ResultSetMetaData md = ps.getMetaData();
+      return md == null ? null : columns( md, table );
+    } catch ( SQLException | RuntimeException e ) {
+      LOG.debug( "The driver can't describe the query before it runs; reading its columns after", e );
+      return null;
+    }
   }
 
   /** Up to {@code limit} rows; the result says whether more were there. */
