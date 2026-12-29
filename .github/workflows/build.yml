@@ -67,7 +67,8 @@ jobs:
           fi
           echo "registry authentication OK"
       - name: Build and test
-        run: mvn -B -s .github/ci/settings.xml $REGISTRY_VERSIONS -Djacoco.skip=true -pl core -am install
+        # -Dhelix.ci: the platform helix2 poms leave out org.netbeans jars (not in any allowed repository) only with it
+        run: mvn -B -s .github/ci/settings.xml $REGISTRY_VERSIONS -Dhelix.ci -Djacoco.skip=true -pl core -am install
       - name: Registry jars match their pins
         run: python3 .github/ci/check-registry-pins.py .github/ci/registry-pins.txt
       - uses: actions/upload-artifact@v4
