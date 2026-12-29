@@ -321,11 +321,15 @@ public class MetadataResource {
           localeFilesInfo, aclDto );
       return Response.ok().status( new Integer( SUCCESS ) ).type( MediaType.TEXT_PLAIN ).build();
     } catch ( PentahoAccessControlException e ) {
-      return buildServerErrorResponse( e );
+      logger.error( e );
+      return Refusals.forbidden();
     } catch ( PlatformImportException e ) {
       return catchPlatformImportException( domainId, e );
     } catch ( Exception e ) {
       logger.error( e );
+      if ( Refusals.refused( e ) ) {
+        return Refusals.forbidden();
+      }
       return buildServerError001Response();
     }
   }
@@ -510,7 +514,8 @@ public class MetadataResource {
       service.importMetadataFromTemp( domainId, new MetadataTempFilesListDto( fileList ), overwrite, acl );
       return Response.ok( "UPLOADED" ).build();
     } catch ( PentahoAccessControlException e ) {
-      return buildServerErrorResponse( e );
+      logger.error( e );
+      return Refusals.forbidden();
     } catch ( PlatformImportException e ) {
       if ( e.getErrorStatus() == PlatformImportException.PUBLISH_PROHIBITED_SYMBOLS_ERROR ) {
         FileResource fr = createFileResource();
@@ -520,6 +525,9 @@ public class MetadataResource {
       }
     } catch ( Exception e ) {
       logger.error( e );
+      if ( Refusals.refused( e ) ) {
+        return Refusals.forbidden();
+      }
       return buildServerError001Response();
     }
   }
@@ -624,6 +632,9 @@ public class MetadataResource {
     } catch ( FileNotFoundException e ) {
       return Response.status( CONFLICT ).build();
     } catch ( Exception e ) {
+      if ( Refusals.refused( e ) ) {
+        return Refusals.forbidden();
+      }
       return buildServerErrorResponse();
     }
   }

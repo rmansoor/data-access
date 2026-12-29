@@ -28,6 +28,8 @@ import static jakarta.ws.rs.core.Response.Status.UNAUTHORIZED;
 
 import java.io.FileNotFoundException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -40,6 +42,7 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
@@ -50,7 +53,14 @@ import org.codehaus.enunciate.jaxrs.ResponseCode;
 import org.codehaus.enunciate.jaxrs.StatusCodes;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
+import com.crosswalkdata.dataaccess.datasource.api.resources.JsonRefusal;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
+import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.DatasourceServiceException;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
 
 import org.glassfish.jersey.media.multipart.FormDataParam;
@@ -421,5 +431,94 @@ public class DataSourceWizardResource {
     } catch ( Exception e ) {
       return buildServerErrorResponse();
     }
+  }
+
+  /**
+   * The models the caller may see in a context, for the script that opens the Helix console from User Console,
+   * Analyzer and Interactive Reporting.
+   *
+   * <p><b>Example Request:</b><br />
+   *    GET pentaho/plugin/data-access/api/datasource/dsw/logicalModels?context=analyzer
+   * </p>
+   *
+   * @param context where the list is for; a model with a "visible" property shows only for the contexts it lists.
+   *                Missing counts as empty.
+   * @return a JSON array of objects with the members domainId, modelId and modelName
+   */
+  @GET
+  @Path( "/logicalModels" )
+  @Produces( APPLICATION_JSON )
+  @StatusCodes( {
+    @ResponseCode( code = 200, condition = "The models the user may see." ),
+    @ResponseCode( code = 403, condition = "The user may not view data sources." ),
+    @ResponseCode( code = 500, condition = "The models could not be listed." )
+    } )
+  public Response getLogicalModels( @QueryParam( "context" ) String context ) {
+    try {
+      List<Map<String, String>> models = new ArrayList<>();
+      for ( LogicalModelSummary summary : service.getLogicalModels( context == null ? "" : context ) ) {
+        Map<String, String> model = new LinkedHashMap<>();
+        model.put( "domainId", summary.getDomainId() );
+        model.put( "modelId", summary.getModelId() );
+        model.put( "modelName", summary.getModelName() );
+        models.add( model );
+      }
+      // written here, so that the answer does not depend on which JSON provider the plugin's server has
+      return Response.ok( new ObjectMapper().writeValueAsString( models ) ).type( APPLICATION_JSON ).build();
+    } catch ( JsonProcessingException e ) {
+      return Response.serverError().build();
+    } catch ( DatasourceServiceException e ) {
+      if ( isPermissionDenied( e ) ) {
+        return Refusals.forbidden();
+      }
+      return Response.serverError().build();
+    }
+  }
+
+  /**
+   * Deletes one model of a domain. Needs a CSRF token, like the other requests that change data.
+   *
+   * <p><b>Example Request:</b><br />
+   *    DELETE pentaho/plugin/data-access/api/datasource/dsw/logicalModels?domainId=sales.xmi&amp;modelName=Orders
+   * </p>
+   *
+   * @param domainId the domain that holds the model
+   * @param modelName the model's name
+   * @return 204 when the model was deleted
+   */
+  @DELETE
+  @Path( "/logicalModels" )
+  @Produces( APPLICATION_JSON )
+  @StatusCodes( {
+    @ResponseCode( code = 204, condition = "The model was deleted." ),
+    @ResponseCode( code = 400, condition = "domainId or modelName is missing." ),
+    @ResponseCode( code = 403, condition = "The user may not delete the model." ),
+    @ResponseCode( code = 500, condition = "The model could not be deleted." )
+    } )
+  public Response deleteLogicalModel( @QueryParam( "domainId" ) String domainId,
+      @QueryParam( "modelName" ) String modelName ) {
+    if ( domainId == null || domainId.isEmpty() || modelName == null || modelName.isEmpty() ) {
+      return Response.status( Response.Status.BAD_REQUEST ).build();
+    }
+    try {
+      if ( !service.deleteLogicalModel( domainId, modelName ) ) {
+        return Refusals.forbidden();
+      }
+      return Response.noContent().build();
+    } catch ( DatasourceServiceException e ) {
+      UnifiedRepositoryAccessDeniedException denied = JsonRefusal.find( e, UnifiedRepositoryAccessDeniedException.class );
+      if ( denied != null ) {
+        return JsonRefusal.forbidden( denied.getMessage() );
+      }
+      if ( isPermissionDenied( e ) ) {
+        return Refusals.forbidden();
+      }
+      return Response.serverError().build();
+    }
+  }
+
+  /** The service's refusal of a caller that may not view or use data sources, as opposed to a failure. */
+  private static boolean isPermissionDenied( DatasourceServiceException e ) {
+    return Messages.getErrorString( "DatasourceServiceImpl.ERROR_0001_PERMISSION_DENIED" ).equals( e.getMessage() );
   }
 }

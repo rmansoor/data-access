@@ -53,6 +53,7 @@ import org.pentaho.platform.dataaccess.datasource.api.resources.MetadataTempFile
 import org.pentaho.platform.dataaccess.datasource.api.resources.MetadataTempFilesListDto;
 import org.pentaho.platform.dataaccess.datasource.utils.DataAccessPermissionUtil;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
+import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.DatasourceServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.IDSWDatasourceService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DSWDatasourceServiceImpl;
@@ -109,6 +110,24 @@ public class DataSourceWizardService extends DatasourceService {
 
   protected IDSWDatasourceService getDswDatasourceService() {
     return new DSWDatasourceServiceImpl();
+  }
+
+  /**
+   * The models the caller may see in the given context (for example "analyzer" or "reporting").
+   *
+   * @throws DatasourceServiceException when the caller may not view data sources, or the models can't be listed
+   */
+  public List<LogicalModelSummary> getLogicalModels( String context ) throws DatasourceServiceException {
+    return dswService.getLogicalModels( context );
+  }
+
+  /**
+   * Deletes one model of a domain.
+   *
+   * @return false when the caller may not do it
+   */
+  public boolean deleteLogicalModel( String domainId, String modelName ) throws DatasourceServiceException {
+    return dswService.deleteLogicalModel( domainId, modelName );
   }
 
   public Map<String, InputStream> doGetDSWFilesAsDownload( String dswId ) throws PentahoAccessControlException {

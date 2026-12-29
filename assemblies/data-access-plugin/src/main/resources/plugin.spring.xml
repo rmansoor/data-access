@@ -80,6 +80,9 @@
 
         <!-- POST /plugin/data-access/api/mondrian/postAnalysis -->
         <hsw:regex-request-matcher pattern="^/plugin/data-access/api/mondrian/postAnalysis\b.*" methods="POST" />
+
+        <!-- DELETE /plugin/data-access/api/datasource/dsw/logicalModels -->
+        <hsw:regex-request-matcher pattern="^/plugin/data-access/api/datasource/dsw/logicalModels\b.*" methods="DELETE" />
       </hsw:or-request-matcher>
     </constructor-arg>
   </bean>

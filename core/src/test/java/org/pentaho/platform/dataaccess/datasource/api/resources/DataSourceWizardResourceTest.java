@@ -20,7 +20,11 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
+import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.DatasourceServiceException;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
 import org.pentaho.platform.api.repository2.unified.webservices.RepositoryFileAclDto;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
 
@@ -34,6 +38,8 @@ import java.util.Map;
 
 import static junit.framework.Assert.fail;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.*;
 import static org.mockito.Mockito.times;
@@ -255,5 +261,86 @@ public class DataSourceWizardResourceTest {
 
     response = dataSourceWizardResource.doSetDSWAcl( domainId, null );
     assertEquals( Response.Status.CONFLICT.getStatusCode(), response.getStatus() );
+  }
+
+  @Test
+  public void testLogicalModelsAreListedWithThreeMembers() throws Exception {
+    doReturn( java.util.Arrays.asList( new LogicalModelSummary( "sales.xmi", "BV_ORDERS", "Orders \"2026\"" ) ) )
+      .when( dataSourceWizardResource.service ).getLogicalModels( "analyzer" );
+    Response response = dataSourceWizardResource.getLogicalModels( "analyzer" );
+    assertEquals( 200, response.getStatus() );
+    assertEquals( "[{\"domainId\":\"sales.xmi\",\"modelId\":\"BV_ORDERS\",\"modelName\":\"Orders \\\"2026\\\"\"}]",
+      response.getEntity() );
+  }
+
+  @Test
+  public void testLogicalModelsWithoutAContextCountAsEmpty() throws Exception {
+    doReturn( java.util.Collections.emptyList() ).when( dataSourceWizardResource.service ).getLogicalModels( "" );
+    assertEquals( "[]", dataSourceWizardResource.getLogicalModels( null ).getEntity() );
+  }
+
+  @Test
+  public void testLogicalModelsWithoutPermissionAre403AndOtherFailuresAre500() throws Exception {
+    doThrow( new DatasourceServiceException(
+      Messages.getErrorString( "DatasourceServiceImpl.ERROR_0001_PERMISSION_DENIED" ) ) )
+      .when( dataSourceWizardResource.service ).getLogicalModels( "analyzer" );
+    Response response = dataSourceWizardResource.getLogicalModels( "analyzer" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
+
+    doThrow( new DatasourceServiceException( "the repository is down" ) )
+      .when( dataSourceWizardResource.service ).getLogicalModels( "reporting" );
+    assertEquals( 500, dataSourceWizardResource.getLogicalModels( "reporting" ).getStatus() );
+  }
+
+  @Test
+  public void testDeleteLogicalModel() throws Exception {
+    doReturn( true ).when( dataSourceWizardResource.service ).deleteLogicalModel( "sales.xmi", "Orders" );
+    Response response = dataSourceWizardResource.deleteLogicalModel( "sales.xmi", "Orders" );
+    assertEquals( 204, response.getStatus() );
+    assertNull( response.getEntity() );
+  }
+
+  @Test
+  public void testDeleteLogicalModelRefused() throws Exception {
+    doReturn( false ).when( dataSourceWizardResource.service ).deleteLogicalModel( "sales.xmi", "Orders" );
+    Response response = dataSourceWizardResource.deleteLogicalModel( "sales.xmi", "Orders" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
+  }
+
+  @Test
+  public void testDeleteLogicalModelRefusedByTheRepositoryNamesThePermission() throws Exception {
+    doThrow( new DatasourceServiceException( "wrapped",
+      new UnifiedRepositoryAccessDeniedException( "only with permission to delete it" ) ) )
+      .when( dataSourceWizardResource.service ).deleteLogicalModel( "sales.xmi", "Orders" );
+    Response response = dataSourceWizardResource.deleteLogicalModel( "sales.xmi", "Orders" );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "{\"error\":\"only with permission to delete it\"}", response.getEntity() );
+  }
+
+  @Test
+  public void testDeleteLogicalModelNeedsBothParameters() throws Exception {
+    assertEquals( 400, dataSourceWizardResource.deleteLogicalModel( "sales.xmi", null ).getStatus() );
+    assertEquals( 400, dataSourceWizardResource.deleteLogicalModel( null, "Orders" ).getStatus() );
+    assertEquals( 400, dataSourceWizardResource.deleteLogicalModel( "", "" ).getStatus() );
+    verify( dataSourceWizardResource.service, never() ).deleteLogicalModel( nullable( String.class ), nullable( String.class ) );
+  }
+
+  /** The script of the old module calls these two URLs; the routes must be the ones it builds. */
+  @Test
+  public void testTheReplacementScriptCallsTheseRoutes() throws Exception {
+    String script = new String( java.nio.file.Files.readAllBytes( java.nio.file.Paths.get(
+      "../assemblies/data-access-plugin/src/main/resources/resources/gwt/DatasourceEditor.nocache.js" ) ),
+      java.nio.charset.StandardCharsets.UTF_8 );
+    assertTrue( script.contains( "datasource/dsw/" ) );
+    assertTrue( script.contains( "'logicalModels?context='" ) );
+    assertTrue( script.contains( "'logicalModels?domainId='" ) );
+    assertEquals( "/data-access/api/datasource/dsw",
+      DataSourceWizardResource.class.getAnnotation( jakarta.ws.rs.Path.class ).value() );
+    assertEquals( "/logicalModels", DataSourceWizardResource.class
+      .getMethod( "getLogicalModels", String.class ).getAnnotation( jakarta.ws.rs.Path.class ).value() );
+    assertEquals( "/logicalModels", DataSourceWizardResource.class
+      .getMethod( "deleteLogicalModel", String.class, String.class ).getAnnotation( jakarta.ws.rs.Path.class ).value() );
   }
 }
