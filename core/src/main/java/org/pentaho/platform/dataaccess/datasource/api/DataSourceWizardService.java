@@ -217,7 +217,15 @@ public class DataSourceWizardService extends DatasourceService {
     // checkConnection says
     String refused = ModelSourceGuard.domainReason( domain );
     if ( refused == null ) {
-      refused = ModelSourceGuard.mondrianReason( "DataSource=" + getMondrianDatasourceWrapper( domain ) );
+      String connection;
+      try {
+        connection = getMondrianDatasourceWrapper( domain );
+      } catch ( IndexOutOfBoundsException noPhysicalModel ) {
+        connection = null; // a model without a physical model has no connection to check
+      }
+      if ( connection != null ) {
+        refused = ModelSourceGuard.mondrianReason( "DataSource=" + connection );
+      }
     }
     if ( refused != null ) {
       throw new PentahoAccessControlException( refused );
