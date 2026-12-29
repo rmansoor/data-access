@@ -37,8 +37,8 @@ import jakarta.ws.rs.ext.Provider;
 
 import org.pentaho.database.model.DatabaseType;
 import org.pentaho.database.model.IDatabaseConnection;
-import org.pentaho.ui.database.event.DefaultDatabaseConnectionList;
-import org.pentaho.ui.database.event.IDatabaseConnectionList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseConnectionList;
+import org.pentaho.platform.dataaccess.datasource.connection.IDatabaseConnectionList;
 
 import flexjson.JSONDeserializer;
 import flexjson.JSONSerializer;

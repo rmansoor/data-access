@@ -44,7 +44,7 @@ import org.pentaho.database.model.DatabaseConnectionPoolParameter;
 import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.database.model.IDatabaseConnectionPoolParameter;
 import org.pentaho.database.service.DatabaseDialectService;
-import org.pentaho.database.util.DatabaseUtil;
+import org.pentaho.platform.dataaccess.datasource.connection.DatabaseUtil;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
@@ -55,10 +55,10 @@ import org.pentaho.platform.security.policy.rolebased.actions.AdministerSecurity
 import org.pentaho.platform.security.policy.rolebased.actions.PublishAction;
 import org.pentaho.platform.security.policy.rolebased.actions.RepositoryCreateAction;
 import org.pentaho.platform.security.policy.rolebased.actions.RepositoryReadAction;
-import org.pentaho.ui.database.event.DefaultDatabaseConnectionList;
-import org.pentaho.ui.database.event.DefaultDatabaseConnectionPoolParameterList;
-import org.pentaho.ui.database.event.IDatabaseConnectionList;
-import org.pentaho.ui.database.event.IDatabaseConnectionPoolParameterList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseConnectionList;
+import org.pentaho.platform.dataaccess.datasource.connection.DefaultDatabaseConnectionPoolParameterList;
+import org.pentaho.platform.dataaccess.datasource.connection.IDatabaseConnectionList;
+import org.pentaho.platform.dataaccess.datasource.connection.IDatabaseConnectionPoolParameterList;
 
 @Path( "/data-access/api/connection" )
 public class ConnectionService {
