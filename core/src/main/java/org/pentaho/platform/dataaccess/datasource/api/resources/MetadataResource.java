@@ -17,7 +17,9 @@
 
 package org.pentaho.platform.dataaccess.datasource.api.resources;
 
+import com.crosswalkdata.dataaccess.datasource.api.resources.JsonRefusal;
 import com.crosswalkdata.dataaccess.multipart.AclFormField;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
 import static jakarta.ws.rs.core.MediaType.APPLICATION_XML;
 import static jakarta.ws.rs.core.MediaType.WILDCARD;
@@ -125,8 +127,13 @@ public class MetadataResource {
     if ( !isInstanceOfIPentahoMetadataDomainRepositoryExporter( metadataDomainRepository ) ) {
       throw new WebApplicationException( Response.Status.INTERNAL_SERVER_ERROR );
     }
-    Map<String, InputStream> fileData = getDomainFilesData( domainId );
-    return createAttachment( fileData, domainId );
+    try {
+      Map<String, InputStream> fileData = getDomainFilesData( domainId );
+      return createAttachment( fileData, domainId );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      // the message says which permission is missing
+      return JsonRefusal.forbidden( e.getMessage() );
+    }
   }
 
   /**
@@ -157,6 +164,8 @@ public class MetadataResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return JsonRefusal.forbidden( e.getMessage() );
     }
   }
 
@@ -541,6 +550,11 @@ public class MetadataResource {
       logger.error( "Root cause: " + msg );
     }
     int status = e.getErrorStatus();
+    if ( status == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+      // the platform refused the import for lack of permission: 403 with its message
+      return new WebApplicationException( Response.status( Response.Status.FORBIDDEN ).entity( msg )
+        .type( MediaType.TEXT_PLAIN ).build() );
+    }
     if ( status == 8 ) {
       return new ResourceUtil.ContentAlreadyExistsException( msg );
     } else {

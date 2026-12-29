@@ -58,6 +58,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
+import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.DatasourceServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
@@ -115,6 +116,9 @@ public class DataSourceWizardResource {
       return createAttachment( fileData, dswId );
     } catch ( PentahoAccessControlException e ) {
       return buildUnauthorizedResponse();
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      // the message says which permission is missing
+      return JsonRefusal.forbidden( e.getMessage() );
     }
   }
 
@@ -146,6 +150,8 @@ public class DataSourceWizardResource {
       return buildOkResponse();
     } catch ( PentahoAccessControlException e ) {
       throw new WebApplicationException( Response.Status.UNAUTHORIZED );
+    } catch ( UnifiedRepositoryAccessDeniedException e ) {
+      return JsonRefusal.forbidden( e.getMessage() );
     }
   }
 
@@ -255,6 +261,8 @@ public class DataSourceWizardResource {
       return buildBadRequestResponse( e.getMessage() );
     } catch ( DataSourceWizardService.DswPublishValidationException e ) {
       return buildConfilictResponse( e.getMessage() );
+    } catch ( PlatformImportException e ) {
+      return importFailed( e );
     } catch ( Exception e ) {
       return buildServerErrorResponse();
     }
@@ -301,6 +309,8 @@ public class DataSourceWizardResource {
           return buildBadRequestResponse( e.getMessage() );
         }
       }
+    } catch ( PlatformImportException e ) {
+      return importFailed( e );
     } catch ( Exception e ) {
       return buildServerErrorResponse();
     }
@@ -515,6 +525,14 @@ public class DataSourceWizardResource {
       }
       return Response.serverError().build();
     }
+  }
+
+  /** An import the platform refused for lack of permission is a 403 with its message; any other failure stays a 500. */
+  private Response importFailed( PlatformImportException e ) {
+    if ( e.getErrorStatus() == PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) {
+      return Response.status( Response.Status.FORBIDDEN ).entity( e.getMessage() ).type( MediaType.TEXT_PLAIN ).build();
+    }
+    return buildServerErrorResponse();
   }
 
   /** The service's refusal of a caller that may not view or use data sources, as opposed to a failure. */

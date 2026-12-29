@@ -37,6 +37,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.MetadataService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
@@ -408,5 +409,36 @@ public class MetadataResourceTest {
     verify( metadataResource.service ).importMetadataDatasource( eq( "d" ), any(), any(), eq( false ), any(), any(), any() );
     metadataResource.importMetadata( "d", null, null, Boolean.TRUE, null, null, null );
     verify( metadataResource.service ).importMetadataDatasource( eq( "d" ), any(), any(), eq( true ), any(), any(), any() );
+  }
+
+  @Test
+  public void aDownloadOrRemovalTheRepositoryRefusesAnswers403WithTheMissingPermission() throws Exception {
+    doReturn( true ).when( metadataResource ).canAdminister();
+    doReturn( true ).when( metadataResource ).isInstanceOfIPentahoMetadataDomainRepositoryExporter( any() );
+    doThrow( new UnifiedRepositoryAccessDeniedException( "only with permission to read it" ) )
+      .when( metadataResource ).getDomainFilesData( "d" );
+    Response download = metadataResource.downloadMetadata( "d" );
+    assertEquals( 403, download.getStatus() );
+    assertEquals( "{\"error\":\"only with permission to read it\"}", download.getEntity() );
+
+    doThrow( new UnifiedRepositoryAccessDeniedException( "only with permission to delete it" ) )
+      .when( metadataResource.service ).removeMetadata( "d" );
+    for ( Response removal : new Response[] { metadataResource.deleteMetadata( "d" ), metadataResource.doRemoveMetadata( "d" ) } ) {
+      assertEquals( 403, removal.getStatus() );
+      assertEquals( "{\"error\":\"only with permission to delete it\"}", removal.getEntity() );
+    }
+  }
+
+  @Test
+  public void anImportThePlatformRefusesAnswers403WithTheMessage() throws Exception {
+    doThrow( new PlatformImportException( "no rights", PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
+      .when( metadataResource.service ).importMetadataFromTemp( any(), any(), anyBoolean(), any() );
+    try {
+      metadataResource.importMetadataFromTemp( "d", TEMP_FILES, false, null );
+      fail();
+    } catch ( WebApplicationException e ) {
+      assertEquals( 403, e.getResponse().getStatus() );
+      assertEquals( "no rights", e.getResponse().getEntity() );
+    }
   }
 }

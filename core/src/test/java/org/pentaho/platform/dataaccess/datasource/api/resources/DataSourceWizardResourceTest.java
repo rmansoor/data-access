@@ -22,6 +22,7 @@ import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.DataSourceWizardService;
+import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.DatasourceServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
@@ -342,5 +343,36 @@ public class DataSourceWizardResourceTest {
       .getMethod( "getLogicalModels", String.class ).getAnnotation( jakarta.ws.rs.Path.class ).value() );
     assertEquals( "/logicalModels", DataSourceWizardResource.class
       .getMethod( "deleteLogicalModel", String.class, String.class ).getAnnotation( jakarta.ws.rs.Path.class ).value() );
+  }
+
+  @Test
+  public void testADownloadOrRemovalTheRepositoryRefusesAnswers403WithTheMissingPermission() throws Exception {
+    doThrow( new UnifiedRepositoryAccessDeniedException( "only with permission to read it" ) )
+      .when( dataSourceWizardResource.service ).doGetDSWFilesAsDownload( "dswId" );
+    Response download = dataSourceWizardResource.downloadDsw( "dswId" );
+    assertEquals( 403, download.getStatus() );
+    assertEquals( "{\"error\":\"only with permission to read it\"}", download.getEntity() );
+
+    doThrow( new UnifiedRepositoryAccessDeniedException( "only with permission to delete it" ) )
+      .when( dataSourceWizardResource.service ).removeDSW( "dswId" );
+    for ( Response removal : new Response[] { dataSourceWizardResource.remove( "dswId" ),
+      dataSourceWizardResource.doRemoveMetadata( "dswId" ) } ) {
+      assertEquals( 403, removal.getStatus() );
+      assertEquals( "{\"error\":\"only with permission to delete it\"}", removal.getEntity() );
+    }
+  }
+
+  @Test
+  public void testAPublishTheUserMayNotMakeAnswers403WithTheMessage() throws Exception {
+    InputStream xmi = mock( InputStream.class );
+    doThrow( new PlatformImportException( "no rights", PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
+      .when( dataSourceWizardResource.service ).publishDsw( "d", xmi, true, false, null );
+    Response response = dataSourceWizardResource.publishDsw( "d", xmi, true, false, null );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "no rights", response.getEntity() );
+
+    doThrow( new PlatformImportException( "other", PlatformImportException.PUBLISH_GENERAL_ERROR ) )
+      .when( dataSourceWizardResource.service ).publishDsw( "d", xmi, false, false, null );
+    assertEquals( 500, dataSourceWizardResource.publishDsw( "d", xmi, false, false, null ).getStatus() );
   }
 }

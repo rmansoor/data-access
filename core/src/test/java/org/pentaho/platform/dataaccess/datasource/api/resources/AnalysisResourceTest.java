@@ -33,7 +33,10 @@ import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository.RepositoryException;
+import org.pentaho.platform.api.repository2.unified.UnifiedRepositoryAccessDeniedException;
 import org.pentaho.platform.dataaccess.datasource.api.AnalysisService;
+import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalogServiceException;
+import org.glassfish.jersey.media.multipart.FormDataBodyPart;
 import org.pentaho.platform.plugin.services.importer.PlatformImportException;
 import org.pentaho.platform.web.http.api.resources.JaxbList;
 
@@ -215,4 +218,89 @@ public class AnalysisResourceTest {
         overwrite, xmlaEnabledFlag, parameters, null );
   }
 
+  private static MondrianCatalogServiceException denied( String message ) {
+    return new MondrianCatalogServiceException( message, MondrianCatalogServiceException.Reason.ACCESS_DENIED );
+  }
+
+  @Test
+  public void testADownloadTheUserMayNotReadAnswers403WithTheMissingPermission() throws Exception {
+    doThrow( new UnifiedRepositoryAccessDeniedException( "only with permission to read it" ) ).when( analysisResource.service )
+      .doGetAnalysisFilesAsDownload( "sales" );
+    for ( Response response : new Response[] { analysisResource.downloadSchema( "sales" ),
+      analysisResource.doGetAnalysisFilesAsDownload( "sales" ) } ) {
+      assertEquals( 403, response.getStatus() );
+      assertEquals( "application/json", response.getMediaType().toString() );
+      assertEquals( "{\"error\":\"only with permission to read it\"}", response.getEntity() );
+    }
+  }
+
+  @Test
+  public void testTheMessageOfARefusalIsEscaped() throws Exception {
+    doThrow( new UnifiedRepositoryAccessDeniedException( "model \"a\\b\"\n" ) ).when( analysisResource.service )
+      .doGetAnalysisFilesAsDownload( "sales" );
+    assertEquals( "{\"error\":\"model \\\"a\\\\b\\\"\\n\"}", analysisResource.downloadSchema( "sales" ).getEntity() );
+  }
+
+  @Test
+  public void testRemovingAModelAnswersInJson() throws Exception {
+    doThrow( denied( "You may delete the analysis model sales only with permission to delete it." ) )
+      .when( analysisResource.service ).removeAnalysis( "sales" );
+    doThrow( new MondrianCatalogServiceException( "MondrianCatalogHelper.ERROR_0015: Catalog gone not found" ) )
+      .when( analysisResource.service ).removeAnalysis( "gone" );
+    doThrow( new MondrianCatalogServiceException( "disk full" ) ).when( analysisResource.service ).removeAnalysis( "broken" );
+    doThrow( new PentahoAccessControlException() ).when( analysisResource.service ).removeAnalysis( "nobody" );
+
+    for ( boolean post : new boolean[] { false, true } ) {
+      Response forbidden = post ? analysisResource.doRemoveAnalysis( "sales" ) : analysisResource.deleteSchema( "sales" );
+      assertEquals( 403, forbidden.getStatus() );
+      assertEquals( "{\"error\":\"You may delete the analysis model sales only with permission to delete it.\"}",
+        forbidden.getEntity() );
+      Response missing = post ? analysisResource.doRemoveAnalysis( "gone" ) : analysisResource.deleteSchema( "gone" );
+      assertEquals( 404, missing.getStatus() );
+      Response failed = post ? analysisResource.doRemoveAnalysis( "broken" ) : analysisResource.deleteSchema( "broken" );
+      assertEquals( 500, failed.getStatus() );
+    }
+    assertEquals( 401, analysisResource.doRemoveAnalysis( "nobody" ).getStatus() );
+    try {
+      analysisResource.deleteSchema( "nobody" );
+      fail();
+    } catch ( WebApplicationException e ) {
+      assertEquals( 401, e.getResponse().getStatus() );
+    }
+  }
+
+  @Test
+  public void testAnUploadTheUserMayNotMakeAnswers403WithTheMessage() throws Exception {
+    InputStream stream = mock( InputStream.class );
+    FormDataContentDisposition info = mock( FormDataContentDisposition.class );
+    doThrow( new PlatformImportException( "not allowed", PlatformImportException.PUBLISH_USERNAME_PASSWORD_FAIL ) )
+      .when( analysisResource.service ).putMondrianSchema( any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any(), any() );
+    Response response = analysisResource.putSchema( "sales", stream, info, null, "ds", true, false, null, null );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "not allowed", response.getEntity() );
+
+    doThrow( denied( "no rights" ) ).when( analysisResource.service )
+      .putMondrianSchema( any(), any(), any(), any(), any(), anyBoolean(), anyBoolean(), any(), any() );
+    response = analysisResource.putSchema( "sales", stream, info, null, "ds", true, false, null, null );
+    assertEquals( 403, response.getStatus() );
+    assertEquals( "no rights", response.getEntity() );
+
+    // the older form answers its status number: 5, authorization error
+    response = analysisResource.importMondrianSchema( stream, info, "sales", null, "ds", "true", "false", null, null );
+    assertEquals( "5", response.getEntity() );
+  }
+
+  @Test
+  public void testTheFileMayComeUnderEitherFieldName() throws Exception {
+    InputStream documented = mock( InputStream.class );
+    InputStream old = mock( InputStream.class );
+    FormDataContentDisposition documentedInfo = mock( FormDataContentDisposition.class );
+    FormDataContentDisposition oldInfo = mock( FormDataContentDisposition.class );
+
+    analysisResource.putSchema( "sales", null, null, old, oldInfo, null, "ds", null, null, null, null );
+    verify( analysisResource.service ).putMondrianSchema( old, oldInfo, "sales", null, "ds", false, false, null, null );
+
+    analysisResource.putSchema( "sales", documented, documentedInfo, old, oldInfo, null, "ds", true, true, null, null );
+    verify( analysisResource.service ).putMondrianSchema( documented, documentedInfo, "sales", null, "ds", true, true, null, null );
+  }
 }
