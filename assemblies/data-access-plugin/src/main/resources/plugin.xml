@@ -9,6 +9,20 @@
      <static-path url="/data-access/resources" localFolder="resources"/>
    </static-paths>
 
+   <overlays>
+        <overlay id="launch" resourcebundle="api/repos/data-access/resources/messages/messages" priority="10010">
+            <button id="datasource" label="${newDatasourceEllipsis}" command="window.parent.pho.openDatasourceEditor(window.parent.datasourceEditorCallback)"/>
+        </overlay>
+	    <overlay id="dataaccess"  resourcebundle="api/repos/data-access/resources/messages/messages" loadatstart="false">
+			<menubar id="filemenu">
+			    <menuitem id="manageDatasourceItem" insertafter="openMenuItem" label="${manageDatasourceEllipsis}" js-command="pho.showDatasourceManageDialog(window.parent.datasourceEditorCallback)" />
+			</menubar>
+			<menubar id="newmenu">
+				<menuitem id="newDatasourceItem" label="${newDatasourceEllipsis}" js-command="pho.openDatasourceEditor(window.parent.datasourceEditorCallback)" />
+			</menubar>
+	    </overlay>
+	</overlays>
+
    <!-- this is used by the datasource service -->
    <bean id="connectionServiceImpl" class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl"/>
 
@@ -49,4 +63,9 @@
     id="metadataServiceDA"
     type="xml"
     class="org.pentaho.platform.dataaccess.metadata.service.MetadataService"/>
+
+  <external-resources>
+    <!-- The styles of the data source dialog that DatasourceEditor.nocache.js opens load from the global context. -->
+    <file context="global">content/data-access/resources/gwt/datasourceEditorDialog.css</file>
+  </external-resources>
 </plugin>
