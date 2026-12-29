@@ -726,7 +726,7 @@ public class MetadataServiceTest {
     model.setDatasource( ds );
     Domain domain = new Domain();
     domain.addPhysicalModel( model );
-    return new XmiParser().generateXmi( domain, "UTF-8" ).getBytes( "UTF-8" );
+    return new XmiParser().generateXmi( domain ).getBytes( "UTF-8" );
   }
 
   @Test
