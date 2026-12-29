@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 CrossWalk Data
+# SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary
+# Files Helix added that keep what they have: test data the tests read as it is. The source-headers check exempts
+# them from "every file carries the CrossWalk Data header" only. One path per line (a folder ends with "/").
