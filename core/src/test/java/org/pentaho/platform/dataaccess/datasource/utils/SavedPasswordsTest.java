@@ -153,7 +153,7 @@ public class SavedPasswordsTest {
     ConnectionService service = new ConnectionService( impl, null, UtilHtmlSanitizer.getInstance() );
     // what the wizard gets (masked: no password) and sends back
     IDatabaseConnection got = service.getConnectionByName( "Sales" );
-    assertEquals( 200, service.updateConnection( got ).getStatus() );
+    assertEquals( 200, service.updateConnection( (DatabaseConnection) got ).getStatus() );
     assertEquals( SAVED, got.getPassword() );
 
     DatabaseConnection moved = sent();
