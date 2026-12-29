@@ -1,0 +1,46 @@
+<!-- SPDX-FileCopyrightText: 2026 CrossWalk Data
+     SPDX-License-Identifier: LicenseRef-CrossWalk-Proprietary -->
+<!-- CI settings for helix-10.1: Maven Central and our own dependency registry only. The registry holds the open-source
+     10.1 artifacts built from pinned public sources (see the registry repository's sources.yml and manifests).
+     Every other repository a pom names is mirrored to Central, so nothing is fetched from anywhere else. -->
+<settings>
+  <servers>
+    <server>
+      <id>helix-10.1-deps</id>
+      <username>${env.GITHUB_ACTOR}</username>
+      <password>${env.HELIX_DEPS_TOKEN}</password>
+    </server>
+  </servers>
+  <mirrors>
+    <mirror>
+      <id>central-only</id>
+      <name>Maven Central</name>
+      <url>https://repo.maven.apache.org/maven2</url>
+      <mirrorOf>*,!helix-10.1-deps</mirrorOf>
+    </mirror>
+  </mirrors>
+  <profiles>
+    <profile>
+      <id>helix-10.1-deps</id>
+      <repositories>
+        <repository>
+          <id>helix-10.1-deps</id>
+          <url>https://maven.pkg.github.com/crosswalk-helix/helix-10.1-deps</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>helix-10.1-deps</id>
+          <url>https://maven.pkg.github.com/crosswalk-helix/helix-10.1-deps</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>true</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>helix-10.1-deps</activeProfile>
+  </activeProfiles>
+</settings>
