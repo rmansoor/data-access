@@ -9,6 +9,7 @@ import org.pentaho.platform.dataaccess.dataset.DatasetDefinition.SourceType;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -100,8 +101,9 @@ public class TablesSourceAdapter extends JdbcSourceSupport {
     return withConnection( source.getConnection(), c -> {
       Table t = sourceTable( c.getMetaData(), source, index );
       String sql = "SELECT * FROM " + t.quoted( c );
-      try ( Statement st = capped( c.createStatement(), limit + 1 ); ResultSet rs = st.executeQuery( sql ) ) {
-        return JdbcValues.read( rs, JdbcValues.columns( rs.getMetaData(), name ), limit );
+      // The columns are read before the rows (CWBA-1256), so no metadata lookup runs while the cursor is open.
+      try ( PreparedStatement ps = capped( c.prepareStatement( sql ), limit + 1 ) ) {
+        return JdbcValues.sample( ps, name, limit );
       }
     } );
   }
