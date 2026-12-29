@@ -145,7 +145,7 @@ public class MetadataServiceTest {
   }
 
   @Before
-  public void setUp() {
+  public void setUp() throws Exception {
     metadataService = spy( new MetadataServiceMock() );
     metadataService.metadataDomainRepository = mock( PentahoMetadataDomainRepository.class );
     metadataService.aclAwarePentahoMetadataDomainRepositoryImporter =
