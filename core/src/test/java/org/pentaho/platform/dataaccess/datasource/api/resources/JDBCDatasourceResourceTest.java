@@ -71,6 +71,8 @@ public class JDBCDatasourceResourceTest {
 
   @BeforeClass
   public static void once() {
+    // load the saved-password rule before the logging factory is mocked: its dialect service logs when it starts
+    org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords.sameDestination( new DatabaseConnection(), new DatabaseConnection() );
     logFactoryMock = mockStatic( LogFactory.class );
     logFactoryMock.when( () -> LogFactory.getLog( JDBCDatasourceResource.class ) ).thenReturn( logger );
   }
@@ -208,8 +210,23 @@ public class JDBCDatasourceResourceTest {
   public void testUpdate() throws Exception {
     connection.setPassword( null );
 
-    IDatabaseConnection saved = mock( DatabaseConnection.class );
-    doReturn( "***" ).when( saved ).getPassword();
+    // the saved connection goes to the same place as the same user, so its password may be used
+    connection.setAccessType( org.pentaho.database.model.DatabaseAccessType.NATIVE );
+    connection.setDatabaseType( new org.pentaho.database.model.DatabaseType( "Hypersonic", "HYPERSONIC",
+      java.util.List.of( org.pentaho.database.model.DatabaseAccessType.NATIVE ), 9001, "" ) );
+    connection.setHostname( "db.example" );
+    connection.setDatabasePort( "9001" );
+    connection.setDatabaseName( "sales" );
+    connection.setUsername( "ann" );
+    DatabaseConnection saved = new DatabaseConnection();
+    saved.setHostname( "db.example" );
+    saved.setDatabasePort( "9001" );
+    saved.setDatabaseName( "sales" );
+    saved.setUsername( "ann" );
+    saved.setName( "Name" );
+    saved.setAccessType( connection.getAccessType() );
+    saved.setDatabaseType( connection.getDatabaseType() );
+    saved.setPassword( "***" );
 
     doReturn( saved ).when( service ).getConnectionByName( "Name" );
     doReturn( true ).when( service ).updateConnection( connection );
@@ -248,7 +265,8 @@ public class JDBCDatasourceResourceTest {
 
     Response response = resource.addOrUpdate( "Name", (DatabaseConnection) connection );
 
-    assertEquals( Response.Status.UNAUTHORIZED.getStatusCode(), response.getStatus() );
+    assertEquals( Response.Status.FORBIDDEN.getStatusCode(), response.getStatus() );
+    assertEquals( Refusals.MESSAGE, response.getEntity() );
     verify( service, never() ).addConnection( any() );
     verify( service, never() ).updateConnection( any() );
   }

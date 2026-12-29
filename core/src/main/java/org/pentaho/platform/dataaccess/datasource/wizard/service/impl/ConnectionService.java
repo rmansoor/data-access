@@ -47,6 +47,8 @@ import org.pentaho.database.service.DatabaseDialectService;
 import org.pentaho.platform.dataaccess.datasource.connection.DatabaseUtil;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
+import org.pentaho.platform.dataaccess.datasource.utils.ConnectionSecretsMask;
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.UtilHtmlSanitizer;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.messages.Messages;
@@ -70,9 +72,15 @@ public class ConnectionService {
   private UtilHtmlSanitizer sanitizer;
 
   public ConnectionService() {
-    connectionService = new ConnectionServiceImpl();
-    this.dialectService = new DatabaseDialectService( true );
-    sanitizer = UtilHtmlSanitizer.getInstance();
+    this( new ConnectionServiceImpl(), new DatabaseDialectService( true ), UtilHtmlSanitizer.getInstance() );
+  }
+
+  /** For tests: the dialect service may be null when no test calls a method that needs it. */
+  public ConnectionService( ConnectionServiceImpl connectionService, DatabaseDialectService dialectService,
+      UtilHtmlSanitizer sanitizer ) {
+    this.connectionService = connectionService;
+    this.dialectService = dialectService;
+    this.sanitizer = sanitizer;
   }
 
   /**
@@ -236,7 +244,11 @@ public class ConnectionService {
   @Facet( name = "Unsupported" )
   public Response testConnection( DatabaseConnection connection ) throws ConnectionServiceException {
     boolean success = false;
-    applySavedPassword( connection );
+    try {
+      applySavedPassword( connection );
+    } catch ( SavedPasswords.Refused refused ) {
+      return refusedPassword( refused );
+    }
     success = connectionService.testConnection( connection );
     if ( success ) {
       return Response.ok(
@@ -272,6 +284,8 @@ public class ConnectionService {
       } else {
         return Response.notModified().build();
       }
+    } catch ( SavedPasswords.Refused refused ) {
+      return refusedPassword( refused );
     } catch ( Throwable t ) {
       t.printStackTrace();
       return Response.serverError().build();
@@ -282,7 +296,13 @@ public class ConnectionService {
    * If password is empty, that means connection sent from UI and user didn't change password. Since we cleaned password
    * during sending to UI, we need to use stored password.
    */
-  private void applySavedPassword( IDatabaseConnection conn ) throws ConnectionServiceException {
+  /** 422 with the refusal's message, which has no password or other value in it. */
+  private static Response refusedPassword( SavedPasswords.Refused refused ) {
+    return Response.status( 422 ).entity( refused.getMessage() ).type( TEXT_PLAIN ).build();
+  }
+
+  private void applySavedPassword( IDatabaseConnection conn ) throws ConnectionServiceException,
+    SavedPasswords.Refused {
     if ( StringUtils.isBlank( conn.getPassword() ) ) {
       IDatabaseConnection savedConn;
       if ( conn.getId() != null ) {
@@ -297,8 +317,9 @@ public class ConnectionService {
       }
       // The connection might not be in the database because this may be a new
       // hive connection that doesn't require a password
+      // the saved password is used only while the connection still goes to the same place as the same user
       if ( savedConn != null ) {
-        conn.setPassword( savedConn.getPassword() );
+        conn.setPassword( SavedPasswords.keep( conn, savedConn ) );
       }
     }
   }
@@ -413,6 +434,9 @@ public class ConnectionService {
   public IDatabaseConnectionList getConnections() throws ConnectionServiceException {
     IDatabaseConnectionList databaseConnections = new DefaultDatabaseConnectionList();
     List<IDatabaseConnection> conns = connectionService.getConnections( true );
+    for ( IDatabaseConnection conn : conns ) {
+      ConnectionSecretsMask.mask( conn );
+    }
     databaseConnections.setDatabaseConnections( conns );
     return databaseConnections;
   }
@@ -433,7 +457,7 @@ public class ConnectionService {
   public IDatabaseConnection getConnectionByName( @QueryParam( "name" ) String name ) throws ConnectionServiceException {
     IDatabaseConnection conn = connectionService.getConnectionByName( name );
     hidePassword( conn );
-    return conn;
+    return ConnectionSecretsMask.mask( conn );
   }
 
   /**
@@ -479,7 +503,7 @@ public class ConnectionService {
       conn = connectionService.getConnectionByName( name );
       sanitizer.unsanitizeConnectionParameters( conn );
       hidePassword( conn );
-      response = Response.ok().entity( conn ).build();
+      response = Response.ok().entity( ConnectionSecretsMask.mask( conn ) ).build();
     } catch ( Exception ex ) {
       response = Response.serverError().entity( ex.getMessage() ).build();
     }

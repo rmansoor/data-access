@@ -40,8 +40,9 @@ import org.pentaho.database.model.DatabaseConnection;
 import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.di.core.encryption.Encr;
 import org.pentaho.platform.api.engine.IPluginResourceLoader;
-import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.api.DatasourceService;
+import org.pentaho.platform.dataaccess.datasource.utils.ConnectionSecretsMask;
+import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
@@ -60,6 +61,11 @@ public class JDBCDatasourceResource {
 
   public JDBCDatasourceResource() {
     service = new ConnectionServiceImpl();
+  }
+
+  /* visible for testing */
+  protected JDBCDatasourceResource( ConnectionServiceImpl service ) {
+    this.service = service;
   }
 
   /**
@@ -82,6 +88,7 @@ public class JDBCDatasourceResource {
   @Path( "/{name : .+}" )
   @StatusCodes( {
     @ResponseCode( code = 204, condition = "JDBC datasource removed successfully." ),
+    @ResponseCode( code = 403, condition = "User is not allowed to remove JDBC datasources." ),
     @ResponseCode( code = 304,
       condition = "User is not authorized to remove the JDBC datasource or the connection does not exist." ),
     @ResponseCode( code = 500, condition = "An unexpected error occurred while deleting the JDBC datasource." )
@@ -90,6 +97,9 @@ public class JDBCDatasourceResource {
     try {
       return service.deleteConnection( name ) ? Response.noContent().build() : Response.notModified().build();
     } catch ( Throwable t ) {
+      if ( Refusals.refused( t ) ) {
+        return Refusals.forbidden();
+      }
       return Response.serverError().build();
     }
   }
@@ -148,6 +158,7 @@ public class JDBCDatasourceResource {
   @Produces( { APPLICATION_JSON, APPLICATION_XML } )
   @StatusCodes( {
     @ResponseCode( code = 200, condition = "Successfully retrieved the list of JDBC datasource IDs" ),
+    @ResponseCode( code = 403, condition = "User is not allowed to see JDBC datasources" ),
     @ResponseCode( code = 500, condition = "Internal error retrieving JDBC datasource IDs" )
   } )
   public JaxbList<String> getConnectionIDs() {
@@ -158,6 +169,9 @@ public class JDBCDatasourceResource {
         .map( connection -> connection.getName() )
         .collect( toList() );
     } catch ( ConnectionServiceException e ) {
+      if ( Refusals.refused( e ) ) {
+        throw new WebApplicationException( Refusals.forbidden() );
+      }
       logger.error( "Error " + e.getMessage() );
       throw new WebApplicationException( Response.Status.INTERNAL_SERVER_ERROR );
     }
@@ -221,6 +235,7 @@ public class JDBCDatasourceResource {
   @Produces( { APPLICATION_JSON, APPLICATION_XML } )
   @StatusCodes( {
     @ResponseCode( code = 200, condition = "Successfully retrieved the JDBC datasource" ),
+    @ResponseCode( code = 403, condition = "User is not allowed to see JDBC datasources" ),
     @ResponseCode( code = 500, condition = "An error occurred retrieving the JDBC datasource" )
   } )
   public Response getConnection( @PathParam( "name" ) String name ) {
@@ -242,8 +257,12 @@ public class JDBCDatasourceResource {
         connection.setPassword( Encr.PASSWORD_ENCRYPTED_PREFIX + Encr.encryptPassword( connection.getPassword() ) );
       }
 
-      return Response.ok( connection ).build();
+      // CWBA-620: a connector connection's secrets are never returned, whatever the settings above say
+      return Response.ok( ConnectionSecretsMask.mask( connection ) ).build();
     } catch ( ConnectionServiceException e ) {
+      if ( Refusals.refused( e ) ) {
+        return Refusals.forbidden();
+      }
       logger.error( "Error " + e.getMessage() );
       return Response.serverError().build();
     }
@@ -300,7 +319,7 @@ public class JDBCDatasourceResource {
   @Consumes( { APPLICATION_JSON } )
   @StatusCodes( {
     @ResponseCode( code = 204, condition = "JDBC datasource added successfully." ),
-    @ResponseCode( code = 401, condition = "User is not authorized to add JDBC datasources." ),
+    @ResponseCode( code = 403, condition = "User is not allowed to add or change JDBC datasources." ),
     @ResponseCode( code = 304, condition = "Datasource was not modified" ),
     @ResponseCode( code = 500, condition = "An unexpected error occurred while adding the JDBC datasource." )
   } )
@@ -310,27 +329,67 @@ public class JDBCDatasourceResource {
       // Prefer the path name over the one in the DTO object
       connection.setId( connectionName );
 
+      IDatabaseConnection old;
       try {
-        IDatabaseConnection old = service.getConnectionByName( connectionName );
+        old = service.getConnectionByName( connectionName );
+      } catch ( ConnectionServiceException | NullPointerException e ) {
+        if ( Refusals.refused( e ) ) {
+          return Refusals.forbidden();
+        }
+        // unfortunately getConnectionByName throws an exception not returning null when the connection is not present.
+        old = null;
+      }
 
+      if ( old != null ) {
         if ( StringUtils.isBlank( connection.getPassword() ) ) {
-          connection.setPassword( old.getPassword() );
+          try {
+            // the saved password is used only while the connection goes to the same place as the same user
+            connection.setPassword( SavedPasswords.keep( connection, old ) );
+          } catch ( SavedPasswords.Refused refused ) {
+            return Response.status( 422 ).entity( refused.getMessage() ).type( "text/plain" ).build();
+          }
         }
         connection.setId( old.getId() );
+        try {
+          return service.updateConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
+        } catch ( ConnectionServiceException e ) {
+          // the service's own answer, such as a saved password it won't send elsewhere (422), keeps its status; only a
+          // connection gone since it was read is added again
+          if ( e.getStatusCode() >= 400 && e.getStatusCode() < 500 && e.getStatusCode() != 404 ) {
+            return Response.status( e.getStatusCode() ).entity( e.getMessage() ).type( "text/plain" ).build();
+          }
+          if ( e.getStatusCode() != 404 ) {
+            throw e;
+          }
+        }
+      }
 
-        return service.updateConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
-      } catch ( ConnectionServiceException e ) {
-        // unfortunately getConnectionById throws an exception not returning null when the connection is not present.
-      } catch ( NullPointerException e ) {
-        // unfortunately getConnectionById throws an exception not returning null when the connection is not present.
+      // a new address with a connection whose own name is taken would add a second one of that name, which the
+      // repository refuses with an error page: say so instead
+      String name = connection.getName();
+      if ( StringUtils.isNotBlank( name ) && !name.equals( connectionName ) && exists( name ) ) {
+        return Response.status( Response.Status.CONFLICT )
+          .entity( "A connection named \"" + name + "\" already exists; change it at its own address" )
+          .type( "text/plain" ).build();
       }
 
       return service.addConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
-    } catch ( PentahoAccessControlException t ) {
-      return Response.status( Response.Status.UNAUTHORIZED ).build();
     } catch ( Throwable t ) {
+      // a caller who may not add or change connections gets a 403 with a plain sentence, not an error page
+      if ( Refusals.refused( t ) ) {
+        return Refusals.forbidden();
+      }
       logger.error( "Error " + t.getMessage() );
       return Response.serverError().build();
+    }
+  }
+
+  /** Whether a connection of that name exists; the service throws rather than answering null when it doesn't. */
+  private boolean exists( String name ) {
+    try {
+      return service.getConnectionByName( name ) != null;
+    } catch ( ConnectionServiceException | NullPointerException e ) {
+      return false;
     }
   }
 }
