@@ -79,11 +79,13 @@
         init-method="register" destroy-method="unregister">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
-  <!-- The sample datasets that ship with the server (CWBA-525), installed once in a thread of their own, as an administrator the
-       server finds through the administrator role. lazy-init="false": nothing asks for this bean. Off unless
-       -Dhelix.samples.install=true (or HELIX_SAMPLES_INSTALL=true), which the demo and trial downloads set. -->
-  <bean class="org.pentaho.platform.dataaccess.dataset.service.SampleDatasetsStarter" lazy-init="false" init-method="start"
-        destroy-method="stop"/>
+  <!-- CWBA-1126: the samples packages' datasets, installed by the platform's samples importer through this plugin, as the
+       first administrator; registered only on a platform that has the interface. Eager for the same reason as the
+       registrars above. (They replace the sample datasets this plugin installed by itself under helix.samples.install.) -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.service.PackageDatasetInstallerRegistrar" lazy-init="false"
+        init-method="register" destroy-method="unregister">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <!-- CWBA-755: copies the key for stored secrets from system/data-access/secrets.key (inside this plugin's folder) to
        system/helix-data/secrets.key when there is none there; never deletes or replaces a key. -->
   <bean class="org.pentaho.platform.dataaccess.dataset.source.SecretKeyMove" lazy-init="false" init-method="start"/>

@@ -71,9 +71,8 @@ public class StagingPin {
   /** Spring's init-method: waits in a thread of its own for the repository, then runs once. */
   public void start() {
     thread = new Thread( () -> {
-      SampleDatasetsStarter.PlatformEnvironment platform = new SampleDatasetsStarter.PlatformEnvironment();
       try {
-        while ( !platform.repositoryReady() ) {
+        while ( !RepositoryReady.now() ) {
           Thread.sleep( WAIT );
         }
         StagingConfig config = new StagingConfig( new RepositoryStagingSettingsStore(), AgileHelper::getJndiName,
