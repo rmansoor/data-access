@@ -3,6 +3,9 @@
 
 package org.pentaho.platform.dataaccess.dataset.source;
 
+import mondrian.olap.Util;
+import mondrian.olap.Util.PropertyList;
+import mondrian.util.Pair;
 import org.apache.commons.text.StringEscapeUtils;
 import org.pentaho.database.IDatabaseDialect;
 import org.pentaho.database.model.DatabaseAccessType;
@@ -14,7 +17,6 @@ import org.pentaho.metadata.model.IPhysicalModel;
 import org.pentaho.metadata.model.SqlDataSource;
 import org.pentaho.metadata.model.SqlPhysicalModel;
 import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
-import org.pentaho.platform.util.ConnectString;
 
 import java.util.Locale;
 import java.util.function.Function;
@@ -88,9 +90,9 @@ public final class ModelSourceGuard {
     if ( parameters == null || parameters.isBlank() ) {
       return null;
     }
-    ConnectString sent;
+    PropertyList sent;
     try {
-      sent = ConnectString.parse( parameters );
+      sent = Util.parseConnectString( parameters );
     } catch ( RuntimeException e ) {
       return "The schema's connection settings can't be read: " + e.getMessage();
     }
@@ -98,9 +100,9 @@ public final class ModelSourceGuard {
     if ( why != null || !parameters.contains( QUOTE ) ) {
       return why;
     }
-    ConnectString replaced;
+    PropertyList replaced;
     try {
-      replaced = ConnectString.parse( parameters.replace( QUOTE, "\"" ) );
+      replaced = Util.parseConnectString( parameters.replace( QUOTE, "\"" ) );
     } catch ( RuntimeException e ) {
       return null; // only a reading: the settings as they were sent decide
     }
@@ -109,10 +111,10 @@ public final class ModelSourceGuard {
 
   private static final String QUOTE = "&quot;";
 
-  private static String settingsReason( ConnectString list ) {
+  private static String settingsReason( PropertyList list ) {
     boolean quotes = false;
     boolean semicolons = false;
-    for ( java.util.Map.Entry<String, String> p : list ) {
+    for ( Pair<String, String> p : list ) {
       // "a=b;;c=d" gives the key ";c": some dialogs send a separator too many
       String key = p.getKey() == null ? "" : p.getKey().replaceAll( "^[;\\s]+", "" ).trim().toLowerCase( Locale.ROOT );
       java.util.Set<String> readings = readings( p.getValue() == null ? "" : p.getValue() );
