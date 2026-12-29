@@ -71,6 +71,8 @@ public class JDBCDatasourceResourceTest {
 
   @BeforeClass
   public static void once() {
+    // load the saved-password rule before the logging factory is mocked: its dialect service logs when it starts
+    org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords.sameDestination( new DatabaseConnection(), new DatabaseConnection() );
     logFactoryMock = mockStatic( LogFactory.class );
     logFactoryMock.when( () -> LogFactory.getLog( JDBCDatasourceResource.class ) ).thenReturn( logger );
   }
