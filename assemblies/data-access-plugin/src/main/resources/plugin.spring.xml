@@ -145,7 +145,7 @@
   <bean id="inlineModeling" class="org.pentaho.agilebi.modeler.models.annotations.ModelingSchemaAnnotator"/>
 
   <!-- CSRF protection. To disable, comment out the bean. -->
-  <bean class="org.pentaho.platform.security.web.model.csrf.CsrfRequestSetConfigurationPojo">
+  <bean class="com.crosswalkdata.platform.security.web.model.csrf.CsrfRequestSetConfigurationPojo">
     <pen:publish as-type="INTERFACES" />
 
     <constructor-arg>
