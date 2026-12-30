@@ -302,6 +302,8 @@ public class InternalDatabases {
   /**
    * Why a named connection can't be an imported model's source, or null. Unlike a dataset's (whose read refuses a
    * connection that can't be opened), a model is stored now and read later, so one that can't be opened now is refused.
+   * The answer says which it is (CWBA-1377): there is no connection of that name on the server, or there is one and it
+   * can't be opened with its saved settings (URL, user name, password, driver). The cause is logged.
    */
   public String modelReason( String name ) {
     if ( internalName( name ) ) {
@@ -309,12 +311,20 @@ public class InternalDatabases {
     }
     try ( Connection c = raw.open( name ) ) {
       if ( c == null ) {
+        LOG.warn( "The connection \"" + name + "\" gave no connection to check it for a model" );
         return "The connection \"" + name + "\" can't be checked right now";
       }
       return internal( c ) ? refused( name ).getMessage() : null;
+    } catch ( NoSuchElementException e ) {
+      LOG.warn( "The connection \"" + name + "\" isn't known to the server, so a model that names it was refused: " + e.getMessage(),
+        e );
+      return "The server has no connection named \"" + name + "\"; create it first, or name another connection";
+    } catch ( DriverUnavailableException e ) {
+      LOG.warn( "The connection \"" + name + "\" has no usable JDBC driver: " + e.getMessage(), e );
+      return "The connection \"" + name + "\" can't be checked: " + e.getMessage();
     } catch ( SQLException | RuntimeException e ) {
       LOG.warn( "The connection \"" + name + "\" couldn't be opened to check it for a model: " + e, e );
-      return "The connection \"" + name + "\" can't be checked right now";
+      return "The connection \"" + name + "\" can't be opened with its saved settings; check its URL, user name and password";
     }
   }
 
