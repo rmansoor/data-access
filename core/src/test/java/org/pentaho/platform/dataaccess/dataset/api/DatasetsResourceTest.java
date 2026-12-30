@@ -8,6 +8,7 @@ import jakarta.ws.rs.core.EntityTag;
 import jakarta.ws.rs.core.Response;
 import org.junit.Before;
 import org.junit.Test;
+import org.pentaho.platform.dataaccess.dataset.DatasetDefinition;
 import org.pentaho.platform.dataaccess.dataset.DatasetJson;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetPermissions;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetService;
@@ -26,11 +27,12 @@ public class DatasetsResourceTest {
     + "\"file\":{\"format\":\"CSV\",\"path\":\"/home/suzy/orders.csv\"}},\"columns\":[{\"name\":\"amount\",\"type\":\"DECIMAL\"}]}";
 
   private DatasetsResource resource;
+  private InMemoryDatasetStore store;
   private boolean canManage;
 
   @Before
   public void setUp() {
-    InMemoryDatasetStore store = new InMemoryDatasetStore();
+    store = new InMemoryDatasetStore();
     canManage = true;
     DatasetPermissions permissions = new DatasetPermissions() {
       @Override
@@ -144,6 +146,32 @@ public class DatasetsResourceTest {
     assertEquals( "1", item.get( "version" ).asText() );
     assertNull( item.get( "description" ) );
     assertNull( "not published yet", item.get( "published" ) );
+  }
+
+  @Test
+  public void listsWhetherAPublishedDatasetIsOfferedForAnalysis() throws Exception {
+    // CWBA-1271: a dataset with row rules gets no analysis cube; the list says so (the kind of reason, never the rule)
+    DatasetDefinition d = DatasetJson.mapper().readValue( CSV, DatasetDefinition.class );
+    d.setId( "secured" );
+    d.setOwner( "suzy" );
+    DatasetDefinition.LegacyIds ids = new DatasetDefinition.LegacyIds();
+    ids.setDomainId( "secured.xmi" );
+    ids.setModelId( "MODEL_1" );
+    ids.setCatalogName( "Secured" );
+    d.setLegacy( ids );
+    DatasetDefinition.Model m = new DatasetDefinition.Model();
+    m.setMeasures( java.util.List.of( new DatasetDefinition.Measure() ) );
+    d.setModel( m );
+    DatasetDefinition.RowRule rule = new DatasetDefinition.RowRule();
+    rule.setRole( "Regional Analyst" );
+    d.setSecurity( new DatasetDefinition.Security() );
+    d.getSecurity().getRules().add( rule );
+    store.create( d );
+
+    JsonNode analysis = body( resource.list() ).get( "datasets" ).get( 0 ).get( "published" ).get( "analysis" );
+    assertFalse( analysis.get( "available" ).asBoolean() );
+    assertEquals( "ROW_SECURITY", analysis.get( "reason" ).asText() );
+    assertFalse( "the rule itself is not listed", analysis.toString().contains( "Regional" ) );
   }
 
   @Test

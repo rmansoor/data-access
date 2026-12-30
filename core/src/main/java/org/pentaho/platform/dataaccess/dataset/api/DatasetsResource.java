@@ -105,6 +105,12 @@ public class DatasetsResource {
           if ( d.getLegacy().getCatalogDetached() != null ) {
             published.set( "catalogDetached", mapper.valueToTree( d.getLegacy().getCatalogDetached() ) );
           }
+          // CWBA-1271: whether it is offered for analysis, and the kind of reason when not (never the rule itself)
+          org.pentaho.platform.dataaccess.dataset.model.AnalysisOffer offer = org.pentaho.platform.dataaccess.dataset.model.AnalysisOffer.of( d );
+          if ( offer != null ) {
+            ObjectNode analysis = published.putObject( "analysis" ).put( "available", offer.available );
+            putIfPresent( analysis, "reason", offer.reason );
+          }
         }
         if ( d.getLegacy() != null && d.getLegacy().getUpgradedFrom() != null ) {
           // CWBA-64: upgraded from a Data Source Wizard source
