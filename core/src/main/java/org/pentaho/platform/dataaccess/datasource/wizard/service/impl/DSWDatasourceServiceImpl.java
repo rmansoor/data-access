@@ -55,6 +55,7 @@ import org.pentaho.platform.api.engine.IPluginResourceLoader;
 import org.pentaho.platform.dataaccess.datasource.beans.BusinessData;
 import org.pentaho.platform.dataaccess.datasource.beans.LogicalModelSummary;
 import org.pentaho.platform.dataaccess.datasource.beans.SerializedResultSet;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.dataaccess.datasource.utils.DataAccessPermissionUtil;
 import org.pentaho.platform.dataaccess.datasource.wizard.csv.FileUtils;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ColumnInfo;
@@ -447,6 +448,13 @@ public class DSWDatasourceServiceImpl implements IDSWDatasourceService {
       logger.error( Messages.getErrorString( "DatasourceServiceImpl.ERROR_0001_PERMISSION_DENIED" ) ); //$NON-NLS-1$
       throw new DatasourceServiceException( Messages
         .getErrorString( "DatasourceServiceImpl.ERROR_0001_PERMISSION_DENIED" ) ); //$NON-NLS-1$
+    }
+
+    // The server's own databases are never the source of a model.
+    String reason = ModelSourceGuard.domainReason( domain );
+    if ( reason != null ) {
+      logger.error( reason );
+      throw new DatasourceServiceException( reason );
     }
 
     String domainName = domain.getId();

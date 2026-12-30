@@ -17,12 +17,16 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
+import org.junit.AfterClass;
+import org.junit.Before;
 import org.junit.Test;
 import org.pentaho.agilebi.modeler.util.TableModelerSource;
 import org.pentaho.di.core.database.DatabaseMeta;
 import org.pentaho.metadata.automodel.importing.strategy.CsvDatasourceImportStrategy;
 import org.pentaho.metadata.model.thin.Column;
 import org.pentaho.platform.api.engine.IPentahoSession;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ColumnInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ModelInfo;
 import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
@@ -30,13 +34,26 @@ import org.pentaho.platform.plugin.action.mondrian.catalog.MondrianCatalog;
 import static junit.framework.Assert.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 public class ModelerServiceIT extends DataAccessServiceTestBase {
   private final String TEST_CATALOG_NAME = "TEST_CATALOG_NAME";
 
+  @Before
+  public void modelsNameOrdinaryConnections() {
+    TestConnections.modelsNameOrdinaryConnections();
+  }
+
+  @AfterClass
+  public static void resetModelSourceGuard() {
+    ModelSourceGuard.use( null );
+  }
+
+  // The unified repository the base class registers has no catalog folder of this name, so the rights check and the
+  // preparation of the replacement have nothing to do; the ACL-aware metadata repository is not registered.
   @Test
-  public void testRemoveCatalogDuringSerializeModels() throws Exception {
+  public void testReplaceCatalogInPlaceDuringSerializeModels() throws Exception {
     when( policy.isAllowed( anyString() ) ).thenReturn( Boolean.TRUE );
     when( pluginResourceLoader.getPluginSetting( (Class) any(), anyString(), anyString() ) )
         .thenReturn( SimpleDataAccessPermissionHandler.class.getName() );
@@ -45,8 +62,24 @@ public class ModelerServiceIT extends DataAccessServiceTestBase {
 
     modelerService.serializeModels( domain, TEST_CATALOG_NAME );
 
-    // verify removeCatalog is called
-    verify( mondrianCatalogService, times( 1 ) ).removeCatalog( anyString(), (IPentahoSession) any() );
+    // the schema replaces the earlier one in the same catalog: the catalog is added once with overwrite, never removed
+    verify( mondrianCatalogService, never() ).removeCatalog( anyString(), (IPentahoSession) any() );
+    verify( mondrianCatalogService, times( 1 ) ).addCatalog( any( MondrianCatalog.class ), eq( true ),
+      (IPentahoSession) any() );
+  }
+
+  @Test
+  public void testAddCatalogWhenNoneExistsDuringSerializeModels() throws Exception {
+    when( policy.isAllowed( anyString() ) ).thenReturn( Boolean.TRUE );
+    when( pluginResourceLoader.getPluginSetting( (Class) any(), anyString(), anyString() ) )
+        .thenReturn( SimpleDataAccessPermissionHandler.class.getName() );
+    when( mondrianCatalogService.getCatalog( anyString(), (IPentahoSession) any() ) ).thenReturn( null );
+
+    modelerService.serializeModels( domain, TEST_CATALOG_NAME );
+
+    verify( mondrianCatalogService, never() ).removeCatalog( anyString(), (IPentahoSession) any() );
+    verify( mondrianCatalogService, times( 1 ) ).addCatalog( any( MondrianCatalog.class ), eq( true ),
+      (IPentahoSession) any() );
   }
 
   @Test

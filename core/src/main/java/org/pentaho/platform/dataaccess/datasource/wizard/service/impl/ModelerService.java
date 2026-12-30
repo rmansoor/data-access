@@ -45,6 +45,8 @@ import org.pentaho.metadata.model.thin.Column;
 import org.pentaho.metadata.repository.IMetadataDomainRepository;
 import org.pentaho.metadata.util.MondrianModelExporter;
 import org.pentaho.platform.api.engine.IPentahoSession;
+import org.pentaho.platform.dataaccess.datasource.CatalogReplacement;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ColumnInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.models.ModelInfo;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.agile.AgileHelper;
@@ -170,6 +172,8 @@ public class ModelerService extends PentahoBase implements IModelerService {
     initKettle();
 
     if ( dataAccessPermHandler.hasDataAccessPermission( PentahoSessionHolder.getSession() ) ) {
+      // The caller's rights are checked here, as the caller, before anything is stored as the system.
+      checkMayReplace( name, doOlap );
       SecurityHelper.getInstance().runAsSystem( new Callable<Void>() {
 
         @Override
@@ -207,6 +211,9 @@ public class ModelerService extends PentahoBase implements IModelerService {
               lModel.setProperty( "MondrianCatalogRef", catName ); //$NON-NLS-1$
             }
 
+            // The server's own databases are never the source of a model: refuse before anything is stored.
+            refuseInternalConnections( model.getDomain(), doOlap );
+
             // Stores metadata into JCR.
             IMetadataDomainRepository metadataDomainRep = PentahoSystem.get( IMetadataDomainRepository.class );
             if ( metadataDomainRep != null ) {
@@ -218,21 +225,20 @@ public class ModelerService extends PentahoBase implements IModelerService {
               String mondrianSchema = exporter.createMondrianModelXML();
               IPentahoSession session = PentahoSessionHolder.getSession();
               if ( session != null ) {
-                // first remove the existing schema, including any
-                // model annotations which may have been previously applied
                 IMondrianCatalogService mondrianCatalogService =
                     PentahoSystem.get( IMondrianCatalogService.class, "IMondrianCatalogService", session ); //$NON-NLS-1$
 
                 // try to get the current catalog
                 MondrianCatalog currentCatalog = mondrianCatalogService.getCatalog( catName, session );
 
-                // if current catalog exists, remove it
+                // if the catalog exists, its schema is replaced in place so that its permissions are kept; the
+                // annotations of the earlier schema and Mondrian's cached copy of it are dropped first
                 if ( currentCatalog != null ) {
-                  mondrianCatalogService.removeCatalog( catName, session );
+                  CatalogReplacement.prepare( catName );
                 }
 
                 session.setAttribute( "MONDRIAN_SCHEMA_XML_CONTENT", mondrianSchema );
-                String catConnectStr = "Provider=mondrian;DataSource=\"" + getMondrianDatasource( domain ) + "\""; //$NON-NLS-1$
+                String catConnectStr = catalogConnectString( domain );
                 addCatalog( catName, catConnectStr, session );
               }
             }
@@ -246,6 +252,41 @@ public class ModelerService extends PentahoBase implements IModelerService {
       } );
     }
     return domainId;
+  }
+
+  /**
+   * Checks, as the calling user, that the user may replace the domain and the catalog that saving a model under this
+   * data source name writes. Changes nothing; a refusal is thrown to the caller.
+   */
+  public static void checkMayReplace( String datasourceName ) throws Exception {
+    checkMayReplace( datasourceName, true );
+  }
+
+  private static void checkMayReplace( String datasourceName, boolean doOlap ) throws Exception {
+    // The domain part of the check (the ACL-aware metadata repository's checkMayChange) is not here yet: the platform
+    // method is not in the published platform (CWBA-1270 deferral).
+    if ( doOlap ) {
+      CatalogReplacement.checkMayReplace( catalogName( datasourceName ) );
+    }
+  }
+
+  static String catalogName( String datasourceName ) {
+    return datasourceName.replace( BaseModelerWorkspaceHelper.OLAP_SUFFIX, "" );
+  }
+
+  private static String catalogConnectString( Domain domain ) {
+    return "Provider=mondrian;DataSource=\"" + getMondrianDatasource( domain ) + "\""; //$NON-NLS-1$
+  }
+
+  private static void refuseInternalConnections( Domain domain, boolean doOlap ) {
+    String reason = ModelSourceGuard.domainReason( domain );
+    if ( reason == null && doOlap ) {
+      reason = ModelSourceGuard.mondrianReason( catalogConnectString( domain ) );
+    }
+    if ( reason != null ) {
+      logger.error( reason );
+      throw new IllegalArgumentException( reason );
+    }
   }
 
   public static String getMondrianDatasource( Domain domain ) {

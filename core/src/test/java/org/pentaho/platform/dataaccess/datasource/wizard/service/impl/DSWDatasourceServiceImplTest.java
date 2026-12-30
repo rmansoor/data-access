@@ -19,6 +19,7 @@ package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.security.AnyTypePermission;
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentMatcher;
@@ -36,6 +37,8 @@ import org.pentaho.database.model.IDatabaseType;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.LogicalModel;
 import org.pentaho.metadata.model.SqlDataSource;
+import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
+import org.pentaho.platform.dataaccess.dataset.source.TestConnections;
 import org.pentaho.metadata.model.SqlPhysicalModel;
 import org.pentaho.metadata.model.SqlPhysicalTable;
 import org.pentaho.metadata.model.concept.types.LocaleType;
@@ -78,6 +81,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.ArgumentMatchers.any;
@@ -136,8 +140,14 @@ public class DSWDatasourceServiceImplTest {
   private int[] columnTypes = new int[]{ Types.INTEGER };
   private Object[] columns = new Object[]{ "id" };
 
+  @AfterClass
+  public static void resetModelSourceGuard() {
+    ModelSourceGuard.use( null );
+  }
+
   @Before
   public void setUp() throws Exception {
+    TestConnections.modelsNameOrdinaryConnections();
     SqlDataSource dataSource = new SqlDataSource();
     dataSource.setDatabaseName( CONNECTION_NAME );
     SqlPhysicalTable sqlTable = new SqlPhysicalTable();
@@ -341,6 +351,27 @@ public class DSWDatasourceServiceImplTest {
     doReturn( true ).when( dswService ).hasDataAccessPermission();
     assertTrue( dswService.saveLogicalModel( domain2Models, false ) );
     verify( domainRepository ).storeDomain( nullable( Domain.class ), anyBoolean() );
+  }
+
+  @Test
+  public void testSaveLogicalModel_RefusesAModelOnTheServersOwnDatabase() throws Exception {
+    doReturn( true ).when( dswService ).hasDataAccessPermission();
+    ( (SqlPhysicalModel) domain2Models.getPhysicalModels().get( 0 ) ).getDatasource().setType( SqlDataSource.DataSourceType.JNDI );
+    ( (SqlPhysicalModel) domain2Models.getPhysicalModels().get( 0 ) ).getDatasource().setDatabaseName( "Hibernate" );
+    String reason = ModelSourceGuard.domainReason( domain2Models );
+    assertNotNull( reason );
+    DatasourceServiceException refused = assertThrows( DatasourceServiceException.class,
+      () -> dswService.saveLogicalModel( domain2Models, true ) );
+    assertEquals( reason, refused.getMessage() );
+    verify( domainRepository, never() ).storeDomain( nullable( Domain.class ), anyBoolean() );
+  }
+
+  @Test
+  public void testSaveLogicalModel_StoresAModelOnAnOrdinaryConnection() throws Exception {
+    doReturn( true ).when( dswService ).hasDataAccessPermission();
+    ( (SqlPhysicalModel) domain2Models.getPhysicalModels().get( 0 ) ).getDatasource().setType( SqlDataSource.DataSourceType.JNDI );
+    assertTrue( dswService.saveLogicalModel( domain2Models, true ) );
+    verify( domainRepository ).storeDomain( domain2Models, true );
   }
 
   @Test( expected = DatasourceServiceException.class )
