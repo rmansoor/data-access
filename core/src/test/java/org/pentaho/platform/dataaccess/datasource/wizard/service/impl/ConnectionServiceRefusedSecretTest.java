@@ -10,14 +10,14 @@ import java.lang.reflect.Constructor;
 
 import org.junit.Test;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
+import org.pentaho.platform.api.data.IConnectorSecrets;
 
 /** CWBA-801: a saved secret the repository won't keep is the sender's to fix (422), not a server error. */
 public class ConnectionServiceRefusedSecretTest {
 
   private static RuntimeException refused( String message ) throws Exception {
     // the repository makes these; its constructor isn't public
-    Constructor<ConnectorSecrets.Refused> c = ConnectorSecrets.Refused.class.getDeclaredConstructor( String.class );
+    Constructor<IConnectorSecrets.Refused> c = IConnectorSecrets.Refused.class.getDeclaredConstructor( String.class );
     c.setAccessible( true );
     return c.newInstance( message );
   }

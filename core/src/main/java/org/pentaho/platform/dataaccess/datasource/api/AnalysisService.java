@@ -22,7 +22,7 @@ import org.apache.commons.logging.LogFactory;
 import org.pentaho.di.core.xml.XMLParserFactoryProducer;
 import org.pentaho.metadata.model.Domain;
 import org.pentaho.platform.api.engine.IPentahoSession;
-import org.pentaho.platform.util.ConnectString;
+import org.pentaho.platform.api.util.ConnectString;
 import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.api.repository2.unified.IPlatformImportBundle;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
