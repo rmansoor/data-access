@@ -313,6 +313,7 @@ public class InternalDatabases {
       }
       return internal( c ) ? refused( name ).getMessage() : null;
     } catch ( SQLException | RuntimeException e ) {
+      LOG.warn( "The connection \"" + name + "\" couldn't be opened to check it for a model: " + e, e );
       return "The connection \"" + name + "\" can't be checked right now";
     }
   }
