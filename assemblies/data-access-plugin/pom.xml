@@ -12,6 +12,13 @@
   <version>10.1.0.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <dependencies>
+    <!-- the plugin's own jar, copied to lib/ by the assembly's dependencySet -->
+    <dependency>
+      <groupId>pentaho</groupId>
+      <artifactId>pentaho-bi-platform-data-access</artifactId>
+      <version>${project.version}</version>
+      <scope>runtime</scope>
+    </dependency>
     <dependency>
       <groupId>net.sf.flexjson</groupId>
       <artifactId>flexjson</artifactId>
