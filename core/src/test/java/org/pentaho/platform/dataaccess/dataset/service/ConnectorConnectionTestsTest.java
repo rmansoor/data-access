@@ -19,9 +19,7 @@ import java.util.TreeMap;
 import java.util.function.Consumer;
 import org.junit.After;
 import org.junit.Before;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 import org.pentaho.database.dialect.GenericDatabaseDialect;
 import org.pentaho.database.model.DatabaseAccessType;
 import org.pentaho.database.model.DatabaseConnection;
@@ -30,8 +28,10 @@ import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.platform.dataaccess.dataset.service.DatasetApiException.Code;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.StandaloneSession;
-import org.pentaho.platform.engine.security.secrets.ServerSecrets;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
+import org.pentaho.platform.api.data.IConnectorSecrets;
+import org.pentaho.platform.api.engine.IPentahoObjectRegistration;
+import org.pentaho.platform.dataaccess.FakeConnectorSecrets;
+import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.api.data.IConnectorDialect;
 
 /**
@@ -43,13 +43,11 @@ public class ConnectorConnectionTestsTest {
 
   private static final String SECRET = "h2-secret-of-the-saved-one";
 
-  @Rule
-  public TemporaryFolder tmp = new TemporaryFolder();
-
   private final H2Connector connector = new H2Connector();
   private DatabaseConnection stored;
   private Connection keepOpen;
   private boolean mayManage = true;
+  private IPentahoObjectRegistration secrets;
 
   /** The H2 test connector: {@code jdbc:h2:mem:{database}}, settings database and user, secret password and token. */
   static final class H2Connector extends GenericDatabaseDialect implements IConnectorDialect {
@@ -100,9 +98,9 @@ public class ConnectorConnectionTestsTest {
     public Properties connectionProperties( IDatabaseConnection c ) {
       Properties p = new Properties();
       p.put( "user", c.getUsername() );
-      String password = ConnectorSecrets.reveal( c, "password" );
+      String password = PentahoSystem.required( IConnectorSecrets.class ).reveal( c, "password" );
       p.put( "password", password == null ? "" : password );
-      String token = ConnectorSecrets.reveal( c, "token" );
+      String token = PentahoSystem.required( IConnectorSecrets.class ).reveal( c, "token" );
       Properties seen = new Properties();
       seen.putAll( p );
       if ( token != null && !token.isEmpty() ) {
@@ -115,7 +113,7 @@ public class ConnectorConnectionTestsTest {
 
   @Before
   public void setUp() throws Exception {
-    System.setProperty( ServerSecrets.KEY_FILE_PROPERTY, tmp.getRoot().toPath().resolve( "secrets.key" ).toString() );
+    secrets = PentahoSystem.registerObject( new FakeConnectorSecrets() );
     PentahoSessionHolder.setSession( new StandaloneSession( "ann" ) );
     // H2 makes the database with the first sign-in; kept open so it stays
     Properties first = new Properties();
@@ -125,14 +123,14 @@ public class ConnectorConnectionTestsTest {
     stored = connection();
     stored.setPassword( SECRET );
     stored.getAttributes().put( "token", "tok-saved" );
-    ConnectorSecrets.beforeSave( connector, stored, null );
-    assertTrue( ConnectorSecrets.isSealed( stored.getPassword() ) );
+    PentahoSystem.required( IConnectorSecrets.class ).beforeSave( connector, stored, null );
+    assertTrue( PentahoSystem.required( IConnectorSecrets.class ).isSealed( stored.getPassword() ) );
   }
 
   @After
   public void tearDown() throws Exception {
     keepOpen.close();
-    System.clearProperty( ServerSecrets.KEY_FILE_PROPERTY );
+    secrets.remove();
   }
 
   private static DatabaseConnection connection() {
@@ -221,7 +219,7 @@ public class ConnectorConnectionTestsTest {
     DatabaseConnection other = connection();
     other.setName( "Other" );
     other.setPassword( "pw-of-another" );
-    ConnectorSecrets.beforeSave( connector, other, null );
+    PentahoSystem.required( IConnectorSecrets.class ).beforeSave( connector, other, null );
 
     DatabaseConnection forged = connection();
     forged.setPassword( other.getPassword() );
@@ -231,7 +229,7 @@ public class ConnectorConnectionTestsTest {
     DatabaseConnection unsaved = connection();
     unsaved.setName( "New" );
     unsaved.setPassword( other.getPassword() );
-    unsaved.getAttributes().put( ConnectorSecrets.SECRETS_ID, other.getAttributes().get( ConnectorSecrets.SECRETS_ID ) );
+    unsaved.getAttributes().put( IConnectorSecrets.SECRETS_ID, other.getAttributes().get( IConnectorSecrets.SECRETS_ID ) );
     assertEquals( Code.VALIDATION_FAILED, refused( () -> real().test( unsaved ) ).getCode() );
   }
 
