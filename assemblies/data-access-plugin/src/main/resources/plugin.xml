@@ -31,39 +31,6 @@
    <bean id="csvDatasourceServiceImpl" class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.CsvDatasourceServiceImpl"/>
 
 
-  <webservice
-    id="DatasourceService"
-    type="xml"
-    class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DSWDatasourceServiceImpl"/>
-
-  <webservice
-    id="joinSelectionService"
-    type="xml"
-    class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.MultitableDatasourceService"/>
-
-  <webservice
-    id="soapConnectionService"
-    type="xml"
-    title="%ConnectionService.TITLE%"
-    description="%ConnectionService.DESC%"
-    class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceConcrete"/>
-
-
-   <webservice
-    id="CsvDatasourceService"
-    type="xml"
-    class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.CsvDatasourceServiceImpl"/>
-
-   <webservice
-    id="modelerService"
-    type="xml"
-    class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ModelerService"/>
-
-   <webservice
-    id="metadataServiceDA"
-    type="xml"
-    class="org.pentaho.platform.dataaccess.metadata.service.MetadataService"/>
-
   <external-resources>
     <!-- The styles of the data source dialog that DatasourceEditor.nocache.js opens load from the global context. -->
     <file context="global">content/data-access/resources/gwt/datasourceEditorDialog.css</file>

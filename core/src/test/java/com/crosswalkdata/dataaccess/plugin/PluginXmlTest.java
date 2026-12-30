@@ -52,14 +52,12 @@ public class PluginXmlTest {
   }
 
   @Test
-  public void theServicesThatStayAreRegisteredAsXml() {
-    Set<String> ids = new HashSet<>();
+  public void noWebServiceIsDeclared() {
+    // The platform has no xml (Axis) service manager, so a type="xml" entry stops the plugin from registering.
     for ( Element service : all( "webservice" ) ) {
-      assertEquals( service.getAttribute( "id" ), "xml", service.getAttribute( "type" ) );
-      ids.add( service.getAttribute( "id" ) );
+      assertFalse( service.getAttribute( "id" ), "xml".equals( service.getAttribute( "type" ) ) );
     }
-    assertEquals( new HashSet<>( Arrays.asList( "DatasourceService", "joinSelectionService", "soapConnectionService",
-      "CsvDatasourceService", "modelerService", "metadataServiceDA" ) ), ids );
+    assertTrue( all( "webservice" ).isEmpty() );
   }
 
   @Test
