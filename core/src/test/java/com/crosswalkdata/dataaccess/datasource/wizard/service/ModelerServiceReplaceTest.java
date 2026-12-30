@@ -29,6 +29,7 @@ import org.pentaho.metadata.repository.IMetadataDomainRepository;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
 import org.pentaho.platform.api.engine.IPentahoSession;
 import org.pentaho.platform.api.engine.IPluginResourceLoader;
+import org.pentaho.platform.api.engine.IUserRoleListService;
 import org.pentaho.platform.api.repository2.unified.IUnifiedRepository;
 import org.pentaho.platform.api.repository2.unified.RepositoryFile;
 import org.pentaho.platform.dataaccess.dataset.source.ModelSourceGuard;
@@ -89,6 +90,7 @@ public class ModelerServiceReplaceTest {
     platform.defineInstance( IUnifiedRepository.class, files );
     platform.defineInstance( IAuthorizationPolicy.class, policy );
     platform.defineInstance( IPluginResourceLoader.class, loader );
+    platform.defineInstance( IUserRoleListService.class, mock( IUserRoleListService.class ) );
     platform.defineInstance( String.class, "admin" );
     platform.start();
     PentahoSessionHolder.setSession( new StandaloneSession( "admin" ) );
@@ -291,7 +293,7 @@ public class ModelerServiceReplaceTest {
     logicalTable.setId( "BT_CUSTOMERS" );
     logicalTable.setPhysicalTable( table );
     logicalModel.getLogicalTables().add( logicalTable );
-    logicalModel.setName( new LocalizedString( locale, "My Model" ) );
+    logicalModel.setName( new LocalizedString( locale, NAME ) ); // the catalog is named after it
     for ( String id : new String[] { "LC_CUSTOMERNAME", "LC_CUSTOMERNUMBER" } ) {
       LogicalColumn c = new LogicalColumn();
       c.setId( id );
