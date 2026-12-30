@@ -32,7 +32,7 @@ import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.StandaloneSession;
 import org.pentaho.platform.engine.security.secrets.ServerSecrets;
 import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
+import org.pentaho.platform.api.data.IConnectorDialect;
 
 /**
  * CWBA-621: Test connection for connections of a connector plugin. An H2 test connector (a dialect like the platform's

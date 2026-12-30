@@ -23,7 +23,7 @@ import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.Connection
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
+import org.pentaho.platform.api.data.IConnectorDialect;
 
 import java.io.IOException;
 import java.net.ConnectException;

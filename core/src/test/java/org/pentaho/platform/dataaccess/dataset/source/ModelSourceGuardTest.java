@@ -95,8 +95,8 @@ public class ModelSourceGuardTest {
   /** CWBA-625: a connector plugin's connection is checked on the URL its connector builds. */
   @Test
   public void aConnectorConnectionIsCheckedOnItsConnectorsUrl() throws Exception {
-    org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect h2 =
-      org.mockito.Mockito.mock( org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect.class );
+    org.pentaho.platform.api.data.IConnectorDialect h2 =
+      org.mockito.Mockito.mock( org.pentaho.platform.api.data.IConnectorDialect.class );
     org.mockito.Mockito.when( h2.getURLWithExtraOptions( org.mockito.ArgumentMatchers.any() ) ).thenAnswer( a -> {
       org.pentaho.database.model.IDatabaseConnection c = a.getArgument( 0 );
       return "internal".equals( c.getDatabaseName() ) ? hibernateUrl : "jdbc:h2:tcp://db.example.com/" + c.getDatabaseName();

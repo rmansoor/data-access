@@ -13,7 +13,7 @@ import org.pentaho.metadata.model.Domain;
 import org.pentaho.metadata.model.IPhysicalModel;
 import org.pentaho.metadata.model.SqlDataSource;
 import org.pentaho.metadata.model.SqlPhysicalModel;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.IConnectorDialect;
+import org.pentaho.platform.api.data.IConnectorDialect;
 import org.pentaho.platform.util.ConnectString;
 
 import java.util.Locale;
