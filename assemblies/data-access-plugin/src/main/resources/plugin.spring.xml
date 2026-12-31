@@ -28,6 +28,12 @@
   <bean class="org.pentaho.platform.dataaccess.datasource.api.resources.JDBCDatasourceResource"/>
   <!-- CWBA-1378: serves GET /plugin/data-access/api/v2/openapi.json and dataset-definition.schema.json -->
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
+
+  <!-- Datasets REST API v2 (/plugin/data-access/api/v2/datasets): definitions kept in /etc/datasets. -->
+  <bean id="datasetServiceFactory" class="org.pentaho.platform.dataaccess.dataset.service.PlatformDatasetServiceFactory"/>
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsResource">
+    <constructor-arg ref="datasetServiceFactory"/>
+  </bean>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.PentahoJAXBContextResolver" scope="singleton"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />
