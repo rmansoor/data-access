@@ -156,7 +156,7 @@ shared with particular users. Who may add, change and delete them is decided by 
    | Field | What to enter | Default and rules |
    | --- | --- | --- |
    | **Connection name** | The name everything uses. | Required. It can't contain `/`, `\` or `:`. It can't be changed later. |
-   | **Database type** | The kind of database. The built-in types come first. Types from connector plugins are under **Connector plugins**. | The first type in the list. Choosing a type fills in its default port. |
+   | **Database type** | The kind of database. The built-in types come first. Types from connector plugins are under **Connector plugins**. Each database is listed once: where a connector and a built-in driver both serve it (PostgreSQL, Snowflake), it is offered with the connector, and **Use the server's built-in driver** switches to the built-in type (for a JNDI data source or a driver in the server's library folder). AlloyDB and CockroachDB have entries of their own. A type marked "(driver needed)" waits for a driver an administrator installs. | The first type in the list. Choosing a type fills in its default port. Connections made with the built-in driver open with the box ticked. |
    | **Connect using** | **Native (JDBC)**: Helix opens the connection itself. **JNDI**: the application server holds the connection, and Helix uses it by name. | Native (JDBC). Some types offer only one. |
    | **Server (host name)** | The database server's host name or address. | `localhost`. Required for Native (JDBC). |
    | **Port** | The database's port. | The type's default port. |
@@ -177,7 +177,8 @@ what is missing under it and moves to it, for example "Give the connection a nam
 ### Test a connection
 
 **Test connection** opens a connection with the values as typed, closes it again and runs no SQL. It saves nothing.
-The answer is one of these:
+On a saved connection whose address and options you haven't changed, the password field is empty but the test uses the
+saved password. The answer is one of these:
 
 | Message | What it means and what to do |
 | --- | --- |
@@ -782,6 +783,14 @@ suggestions come from: from rules on the server only ("Nothing is sent anywhere"
 case "column names, types, simple statistics and up to three values you may see are sent" to the named service. Until
 a file is loaded, example values come from its first 1,000 rows.
 
+The service is the one AI provider an administrator sets under **Administration › AI providers**, the same one Studio
+Pipelines and Studio Dashboards use; Datasets has no provider setting of its own, only its on/off switch. Without an AI
+provider the panel says "Using the built-in rules" and that descriptions from an AI model are off; an administrator gets
+a **Set up an AI provider** link, anyone else is told an administrator can turn them on. When the rules find nothing,
+the panel says what they look for (field types the values contradict, measures for numbers that aren't IDs, time and
+place dimensions from columns named for them, categories to slice by, joins between tables) and that they don't change
+what the model already has.
+
 **What reports will see** previews the model as you change it, from the draft: the kept columns as reports list them,
 and the measures as reports and analyses total them, by a level you choose (**By**) or as an **Overall total**. It
 shows up to the first 100 rows ("The first 100 rows; there are more."), and says "Updated in 240 ms". For a file not
@@ -1307,6 +1316,10 @@ Demo and trial servers install a few sample datasets at their first start. See [
   or waits for its driver. Check Administration › Plugins.
 - **"(driver needed)" next to a type.** An administrator installs the driver from the vendor, then restarts the server.
 - **Test connection works, but saving fails with 403.** Saving also needs Publish Content and Read Content.
+- **A dataset says "… is of type MONETDB, which this server doesn't offer: its driver isn't installed."** The
+  connection is there, but its database's driver isn't (MonetDB, Firebird and IBM i left the server in Helix 1.1, and
+  some connectors wait for a driver). Install the connector or driver under Administration › Plugins, or point the
+  dataset at another connection. "No connection named …" means the connection itself doesn't exist.
 - **The dataset shows Refresh failed.** Open **Refresh data…** and look at **History** for the reason. Fix it and load
   again; the badge goes when a load succeeds.
 - **A report stopped working after I published.** Open **Versions**, compare with the last version, and **Restore** it
