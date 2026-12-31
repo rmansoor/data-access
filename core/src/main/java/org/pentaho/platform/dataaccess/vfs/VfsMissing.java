@@ -11,7 +11,7 @@ import org.pentaho.platform.api.vfs.VfsConnectionException;
  * by this type, never by the message (from the storage library's {@code NotFound.missing()}).
  *
  * <p>Since CWBA-573 the service is the helix-cloud-storage plugin, which throws its own class of this name
- * ({@code org.pentaho.platform.plugin.cloudstorage.VfsMissing}) from its own class loader: data-access can't name that
+ * ({@code com.crosswalkdata.platform.cloudstorage.VfsMissing}) from its own class loader: data-access can't name that
  * type, so {@link #isMissingFolder} goes by the class's simple name, {@value #NAME}.
  */
 public final class VfsMissing extends VfsConnectionException {
