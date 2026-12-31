@@ -26,6 +26,8 @@ import org.pentaho.platform.api.engine.PentahoAccessControlException;
 import org.pentaho.platform.dataaccess.datasource.api.DatasourceService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServiceException;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
+import org.pentaho.platform.api.data.IConnectorSecrets;
+import org.pentaho.platform.dataaccess.FakeConnectorSecrets;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 
 import jakarta.ws.rs.WebApplicationException;
@@ -58,6 +60,7 @@ public class JDBCDatasourceResourceTest {
   @Before
   public void setup() throws Exception {
     mockedPentahoSystem = mockStatic( PentahoSystem.class );
+    mockedPentahoSystem.when( () -> PentahoSystem.required( IConnectorSecrets.class ) ).thenReturn( new FakeConnectorSecrets() );
     service = mock(ConnectionServiceImpl.class);
     resource = spy( new JDBCDatasourceResource( service ) );
 

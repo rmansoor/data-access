@@ -28,8 +28,13 @@ import jakarta.ws.rs.WebApplicationException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.pentaho.platform.api.data.IConnectorSecrets;
+import org.pentaho.platform.dataaccess.FakeConnectorSecrets;
+import org.pentaho.platform.api.engine.IPentahoObjectRegistration;
+import org.pentaho.platform.engine.core.system.PentahoSystem;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -60,12 +65,20 @@ public class ConnectionServiceRestApiTest {
 
   private ObjectMapper objectMapper;
 
+  private IPentahoObjectRegistration secrets;
+
   @Before
   public void setUp() throws Exception {
     MockitoAnnotations.openMocks( this );
+    secrets = PentahoSystem.registerObject( new FakeConnectorSecrets() );
     // Manually create ConnectionService with mocked dependency
     connectionService = new ConnectionService( connectionServiceImpl, null, null );
     objectMapper = new ObjectMapper();
+  }
+
+  @After
+  public void tearDown() {
+    secrets.remove();
   }
 
   /**

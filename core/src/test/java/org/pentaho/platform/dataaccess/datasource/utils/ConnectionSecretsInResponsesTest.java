@@ -25,23 +25,22 @@ import java.util.TreeSet;
 import java.util.function.Supplier;
 import org.junit.After;
 import org.junit.Before;
-import org.junit.Rule;
 import org.junit.Test;
-import org.junit.rules.TemporaryFolder;
 import org.mockito.MockedStatic;
 import org.pentaho.database.model.DatabaseAccessType;
 import org.pentaho.database.model.DatabaseConnection;
 import org.pentaho.database.model.DatabaseType;
 import org.pentaho.database.model.IDatabaseConnection;
 import org.pentaho.di.core.encryption.Encr;
+import org.pentaho.platform.api.data.IConnectorSecrets;
 import org.pentaho.platform.api.engine.IAuthorizationPolicy;
+import org.pentaho.platform.dataaccess.FakeConnectorSecrets;
 import org.pentaho.platform.api.engine.IPluginResourceLoader;
 import org.pentaho.platform.dataaccess.datasource.api.resources.JDBCDatasourceResource;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.UtilHtmlSanitizer;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
-import org.pentaho.platform.engine.security.secrets.ServerSecrets;
 
 /**
  * CWBA-620: a saved connector connection's password and secret settings appear in no GET answer, in clear or encrypted,
@@ -52,9 +51,6 @@ public class ConnectionSecretsInResponsesTest {
 
   private static final String PASSWORD = "pw-never-shown-7Qx";
   private static final String TOKEN = "tok-never-shown-9Zk";
-
-  @Rule
-  public TemporaryFolder tmp = new TemporaryFolder();
 
   private MockedStatic<PentahoSystem> system;
   private ConnectionServiceImpl impl;
@@ -69,8 +65,8 @@ public class ConnectionSecretsInResponsesTest {
 
   @Before
   public void setUp() throws Exception {
-    System.setProperty( ServerSecrets.KEY_FILE_PROPERTY, tmp.getRoot().toPath().resolve( "secrets.key" ).toString() );
     system = mockStatic( PentahoSystem.class );
+    system.when( () -> PentahoSystem.required( IConnectorSecrets.class ) ).thenReturn( new FakeConnectorSecrets() );
     IAuthorizationPolicy policy = mock( IAuthorizationPolicy.class );
     when( policy.isAllowed( any() ) ).thenReturn( true );
     system.when( () -> PentahoSystem.get( IAuthorizationPolicy.class ) ).thenReturn( policy );
@@ -98,7 +94,6 @@ public class ConnectionSecretsInResponsesTest {
   @After
   public void tearDown() {
     system.close();
-    System.clearProperty( ServerSecrets.KEY_FILE_PROPERTY );
   }
 
   /** A connector connection as the repository holds it: the password and the token encrypted. */
@@ -114,8 +109,8 @@ public class ConnectionSecretsInResponsesTest {
     Map<String, String> attributes = new HashMap<>();
     attributes.put( "HELIX_SECRETS_ID", "s-1" );
     attributes.put( "sslmode", "require" );
-    String pw = ServerSecrets.server().seal( PASSWORD, "connector/s-1/password" );
-    String tok = ServerSecrets.server().seal( TOKEN, "connector/s-1/token" );
+    String pw = FakeConnectorSecrets.seal( "s-1", "password", PASSWORD );
+    String tok = FakeConnectorSecrets.seal( "s-1", "token", TOKEN );
     sealed.add( pw );
     sealed.add( tok );
     attributes.put( "token", tok );
@@ -142,7 +137,7 @@ public class ConnectionSecretsInResponsesTest {
 
   /** The secrets' prefix, spelled once. */
   private static final class CloudPrefix {
-    static final String PREFIX = ServerSecrets.PREFIX;
+    static final String PREFIX = FakeConnectorSecrets.PREFIX;
   }
 
   @Test
@@ -163,7 +158,7 @@ public class ConnectionSecretsInResponsesTest {
     // what the server keeps is untouched: the pool still gets the secrets
     IDatabaseConnection kept = saved();
     ConnectionSecretsMask.mask( new DatabaseConnection() );
-    assertTrue( ServerSecrets.isSealed( kept.getAttributes().get( "token" ) ) );
+    assertTrue( new FakeConnectorSecrets().isSealed( kept.getAttributes().get( "token" ) ) );
   }
 
   @Test
@@ -171,7 +166,7 @@ public class ConnectionSecretsInResponsesTest {
     IDatabaseConnection c = saved();
     Map<String, String> held = c.getAttributes();
     ConnectionSecretsMask.mask( c );
-    assertTrue( ServerSecrets.isSealed( held.get( "token" ) ) );
+    assertTrue( new FakeConnectorSecrets().isSealed( held.get( "token" ) ) );
     assertEquals( "", c.getAttributes().get( "token" ) );
     assertEquals( "require", c.getAttributes().get( "sslmode" ) );
     assertEquals( null, c.getPassword() );

@@ -6,7 +6,8 @@ package org.pentaho.platform.dataaccess.datasource.utils;
 import java.util.HashMap;
 import java.util.Map;
 import org.pentaho.database.model.IDatabaseConnection;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
+import org.pentaho.platform.api.data.IConnectorSecrets;
+import org.pentaho.platform.engine.core.system.PentahoSystem;
 
 /**
  * What a connection's secrets look like in an API answer (CWBA-620): never there. A connector connection's password and
@@ -29,14 +30,15 @@ public final class ConnectionSecretsMask {
     if ( connection == null ) {
       return null;
     }
-    if ( isConnector( connection ) || ConnectorSecrets.isSealed( connection.getPassword() ) ) {
+    IConnectorSecrets secrets = PentahoSystem.required( IConnectorSecrets.class );
+    if ( isConnector( connection ) || secrets.isSealed( connection.getPassword() ) ) {
       connection.setPassword( null );
     }
     Map<String, String> attributes = connection.getAttributes();
-    if ( attributes != null && attributes.values().stream().anyMatch( ConnectorSecrets::isSealed ) ) {
+    if ( attributes != null && attributes.values().stream().anyMatch( secrets::isSealed ) ) {
       // a copy: the map may be shared with the connection the server keeps
       Map<String, String> shown = new HashMap<>( attributes );
-      shown.replaceAll( ( name, value ) -> ConnectorSecrets.isSealed( value ) ? "" : value );
+      shown.replaceAll( ( name, value ) -> secrets.isSealed( value ) ? "" : value );
       connection.setAttributes( shown );
     }
     return connection;

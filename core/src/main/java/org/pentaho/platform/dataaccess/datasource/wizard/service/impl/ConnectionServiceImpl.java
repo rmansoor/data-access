@@ -13,7 +13,7 @@
 
 package org.pentaho.platform.dataaccess.datasource.wizard.service.impl;
 
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
+import org.pentaho.platform.api.data.IConnectorSecrets;
 import org.pentaho.platform.dataaccess.datasource.utils.SavedPasswords;
 import java.lang.reflect.Constructor;
 import java.util.List;
@@ -265,7 +265,7 @@ public class ConnectionServiceImpl extends PentahoBase implements IConnectionSer
    */
   static void refusedSecret( Throwable e ) throws ConnectionServiceException {
     for ( Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause() ) {
-      if ( t instanceof ConnectorSecrets.Refused refused ) {
+      if ( t instanceof IConnectorSecrets.Refused refused ) {
         throw new ConnectionServiceException( 422, refused.getMessage(), refused );
       }
     }

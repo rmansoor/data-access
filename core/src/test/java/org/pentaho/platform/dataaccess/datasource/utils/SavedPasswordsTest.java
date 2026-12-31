@@ -37,6 +37,8 @@ import org.pentaho.platform.dataaccess.datasource.api.resources.JDBCDatasourceRe
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionService;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.utils.UtilHtmlSanitizer;
+import org.pentaho.platform.api.data.IConnectorSecrets;
+import org.pentaho.platform.dataaccess.FakeConnectorSecrets;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
 
 /**
@@ -54,6 +56,7 @@ public class SavedPasswordsTest {
   @Before
   public void setUp() throws Exception {
     system = mockStatic( PentahoSystem.class );
+    system.when( () -> PentahoSystem.required( IConnectorSecrets.class ) ).thenReturn( new FakeConnectorSecrets() );
     IAuthorizationPolicy policy = mock( IAuthorizationPolicy.class );
     when( policy.isAllowed( any() ) ).thenReturn( true );
     system.when( () -> PentahoSystem.get( IAuthorizationPolicy.class ) ).thenReturn( policy );

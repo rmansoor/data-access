@@ -22,7 +22,7 @@ import org.pentaho.platform.dataaccess.datasource.wizard.service.ConnectionServi
 import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.ConnectionServiceImpl;
 import org.pentaho.platform.engine.core.system.PentahoSessionHolder;
 import org.pentaho.platform.engine.core.system.PentahoSystem;
-import org.pentaho.platform.engine.services.connection.datasource.dbcp.ConnectorSecrets;
+import org.pentaho.platform.api.data.IConnectorSecrets;
 import org.pentaho.platform.api.data.IConnectorDialect;
 
 import java.io.IOException;
@@ -215,31 +215,32 @@ public class ConnectionTests {
    * client: it is the saved connection's, when a saved secret is used.
    */
   private void fillInSecrets( IConnectorDialect connector, DatabaseConnection connection ) {
+    IConnectorSecrets secrets = PentahoSystem.required( IConnectorSecrets.class );
     connection.setPassword( typedPassword( connection.getPassword() ) );
-    connection.getAttributes().remove( ConnectorSecrets.SECRETS_ID );
+    connection.getAttributes().remove( IConnectorSecrets.SECRETS_ID );
     IDatabaseConnection old = connection.getName() == null || connection.getName().isBlank() ? null : saved.apply( connection.getName() );
-    String oldId = old == null || old.getAttributes() == null ? null : old.getAttributes().get( ConnectorSecrets.SECRETS_ID );
+    String oldId = old == null || old.getAttributes() == null ? null : old.getAttributes().get( IConnectorSecrets.SECRETS_ID );
     Boolean same = null;
     boolean usedSaved = false;
     for ( String name : connector.secretProperties() ) {
-      String sent = ConnectorSecrets.stored( connection, name );
-      if ( sent != null && !sent.isEmpty() && !ConnectorSecrets.isSealed( sent ) ) {
+      String sent = secrets.stored( connection, name );
+      if ( sent != null && !sent.isEmpty() && !secrets.isSealed( sent ) ) {
         continue; // typed
       }
-      String kept = oldId == null || oldId.isBlank() ? null : ConnectorSecrets.stored( old, name );
-      if ( !ConnectorSecrets.isSealed( kept ) || ( ConnectorSecrets.isSealed( sent ) && !sent.equals( kept ) ) ) {
-        if ( ConnectorSecrets.isSealed( sent ) ) {
+      String kept = oldId == null || oldId.isBlank() ? null : secrets.stored( old, name );
+      if ( !secrets.isSealed( kept ) || ( secrets.isSealed( sent ) && !sent.equals( kept ) ) ) {
+        if ( secrets.isSealed( sent ) ) {
           throw invalid( name, "Type " + name + " to test this connection" );
         }
         continue; // none saved: tested without it
       }
       if ( same == null ) {
-        same = ConnectorSecrets.sameDestination( connector, connection, old );
+        same = secrets.sameDestination( connector, connection, old );
       }
       if ( !same ) {
         throw invalid( name, "The saved " + name + " is only used for the saved connection's settings. Type it to test these" );
       }
-      if ( ConnectorSecrets.PASSWORD.equals( name ) ) {
+      if ( IConnectorSecrets.PASSWORD.equals( name ) ) {
         connection.setPassword( kept );
       } else {
         connection.getAttributes().put( name, kept );
@@ -247,7 +248,7 @@ public class ConnectionTests {
       usedSaved = true;
     }
     if ( usedSaved ) {
-      connection.getAttributes().put( ConnectorSecrets.SECRETS_ID, oldId );
+      connection.getAttributes().put( IConnectorSecrets.SECRETS_ID, oldId );
     }
   }
 
