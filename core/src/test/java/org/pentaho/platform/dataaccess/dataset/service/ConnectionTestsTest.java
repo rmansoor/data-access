@@ -223,6 +223,28 @@ public class ConnectionTestsTest {
     assertEquals( ConnectionTests.Reason.OTHER, ConnectionTests.reason( new SQLException( "x" ) ) );
   }
 
+  /** CWBA-1407: TLS, a refused connection and a refused file path are told apart from "nothing answers". */
+  @Test
+  public void tlsRefusalsAndRefusedPathsHaveTheirOwnReasons() {
+    // pgjdbc 42.7, sslmode=require against a server without TLS: PSQLException, SQLState 08004 (CONNECTION_REJECTED)
+    assertEquals( ConnectionTests.Reason.TLS, ConnectionTests.reason( new SQLException( "The server does not support SSL.", "08004" ) ) );
+    assertEquals( ConnectionTests.Reason.TLS, ConnectionTests.reason( new SQLException( "x", "08001",
+      new javax.net.ssl.SSLHandshakeException( "PKIX path building failed" ) ) ) );
+    // any other rejection: not TLS (pg_hba, too many connections)
+    assertEquals( ConnectionTests.Reason.REFUSED, ConnectionTests.reason( new SQLException( "FATAL: too many connections", "08004" ) ) );
+    assertEquals( ConnectionTests.Reason.PATH, ConnectionTests.reason( new SQLException(
+      "SQLite: the database file must stay inside the SQLite folder", "HXP01" ) ) );
+    assertEquals( ConnectionTests.Reason.PATH, ConnectionTests.reason( new RuntimeException( new SQLException( "x", "HXP01" ) ) ) );
+    // unchanged
+    assertEquals( ConnectionTests.Reason.UNREACHABLE, ConnectionTests.reason( new SQLException( "x", "08001" ) ) );
+    assertEquals( ConnectionTests.Reason.UNREACHABLE,
+      ConnectionTests.reason( new SQLException( "x", "08001", new java.net.ConnectException( "refused" ) ) ) );
+    assertEquals( ConnectionTests.Reason.SIGN_IN, ConnectionTests.reason( new SQLException( "x", "28000" ) ) );
+    assertEquals( "tls", ConnectionTests.Reason.TLS.wire() );
+    assertEquals( "refused", ConnectionTests.Reason.REFUSED.wire() );
+    assertEquals( "path", ConnectionTests.Reason.PATH.wire() );
+  }
+
   @Test
   public void theAnswerNeverHasTheDriversText() throws Exception {
     DatabaseConnection c = connection();
