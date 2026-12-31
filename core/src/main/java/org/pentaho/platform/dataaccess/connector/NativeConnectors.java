@@ -15,7 +15,7 @@ import org.pentaho.helix.plugins.connector.runtime.ConnectorRegistry;
 /**
  * The native connectors installed on the server (CWBA-717): those whose connector.json says {@code "kind": "native"}.
  * They come from the platform's connector registry, each in its own class loader. The registry is found by name
- * ({@code org.pentaho.platform.plugin.services.connectors.Connectors.registry()}), so this plugin needs no platform
+ * ({@code com.crosswalkdata.platform.connectors.Connectors.registry()}), so this plugin needs no platform
  * class at build time; only helix-plugin-core's types, which the server shares with every plugin.
  */
 public interface NativeConnectors {
@@ -36,7 +36,8 @@ public interface NativeConnectors {
 
   /** Reads the registry the server loaded at start, or after a live install (CWBA-633). */
   final class Platform implements NativeConnectors {
-    static final String CONNECTORS = "org.pentaho.platform.plugin.services.connectors.Connectors";
+    /** Must match the platform class (moved to com.crosswalkdata in CWBA-1143 step 5, with no class at the old name). */
+    static final String CONNECTORS = "com.crosswalkdata.platform.connectors.Connectors";
     private static final Log LOG = LogFactory.getLog( Platform.class );
     private volatile Method registry;
     private volatile boolean missing;
