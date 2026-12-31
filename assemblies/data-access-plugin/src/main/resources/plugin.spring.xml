@@ -34,6 +34,7 @@
   <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsResource">
     <constructor-arg ref="datasetServiceFactory"/>
   </bean>
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.PentahoJAXBContextResolver" scope="singleton"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />
