@@ -287,6 +287,15 @@
           <artifactId>*</artifactId>
           <groupId>org.slf4j</groupId>
         </exclusion>
+        <!-- se-jcr only needs the JCR classes. Its pom also names Spring MVC and Spring 2.5, which nothing here uses. -->
+        <exclusion>
+          <groupId>org.springframework</groupId>
+          <artifactId>spring-webmvc</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.springframework</groupId>
+          <artifactId>spring</artifactId>
+        </exclusion>
       </exclusions>
     </dependency>
     <dependency>
