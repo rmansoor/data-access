@@ -169,22 +169,41 @@ public class JDBCDatasourceResourceTest {
   }
 
   /**
-   * CWBA-971: PUT to another name with a connection whose own name is taken (such as PUT .../connection/test with the
-   * Healthcare connection) tried to add a second Healthcare and answered an error page. It is refused, and nothing added.
+   * CWBA-1441 (after CWBA-971): PUT .../connection/test with a saved connection's settings was taken for a test. The
+   * address names the connection that is saved, so a body of another connection is refused with 400 and nothing is
+   * saved, whether its own name is taken (Healthcare) or new (it used to be added).
    */
   @Test
-  public void addingUnderAnotherAddressAConnectionWhoseNameIsTakenIsAConflict() throws Exception {
-    connection.setName( "Healthcare" );
-    connection.setPassword( null );
-    doThrow( mock( ConnectionServiceException.class ) ).when( service ).getConnectionByName( "test" );
-    doReturn( new DatabaseConnection() ).when( service ).getConnectionByName( "Healthcare" );
+  public void aBodyOfAnotherConnectionThanTheAddressSavesNothing() throws Exception {
+    for ( String other : new String[] { "Healthcare", "qa_probe_not_saved" } ) {
+      connection.setName( other );
+      connection.setPassword( null );
+      doReturn( new DatabaseConnection() ).when( service ).getConnectionByName( "Healthcare" );
 
-    Response response = resource.addOrUpdate( "test", (DatabaseConnection) connection );
+      Response response = resource.addOrUpdate( "test", (DatabaseConnection) connection );
 
-    assertEquals( Response.Status.CONFLICT.getStatusCode(), response.getStatus() );
-    assertEquals( "text/plain", String.valueOf( response.getMediaType() ) );
-    assertTrue( String.valueOf( response.getEntity() ).contains( "\"Healthcare\" already exists" ) );
+      assertEquals( other, Response.Status.BAD_REQUEST.getStatusCode(), response.getStatus() );
+      assertEquals( "text/plain", String.valueOf( response.getMediaType() ) );
+      assertTrue( String.valueOf( response.getEntity() ).contains( "/plugin/data-access/api/v2/connections/test" ) );
+    }
     verify( service, never() ).addConnection( any() );
+    verify( service, never() ).updateConnection( any() );
+  }
+
+  /** CWBA-1441: a connection named test is still saved at its own address; a body without a name takes the address's. */
+  @Test
+  public void aConnectionNamedTestStillSavesAndANamelessBodyTakesTheAddress() throws Exception {
+    doThrow( mock( ConnectionServiceException.class ) ).when( service ).getConnectionByName( "test" );
+    doReturn( true ).when( service ).addConnection( any() );
+    connection.setName( "test" );
+    assertEquals( Response.Status.NO_CONTENT.getStatusCode(), resource.addOrUpdate( "test", (DatabaseConnection) connection ).getStatus() );
+
+    DatabaseConnection nameless = new DatabaseConnection();
+    nameless.setPassword( "x" );
+    doThrow( mock( ConnectionServiceException.class ) ).when( service ).getConnectionByName( "Sales" );
+    assertEquals( Response.Status.NO_CONTENT.getStatusCode(), resource.addOrUpdate( "Sales", nameless ).getStatus() );
+    assertEquals( "Sales", nameless.getName() );
+    verify( service, times( 2 ) ).addConnection( any() );
   }
 
   @Test

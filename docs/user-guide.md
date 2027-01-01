@@ -197,6 +197,12 @@ saved password. The answer is one of these:
 The server writes one line to its log for each test: who ran it, which database type, and the outcome. It never logs
 the address, the user name or the password.
 
+**For scripts (CWBA-1441).** Test a connection without saving it with `POST /plugin/data-access/api/v2/connections/test`
+and the connection's JSON, as the form sends it. Test a saved connection as it is stored, with its stored password, with
+`POST /plugin/data-access/api/v2/connections/<name>/test` (no body). Both answer `{"connected": true}` or
+`{"connected": false, "reason": "..."}` and save nothing. `PUT /plugin/data-access/api/datasource/jdbc/connection/<name>`
+is not a test: it **saves** the connection `<name>`, and it refuses (400) a body whose `name` is another connection's.
+
 ### Edit a connection
 
 Choose **Edit** on the connection's row. The name can't be changed. Everything else can.

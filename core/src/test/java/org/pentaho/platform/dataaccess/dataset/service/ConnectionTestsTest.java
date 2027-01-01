@@ -284,6 +284,18 @@ public class ConnectionTestsTest {
     assertEquals( List.of( "ann:" + SECRET + "@127.0.0.1" ), opened );
   }
 
+  /** CWBA-1441: a saved connection is tested by name, as stored, with its stored password; nothing is changed. */
+  @Test
+  public void aSavedConnectionIsTestedByNameWithItsStoredPassword() {
+    assertTrue( real().testSaved( "Sales" ).isConnected() );
+    recording().testSaved( "Sales" );
+    assertEquals( List.of( "ann:" + SECRET + "@127.0.0.1" ), opened );
+    assertEquals( "the saved connection itself is not changed", SECRET, stored.getPassword() );
+    assertEquals( DatasetApiException.Code.NOT_FOUND, refused( () -> real().testSaved( "Nothing" ) ).getCode() );
+    mayManage = false;
+    assertEquals( DatasetApiException.Code.FORBIDDEN, refused( () -> real().testSaved( "Sales" ) ).getCode() );
+  }
+
   @Test
   public void emptySettingsAreTheSameAsNone() {
     DatabaseConnection c = connection();
