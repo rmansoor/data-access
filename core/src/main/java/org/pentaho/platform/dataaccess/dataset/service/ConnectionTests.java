@@ -74,6 +74,12 @@ public class ConnectionTests {
     TIMEOUT,
     /** This server doesn't have the driver. */
     DRIVER,
+    /** CWBA-1407: TLS failed: a TLS error, or the database answered that it doesn't support TLS. */
+    TLS,
+    /** CWBA-1407: the database refused the connection for another reason (access rules, too many connections). */
+    REFUSED,
+    /** CWBA-1407: the connector refused the database file's path: it isn't inside the connector's folder. */
+    PATH,
     /** Anything else. */
     OTHER;
 
@@ -459,12 +465,30 @@ public class ConnectionTests {
     }
   }
 
+  /** CWBA-1407: the SQLState the SQLite and DuckDB connectors give a database file path they refuse. */
+  static final String PATH_REFUSED = "HXP01";
+  /** The SQL standard's "connection rejected" (pgjdbc's CONNECTION_REJECTED). */
+  static final String REJECTED = "08004";
+  /** pgjdbc's text for a server without TLS when the connection requires it (English; other languages give REFUSED). */
+  static final String PG_NO_TLS = "The server does not support SSL";
+
   static Reason reason( Throwable failure ) {
     Reason reason = Reason.OTHER;
     int depth = 0;
     for ( Throwable t = failure; t != null && depth < 20; t = t.getCause(), depth++ ) {
       if ( t instanceof ClassNotFoundException || t instanceof LinkageError ) {
         return Reason.DRIVER;
+      }
+      if ( t instanceof javax.net.ssl.SSLException ) {
+        return Reason.TLS;
+      }
+      if ( t instanceof SQLException && PATH_REFUSED.equals( ( (SQLException) t ).getSQLState() ) ) {
+        return Reason.PATH;
+      }
+      if ( t instanceof SQLException && REJECTED.equals( ( (SQLException) t ).getSQLState() ) && reason == Reason.OTHER ) {
+        String text = Objects.toString( t.getMessage(), "" );
+        reason = text.startsWith( PG_NO_TLS ) ? Reason.TLS : Reason.REFUSED;
+        continue;
       }
       if ( t instanceof SocketTimeoutException ) {
         return Reason.TIMEOUT;
