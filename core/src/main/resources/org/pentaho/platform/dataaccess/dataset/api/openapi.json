@@ -845,10 +845,24 @@
         "description": "CWBA-438. Opens the connection once and closes it; no SQL is run. The body is a connection as the JDBC data source API takes it. Without a password, the saved one of the connection with that name is used, but only when the type, access, host, port, database and all options are the same as saved. The answer never has the password or the driver's own text. Needs the permission to manage data sources. At most 15 seconds.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["databaseType", "accessType"], "properties": { "name": { "type": "string" }, "databaseType": { "type": "object", "properties": { "shortName": { "type": "string" } } }, "accessType": { "type": "string", "enum": ["NATIVE", "JNDI"] }, "hostname": { "type": "string" }, "databasePort": { "type": "string" }, "databaseName": { "type": "string", "description": "The database, or the JNDI name" }, "username": { "type": "string" }, "password": { "type": ["string", "null"] }, "attributes": { "type": "object" }, "extraOptions": { "type": "object" } } } } } },
         "responses": {
-          "200": { "description": "How it went", "content": { "application/json": { "schema": { "type": "object", "required": ["connected"], "properties": { "connected": { "type": "boolean" }, "reason": { "type": "string", "description": "Only when it didn't connect", "enum": ["sign-in", "database", "unreachable", "timeout", "driver", "other"] } } } } } },
+          "200": { "description": "How it went", "content": { "application/json": { "schema": { "type": "object", "required": ["connected"], "properties": { "connected": { "type": "boolean" }, "reason": { "type": "string", "description": "Only when it didn't connect", "enum": ["sign-in", "database", "unreachable", "timeout", "driver", "tls", "refused", "path", "other"] } } } } } },
           "400": { "$ref": "#/components/responses/InvalidRequest" },
           "403": { "$ref": "#/components/responses/Forbidden" },
           "422": { "description": "`validation-failed` at `password`: the saved connection's address or options were changed, so the password has to be sent. At `databaseType` or `accessType`: missing or unknown.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "`busy`: too many tests are running, for this user or on the server. Try again in a moment.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/data-access/api/v2/connections/{name}/test": {
+      "post": {
+        "tags": ["Datasets"],
+        "operationId": "testSavedConnection",
+        "summary": "Try a saved database connection as it is stored, without changing it",
+        "description": "CWBA-1441. Opens the saved connection `name` once, with its stored password or secrets, and closes it; no SQL is run and nothing is saved. Answers as the test of a connection in the body. Needs the permission to manage data sources. At most 15 seconds.",
+        "responses": {
+          "200": { "description": "How it went", "content": { "application/json": { "schema": { "type": "object", "required": ["connected"], "properties": { "connected": { "type": "boolean" }, "reason": { "type": "string", "description": "Only when it didn't connect", "enum": ["sign-in", "database", "unreachable", "timeout", "driver", "tls", "refused", "path", "other"] } } } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "description": "`not-found`: there is no saved connection of that name.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "`busy`: too many tests are running, for this user or on the server. Try again in a moment.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }

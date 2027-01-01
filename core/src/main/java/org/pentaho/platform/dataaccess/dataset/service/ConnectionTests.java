@@ -12,6 +12,7 @@ import org.pentaho.database.dialect.GenericDatabaseDialect;
 import org.pentaho.database.model.DatabaseAccessType;
 import org.pentaho.database.model.DatabaseConnection;
 import org.pentaho.database.model.IDatabaseConnection;
+import org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseConnectionReaderWriter;
 import org.pentaho.database.service.DatabaseDialectService;
 import org.pentaho.di.core.variables.Variables;
 import org.pentaho.platform.api.data.IDBDatasourceService;
@@ -157,6 +158,39 @@ public class ConnectionTests {
     this.saved = saved;
     this.opener = opener == null ? this::open : opener;
     this.timeoutMillis = timeoutMillis;
+  }
+
+  /**
+   * CWBA-1441: tries the saved connection of that name as it is stored, with its stored password and secrets. Saves
+   * nothing. {@code NOT_FOUND} when there is no such connection.
+   */
+  public Result testSaved( String name ) {
+    if ( !permissions.canManage() ) {
+      throw new DatasetApiException( Code.FORBIDDEN, "You don't have permission to test database connections" );
+    }
+    if ( name == null || name.isBlank() ) {
+      throw new DatasetApiException( Code.INVALID_REQUEST, "Name the saved connection to test" );
+    }
+    IDatabaseConnection found = saved.apply( name );
+    if ( found == null ) {
+      throw new DatasetApiException( Code.NOT_FOUND, "There is no saved connection of that name" );
+    }
+    // A copy, as the editor sends it: the saved object is never changed. With the password left blank, the stored
+    // password and secrets come back through the editor's own rule (the address is the saved one).
+    DatabaseConnection copy = copyOf( found );
+    copy.setPassword( null );
+    return test( copy );
+  }
+
+  private static DatabaseConnection copyOf( IDatabaseConnection found ) {
+    try {
+      java.io.ByteArrayOutputStream json = new java.io.ByteArrayOutputStream();
+      DatabaseConnectionReaderWriter rw = new DatabaseConnectionReaderWriter();
+      rw.writeTo( (DatabaseConnection) found, DatabaseConnection.class, null, null, null, null, json );
+      return rw.readFrom( DatabaseConnection.class, null, null, null, null, new java.io.ByteArrayInputStream( json.toByteArray() ) );
+    } catch ( java.io.IOException | ClassCastException e ) {
+      throw new DatasetApiException( Code.INTERNAL, "The server couldn't read the saved connection; see the server log" );
+    }
   }
 
   /** Tries {@code connection}, as the connection editor would save it. Changes it: fills in the password and variables. */

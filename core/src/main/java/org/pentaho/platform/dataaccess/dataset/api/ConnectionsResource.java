@@ -63,6 +63,16 @@ public class ConnectionsResource {
     } );
   }
 
+  /**
+   * CWBA-1441: tries the saved connection {@code name} as it is stored, with its stored password or secrets; saves
+   * nothing. Answers as {@link #test}; 404 when there is no such connection.
+   */
+  @POST
+  @Path( "{name}/test" )
+  public Response testSaved( @PathParam( "name" ) String name ) {
+    return DatasetsResource.respond( () -> Response.ok( DatasetsResource.MAPPER.writeValueAsString( tests.testSaved( name ) ) ).build() );
+  }
+
   /** {@code {"tables": [{schema, name, type, qualifiedName}], "truncated": bool}}, by schema and name. */
   @GET
   @Path( "{name}/tables" )

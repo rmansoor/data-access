@@ -52,6 +52,11 @@ import static jakarta.ws.rs.core.MediaType.APPLICATION_XML;
 @Path( "/data-access/api/datasource/jdbc/connection" )
 public class JDBCDatasourceResource {
 
+  /** CWBA-1441: what a save answers when the body is another connection than the one its address names. */
+  static final String NAME_NOT_ADDRESS = "The connection's name must match its address. To test a connection without "
+    + "saving it, POST it to /plugin/data-access/api/v2/connections/test";
+
+
   private ConnectionServiceImpl service;
   private static final Log logger = LogFactory.getLog( JDBCDatasourceResource.class );
 
@@ -321,6 +326,14 @@ public class JDBCDatasourceResource {
   public Response addOrUpdate( @PathParam( "connectionId" ) String connectionName, DatabaseConnection connection ) {
     try {
       DatasourceService.validateAccess();
+      // CWBA-1441: the address names the connection that is saved. A body of another connection (PUT .../connection/test
+      // with Healthcare's settings, taken for a test) is refused and nothing is saved; a body without a name takes it.
+      if ( connection != null && StringUtils.isNotBlank( connection.getName() ) && !connection.getName().equals( connectionName ) ) {
+        return Response.status( Response.Status.BAD_REQUEST ).type( "text/plain" ).entity( NAME_NOT_ADDRESS ).build();
+      }
+      if ( connection != null && StringUtils.isBlank( connection.getName() ) ) {
+        connection.setName( connectionName );
+      }
       // Prefer the path name over the one in the DTO object
       connection.setId( connectionName );
 
@@ -358,15 +371,6 @@ public class JDBCDatasourceResource {
         }
       }
 
-      // CWBA-971: a new address with a connection whose own name is taken (PUT .../connection/test with Healthcare's
-      // settings) would add a second Healthcare, which the repository refuses with an error page: say so instead
-      String name = connection.getName();
-      if ( StringUtils.isNotBlank( name ) && !name.equals( connectionName ) && exists( name ) ) {
-        return Response.status( Response.Status.CONFLICT )
-          .entity( "A connection named \"" + name + "\" already exists; change it at its own address" )
-          .type( "text/plain" ).build();
-      }
-
       return service.addConnection( connection ) ? Response.noContent().build() : Response.notModified().build();
     } catch ( Throwable t ) {
       // CWBA-826: a caller who may not add or change connections gets a 403 with a plain sentence, not an error page
@@ -378,12 +382,4 @@ public class JDBCDatasourceResource {
     }
   }
 
-  /** Whether a connection of that name exists; the service throws rather than answering null when it doesn't. */
-  private boolean exists( String name ) {
-    try {
-      return service.getConnectionByName( name ) != null;
-    } catch ( ConnectionServiceException | NullPointerException e ) {
-      return false;
-    }
-  }
 }
