@@ -26,6 +26,8 @@
   <bean class="org.pentaho.platform.dataaccess.datasource.api.resources.AnalysisResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.api.resources.MetadataResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.api.resources.JDBCDatasourceResource"/>
+  <!-- CWBA-1378: serves GET /plugin/data-access/api/v2/openapi.json and dataset-definition.schema.json -->
+  <bean class="org.pentaho.platform.dataaccess.dataset.api.DatasetsApiDocResource"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DatabaseDialectService"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.PentahoJAXBContextResolver" scope="singleton"/>
   <bean class="org.pentaho.platform.dataaccess.datasource.wizard.service.impl.DataAccessPermissionResource" />
