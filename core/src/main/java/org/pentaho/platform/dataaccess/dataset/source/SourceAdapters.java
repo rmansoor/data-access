@@ -89,7 +89,7 @@ public final class SourceAdapters {
     adapters.lineage.scanNightly( java.time.LocalTime.of( 2, 0 ) );
     adapters.remote = new RemoteFiles.Vfs();
     adapters.apiConnections = new ApiConnections.InRepository();
-    adapters.transformations = new TransformationRunner.Kettle();
+    adapters.transformations = TransformationRunner.platform();
     adapters.runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InRepository();
     adapters.repositoryFiles = SourceAdapters::readRepositoryFile;
     adapters.transformationSettings = new TransformationSettings.InRepository();
@@ -477,7 +477,7 @@ public final class SourceAdapters {
     return this;
   }
 
-  private TransformationRunner transformations = new TransformationRunner.Kettle();
+  private TransformationRunner transformations = TransformationRunner.platform();
   private org.pentaho.platform.dataaccess.dataset.service.RunLogs runLogs = new org.pentaho.platform.dataaccess.dataset.service.RunLogs.InMemory();
   /** A repository file's bytes as the caller may read it; refused (IOException) otherwise. */
   private RepositoryReader repositoryFiles = path -> {

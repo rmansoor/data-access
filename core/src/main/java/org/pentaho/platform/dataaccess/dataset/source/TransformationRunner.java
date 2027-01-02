@@ -73,6 +73,41 @@ public interface TransformationRunner {
 
   Result run( byte[] ktr, String step, Map<String, String> parameters, OutputStream csv ) throws IOException;
 
+  /** The message when the server has no Kettle engine (CWBA-885), as the server's own answers word it. */
+  String NO_ENGINE = "This needs the Pipelines plugin";
+
+  /**
+   * The server's runner (CWBA-885): Kettle's, when this plugin sees the engine (the server's Pipelines plugin is
+   * installed, and data-access's class loader has it as parent), else one that answers {@link #NO_ENGINE}. Kettle's
+   * runner is not even loaded without the engine, so data-access starts without it.
+   */
+  static TransformationRunner platform() {
+    return engineInstalled( TransformationRunner.class.getClassLoader() ) ? new Kettle() : new NoEngine();
+  }
+
+  /** Whether {@code loader} sees Kettle's engine. */
+  static boolean engineInstalled( ClassLoader loader ) {
+    try {
+      Class.forName( "org.pentaho.di.trans.Trans", false, loader );
+      return true;
+    } catch ( ClassNotFoundException | LinkageError e ) {
+      return false;
+    }
+  }
+
+  /** Without the engine: every call answers {@link #NO_ENGINE}. */
+  final class NoEngine implements TransformationRunner {
+    @Override
+    public Described describe( byte[] ktr ) throws IOException {
+      throw new IOException( NO_ENGINE );
+    }
+
+    @Override
+    public Result run( byte[] ktr, String step, Map<String, String> parameters, OutputStream csv ) throws IOException {
+      throw new IOException( NO_ENGINE );
+    }
+  }
+
   /** In this server, with its Kettle. */
   final class Kettle implements TransformationRunner {
 
